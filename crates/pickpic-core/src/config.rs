@@ -1,7 +1,7 @@
 //! User settings, stored as TOML. Unknown keys are ignored and missing ones take
 //! their default, so files survive both upgrades and downgrades.
 
-use crate::output::Format;
+use crate::output::{Compression, Format};
 use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -170,7 +170,8 @@ pub struct Output {
     pub subfolder: String,
     pub file_name: String,
     pub format: Format,
-    pub jpeg_quality: u8,
+    #[serde(flatten)]
+    pub compression: Compression,
     pub counter: u64,
 }
 
@@ -181,7 +182,7 @@ impl Default for Output {
             subfolder: "%y-%mo".into(),
             file_name: "%y%mo%d_%h%mi%s_%ra{6}".into(),
             format: Format::Png,
-            jpeg_quality: 90,
+            compression: Compression::default(),
             counter: 0,
         }
     }
@@ -300,7 +301,7 @@ impl Settings {
     }
 
     fn clamped(mut self) -> Self {
-        self.output.jpeg_quality = self.output.jpeg_quality.clamp(1, 100);
+        self.output.compression = self.output.compression.clamped();
         self.record.fps = self.record.fps.clamp(1, 60);
         self.capture.delay_seconds = self.capture.delay_seconds.min(60);
         self.capture.scroll_delay_ms = self.capture.scroll_delay_ms.clamp(50, 5000);
@@ -408,7 +409,7 @@ mod tests {
         let path = dir.path().join("settings.toml");
         std::fs::write(&path, "[output]\njpeg_quality = 0\nfuture = 1\n[record]\nfps = 900\n").unwrap();
         let settings = Settings::load(&path);
-        assert_eq!(settings.output.jpeg_quality, 1);
+        assert_eq!(settings.output.compression.jpeg_quality, 1);
         assert_eq!(settings.record.fps, 60);
         assert_eq!(settings.after_capture, AfterCapture::default());
     }
@@ -442,5 +443,23 @@ mod tests {
         for action in Action::ALL {
             assert_eq!(Action::from_id(action.id()), Some(action));
         }
+    }
+
+    #[test]
+    fn compression_is_kept_with_the_other_output_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        let mut settings = Settings::default();
+        settings.output.compression = Compression {
+            jpeg_quality: 55,
+            jpeg_chroma: crate::output::Chroma::Quarter,
+            jpeg_progressive: true,
+            webp_lossless: false,
+            webp_quality: 33,
+        };
+        settings.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("jpeg_quality = 55") && text.contains("jpeg_chroma = \"4:2:0\""), "{text}");
+        assert_eq!(Settings::load(&path), settings);
     }
 }

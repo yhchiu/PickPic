@@ -54,7 +54,8 @@ mod tests {
             .collect();
         let mut ico = Vec::new();
         IcoEncoder::new(&mut ico).encode_images(&frames).unwrap();
-        let png = pickpic_core::output::encode(&draw(256), pickpic_core::output::Format::Png, 100).unwrap();
+        let png =
+            pickpic_core::output::encode(&draw(256), pickpic_core::output::Format::Png, &Default::default()).unwrap();
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         for (path, bytes) in [("windows/pickpic.ico", ico), ("linux/pickpic.png", png)] {
             let path = root.join(path);

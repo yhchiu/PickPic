@@ -1,7 +1,7 @@
 //! Encoding images and writing them to disk.
 
 use anyhow::{Context as _, Result};
-use image::codecs::{jpeg::JpegEncoder, png};
+use image::codecs::png;
 use image::{ExtendedColorType, ImageEncoder, RgbaImage};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
@@ -33,8 +33,30 @@ impl Format {
         match self {
             Format::Png => "PNG",
             Format::Jpeg => "JPEG",
-            Format::Webp => "WebP (lossless)",
+            Format::Webp => "WebP",
             Format::Bmp => "BMP",
+        }
+    }
+
+    fn longest_side(self) -> u32 {
+        match self {
+            Format::Png | Format::Bmp => i32::MAX as u32,
+            Format::Jpeg => 65_535,
+            Format::Webp => 16_383,
+        }
+    }
+
+    pub fn fits(self, width: u32, height: u32) -> bool {
+        width.max(height) <= self.longest_side()
+    }
+
+    /// PNG in place of a format that cannot hold an image of this size, as long
+    /// scrolling captures exceed what WebP can store.
+    pub fn or_png(self, width: u32, height: u32) -> Self {
+        if self.fits(width, height) {
+            self
+        } else {
+            Format::Png
         }
     }
 
@@ -62,9 +84,63 @@ pub fn mime_of(path: &Path) -> &'static str {
     }
 }
 
-pub fn encode(image: &RgbaImage, format: Format, jpeg_quality: u8) -> Result<Vec<u8>> {
+/// How lossy formats trade quality for size.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Compression {
+    /// 1 to 100
+    pub jpeg_quality: u8,
+    pub jpeg_chroma: Chroma,
+    /// Shows a coarse picture first while a page loads; usually smaller, too.
+    pub jpeg_progressive: bool,
+    pub webp_lossless: bool,
+    /// 1 to 100, unless lossless
+    pub webp_quality: u8,
+}
+
+impl Default for Compression {
+    fn default() -> Self {
+        Self {
+            jpeg_quality: 90,
+            jpeg_chroma: Chroma::Full,
+            jpeg_progressive: false,
+            webp_lossless: true,
+            webp_quality: 80,
+        }
+    }
+}
+
+impl Compression {
+    /// One quality for every format that has one.
+    pub fn with_quality(self, quality: u8) -> Self {
+        Self { jpeg_quality: quality, webp_quality: quality, webp_lossless: false, ..self }
+    }
+
+    pub fn clamped(self) -> Self {
+        let limit = |quality: u8| quality.clamp(1, 100);
+        Self { jpeg_quality: limit(self.jpeg_quality), webp_quality: limit(self.webp_quality), ..self }
+    }
+}
+
+/// Resolution at which JPEG stores colours. Coloured text gets blurred edges
+/// when it is reduced.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Chroma {
+    #[default]
+    #[serde(rename = "4:4:4")]
+    Full,
+    #[serde(rename = "4:2:2")]
+    Half,
+    #[serde(rename = "4:2:0")]
+    Quarter,
+}
+
+pub fn encode(image: &RgbaImage, format: Format, compression: &Compression) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     let (w, h) = image.dimensions();
+    if !format.fits(w, h) {
+        anyhow::bail!("{} images can have at most {} pixels per side", format.label(), format.longest_side());
+    }
     let opaque = image.pixels().all(|p| p[3] == 255);
     match format {
         Format::Png => {
@@ -77,20 +153,27 @@ pub fn encode(image: &RgbaImage, format: Format, jpeg_quality: u8) -> Result<Vec
             }
         }
         Format::Jpeg => {
-            JpegEncoder::new_with_quality(&mut out, jpeg_quality.clamp(1, 100)).write_image(
-                &to_rgb(image),
-                w,
-                h,
-                ExtendedColorType::Rgb8,
-            )?;
+            let mut encoder = jpeg_encoder::Encoder::new(&mut out, compression.jpeg_quality.clamp(1, 100));
+            encoder.set_sampling_factor(match compression.jpeg_chroma {
+                Chroma::Full => jpeg_encoder::SamplingFactor::R_4_4_4,
+                Chroma::Half => jpeg_encoder::SamplingFactor::R_4_2_2,
+                Chroma::Quarter => jpeg_encoder::SamplingFactor::R_4_2_0,
+            });
+            encoder.set_progressive(compression.jpeg_progressive);
+            encoder.set_optimized_huffman_tables(true);
+            encoder.encode(&to_rgb(image), w as u16, h as u16, jpeg_encoder::ColorType::Rgb)?;
         }
         Format::Webp => {
-            image::codecs::webp::WebPEncoder::new_lossless(&mut out).write_image(
-                image,
-                w,
-                h,
-                ExtendedColorType::Rgba8,
-            )?;
+            let mut config = webp::WebPConfig::new().ok().context("cannot set up the WebP encoder")?;
+            config.lossless = compression.webp_lossless as i32;
+            // For lossless images this is the effort, not the quality.
+            let quality = if compression.webp_lossless { 70 } else { compression.webp_quality.clamp(1, 100) };
+            config.quality = quality as f32;
+            let rgb = if opaque { to_rgb(image) } else { Vec::new() };
+            let encoder =
+                if opaque { webp::Encoder::from_rgb(&rgb, w, h) } else { webp::Encoder::from_rgba(image, w, h) };
+            let bytes = encoder.encode_advanced(&config);
+            out = bytes.map_err(|e| anyhow::anyhow!("cannot encode as WebP: {e:?}"))?.to_vec();
         }
         Format::Bmp => {
             image::codecs::bmp::BmpEncoder::new(&mut out).write_image(&to_rgb(image), w, h, ExtendedColorType::Rgb8)?;
@@ -159,7 +242,7 @@ mod tests {
     fn lossless_formats_round_trip() {
         let image = sample();
         for format in [Format::Png, Format::Webp, Format::Bmp] {
-            let bytes = encode(&image, format, 90).unwrap();
+            let bytes = encode(&image, format, &Compression::default()).unwrap();
             assert_eq!(image::load_from_memory(&bytes).unwrap().to_rgba8(), image, "{format:?}");
         }
     }
@@ -167,9 +250,12 @@ mod tests {
     #[test]
     fn png_keeps_transparency_and_jpeg_flattens_on_white() {
         let image = RgbaImage::from_pixel(8, 8, Rgba([0, 0, 0, 0]));
-        let png = image::load_from_memory(&encode(&image, Format::Png, 90).unwrap()).unwrap().to_rgba8();
+        let png =
+            image::load_from_memory(&encode(&image, Format::Png, &Compression::default()).unwrap()).unwrap().to_rgba8();
         assert_eq!(png.get_pixel(3, 3)[3], 0);
-        let jpeg = image::load_from_memory(&encode(&image, Format::Jpeg, 90).unwrap()).unwrap().to_rgba8();
+        let jpeg = image::load_from_memory(&encode(&image, Format::Jpeg, &Compression::default()).unwrap())
+            .unwrap()
+            .to_rgba8();
         assert!(jpeg.get_pixel(3, 3)[0] > 250);
     }
 
@@ -180,5 +266,61 @@ mod tests {
         let second = save_unique(dir.path(), "shot", "png", b"2").unwrap();
         assert_eq!(second.file_name().unwrap(), "shot (2).png");
         assert_eq!(std::fs::read(first).unwrap(), b"1");
+    }
+
+    /// Coloured detail that suffers from compression.
+    fn detailed() -> RgbaImage {
+        RgbaImage::from_fn(160, 120, |x, y| {
+            let on = (x / 3 + y / 5) % 2 == 0;
+            image::Rgba(if on { [220, (x % 256) as u8, 30, 255] } else { [20, 60, (y * 2) as u8, 255] })
+        })
+    }
+
+    /// Size in bytes and mean error per channel.
+    fn cost(format: Format, compression: &Compression) -> (usize, f64) {
+        let image = detailed();
+        let bytes = encode(&image, format, compression).unwrap();
+        let back = decode(&bytes).unwrap();
+        assert_eq!(back.dimensions(), image.dimensions());
+        let error: u64 = image.as_raw().iter().zip(back.as_raw()).map(|(a, b)| a.abs_diff(*b) as u64).sum();
+        (bytes.len(), error as f64 / image.as_raw().len() as f64)
+    }
+
+    #[test]
+    fn quality_trades_size_for_error() {
+        for format in [Format::Jpeg, Format::Webp] {
+            let costs = [20, 60, 95].map(|quality| cost(format, &Compression::default().with_quality(quality)));
+            assert!(costs[0].0 < costs[1].0 && costs[1].0 < costs[2].0, "{format:?}: {costs:?}");
+            assert!(costs[0].1 > costs[1].1 && costs[1].1 > costs[2].1, "{format:?}: {costs:?}");
+        }
+    }
+
+    #[test]
+    fn webp_can_be_lossless() {
+        let lossless = cost(Format::Webp, &Compression { webp_quality: 1, ..Compression::default() });
+        assert_eq!(lossless.1, 0.0);
+    }
+
+    #[test]
+    fn jpeg_options_take_effect() {
+        let options =
+            |jpeg_chroma, jpeg_progressive| Compression { jpeg_chroma, jpeg_progressive, ..Compression::default() };
+        let full = cost(Format::Jpeg, &options(Chroma::Full, false));
+        let quarter = cost(Format::Jpeg, &options(Chroma::Quarter, false));
+        assert!(quarter.0 < full.0 && quarter.1 > full.1, "{full:?} {quarter:?}");
+        // The start-of-frame marker tells the two kinds apart.
+        for (progressive, marker) in [(false, [0xFF, 0xC0]), (true, [0xFF, 0xC2])] {
+            let bytes = encode(&detailed(), Format::Jpeg, &options(Chroma::Full, progressive)).unwrap();
+            assert!(bytes.windows(2).any(|pair| pair == marker), "progressive: {progressive}");
+        }
+    }
+
+    #[test]
+    fn oversized_images_become_png() {
+        assert_eq!(Format::Webp.or_png(1280, 16_384), Format::Png);
+        assert_eq!(Format::Webp.or_png(1280, 16_383), Format::Webp);
+        assert_eq!(Format::Jpeg.or_png(1280, 65_535), Format::Jpeg);
+        let tall = RgbaImage::new(1, 16_384);
+        assert!(encode(&tall, Format::Webp, &Compression::default()).is_err());
     }
 }

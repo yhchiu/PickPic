@@ -758,7 +758,7 @@ impl App {
         let ctx = tasks::context(&settings, &meta, image.width(), image.height());
         let dir = settings.output.directory.clone().unwrap_or_else(|| self.shared.paths.pictures.clone());
         std::thread::spawn(move || {
-            let format = settings.output.format;
+            let format = settings.output.format.or_png(image.width(), image.height());
             let name = format!("{}.{}", naming::file_stem(&settings.output.file_name, &ctx), format.extension());
             let mut dialog = rfd::FileDialog::new().set_directory(dir).set_file_name(name);
             for format in Format::ALL {
@@ -766,7 +766,7 @@ impl App {
             }
             let Some(path) = dialog.save_file() else { return };
             let result =
-                output::encode(&image, Format::from_path(&path).unwrap_or(format), settings.output.jpeg_quality)
+                output::encode(&image, Format::from_path(&path).unwrap_or(format), &settings.output.compression)
                     .and_then(|bytes| {
                         std::fs::write(&path, bytes).with_context(|| format!("cannot write {}", path.display()))
                     });

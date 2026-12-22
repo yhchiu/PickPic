@@ -8,7 +8,7 @@ use egui::{pos2, vec2, Color32, RichText, Sense, Stroke, StrokeKind};
 use pickpic_core::config::{Action, General, Language, RecordFormat, Settings, Theme};
 use pickpic_core::history::Entry;
 use pickpic_core::i18n::t;
-use pickpic_core::output::Format;
+use pickpic_core::output::{Chroma, Format};
 use pickpic_core::timezone::{self, offset_label, Zone};
 use pickpic_core::{naming, upload, RgbaImage};
 use pickpic_platform::Session;
@@ -426,12 +426,45 @@ impl Main {
                     ui.selectable_value(&mut output.format, format, format.label());
                 }
             });
-            if output.format == Format::Jpeg {
+        });
+        card(ui, t("Compression", "壓縮"), |ui| {
+            let c = &mut shared.settings.output.compression;
+            egui::Grid::new("compression").num_columns(2).spacing(vec2(18.0, 8.0)).show(ui, |ui| {
+                ui.strong("JPEG");
                 ui.horizontal(|ui| {
                     ui.label(t("Quality", "品質"));
-                    ui.add(egui::Slider::new(&mut output.jpeg_quality, 10..=100));
+                    ui.add(egui::Slider::new(&mut c.jpeg_quality, 1..=100));
+                    let hint = t("Also smaller in most cases", "多數情況下檔案也較小");
+                    ui.checkbox(&mut c.jpeg_progressive, t("Progressive", "漸進式")).on_hover_text(hint);
                 });
-            }
+                ui.end_row();
+                ui.label("");
+                ui.horizontal(|ui| {
+                    ui.label(t("Color detail", "色彩細節"));
+                    for (chroma, name) in [
+                        (Chroma::Full, t("Full 4:4:4", "完整 4:4:4")),
+                        (Chroma::Half, t("Half 4:2:2", "一半 4:2:2")),
+                        (Chroma::Quarter, t("Quarter 4:2:0", "四分之一 4:2:0")),
+                    ] {
+                        ui.selectable_value(&mut c.jpeg_chroma, chroma, name);
+                    }
+                });
+                ui.end_row();
+                ui.strong("WebP");
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut c.webp_lossless, true, t("Lossless", "無損"));
+                    ui.selectable_value(&mut c.webp_lossless, false, t("Lossy", "有損"));
+                    ui.add_enabled_ui(!c.webp_lossless, |ui| {
+                        ui.label(t("Quality", "品質"));
+                        ui.add(egui::Slider::new(&mut c.webp_quality, 1..=100));
+                    });
+                });
+                ui.end_row();
+            });
+            ui.weak(t(
+                "Also applies to “Save as” and uploads. PNG and BMP are always lossless.",
+                "「另存新檔」與上傳也會套用。PNG 與 BMP 一律無損。",
+            ));
         });
     }
 

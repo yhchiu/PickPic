@@ -44,9 +44,9 @@ fn main() -> ExitCode {
             println!("This is free software; there is NO WARRANTY, to the extent permitted by law.");
             Ok(())
         }
-        Cli::Capture { area, output, cursor, delay } => {
+        Cli::Capture { area, output, cursor, delay, quality } => {
             std::thread::sleep(std::time::Duration::from_secs_f64(delay));
-            capture(area, &output, cursor)
+            capture(area, &output, cursor, quality)
         }
         Cli::Start { hidden } => start(None, hidden),
         Cli::Message(message) => start(Some(message), true),
@@ -62,7 +62,7 @@ fn main() -> ExitCode {
 }
 
 /// Captures without showing anything.
-fn capture(area: Area, path: &Path, cursor: bool) -> Result<()> {
+fn capture(area: Area, path: &Path, cursor: bool, quality: Option<u8>) -> Result<()> {
     let desktop = pickpic_platform::Screen::open()?.desktop(cursor)?;
     let rect = match area {
         Area::Fullscreen => desktop.area,
@@ -72,7 +72,12 @@ fn capture(area: Area, path: &Path, cursor: bool) -> Result<()> {
     };
     let image = desktop.crop(rect).context("the area is outside the screen")?;
     let format = Format::from_path(path).context("the file name must end in .png, .jpg, .webp or .bmp")?;
-    std::fs::write(path, output::encode(&image, format, 90)?)
+    let paths = Paths::discover(pickpic_platform::user_dirs());
+    let mut compression = Settings::load(&paths.settings_file()).output.compression;
+    if let Some(quality) = quality {
+        compression = compression.with_quality(quality);
+    }
+    std::fs::write(path, output::encode(&image, format, &compression)?)
         .with_context(|| format!("cannot write {}", path.display()))
 }
 

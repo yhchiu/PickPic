@@ -43,6 +43,10 @@ opt-level = 2
 opt-level = 2
 [profile.dev.package.image]
 opt-level = 2
+[profile.dev.package.jpeg-encoder]
+opt-level = 2
+[profile.dev.package.libwebp-sys]
+opt-level = 2
 [profile.dev.package.miniz_oxide]
 opt-level = 2
 [profile.dev.package.png]

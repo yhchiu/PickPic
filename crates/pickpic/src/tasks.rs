@@ -67,11 +67,15 @@ pub fn save(job: Job, settings: &Settings, paths: &Paths, proxy: Proxy) {
 
 pub fn save_now(image: &RgbaImage, meta: &Meta, settings: &Settings, paths: &Paths) -> Result<PathBuf> {
     let ctx = context(settings, meta, image.width(), image.height());
-    let bytes = output::encode(image, settings.output.format, settings.output.jpeg_quality)?;
+    let format = settings.output.format.or_png(image.width(), image.height());
+    if format != settings.output.format {
+        log::info!("saving as PNG, since the image is too large for {}", settings.output.format.label());
+    }
+    let bytes = output::encode(image, format, &settings.output.compression)?;
     output::save_unique(
         &paths.output_dir(&settings.output, &ctx),
         &naming::file_stem(&settings.output.file_name, &ctx),
-        settings.output.format.extension(),
+        format.extension(),
         &bytes,
     )
 }
@@ -94,9 +98,9 @@ pub fn upload(payload: Payload, entry: Option<i64>, uploader: Uploader, settings
                 }
                 Payload::Image(image, meta) => {
                     let ctx = context(&settings, &meta, image.width(), image.height());
-                    let format = settings.output.format;
+                    let format = settings.output.format.or_png(image.width(), image.height());
                     let stem = naming::file_stem(&settings.output.file_name, &ctx);
-                    let bytes = output::encode(&image, format, settings.output.jpeg_quality)?;
+                    let bytes = output::encode(&image, format, &settings.output.compression)?;
                     (format!("{stem}.{}", format.extension()), bytes)
                 }
             };

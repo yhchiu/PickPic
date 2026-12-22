@@ -160,16 +160,22 @@ TOML
     # File names follow the clock of the system unless another zone is chosen.
     sed -i 's/^file_name = .*/file_name = "zone-%d-%h"/; s/^format = "mp4"/format = "gif"/' "$settings"
     for zone in "" Pacific/Kiritimati; do
+        extension=png
+        if [ -n "$zone" ]; then
+            extension=webp
+            sed -i 's/^format = "png"/format = "webp"/; s/^webp_lossless = .*/webp_lossless = false/' "$settings"
+        fi
         sed -i "s|^timezone = .*|timezone = \"$zone\"|" "$settings"
         TZ=XST-9 "$bin" --hidden & app=$!
         pids+=("$app")
         until_true test -S "$XDG_RUNTIME_DIR/pickpic.sock"
         sleep 0.3
-        expected=zone-$(TZ=$([ -n "$zone" ] && echo XST-14 || echo XST-9) date +%d-%H).png
+        expected=zone-$(TZ=$([ -n "$zone" ] && echo XST-14 || echo XST-9) date +%d-%H).$extension
         send fullscreen
         check "file name uses ${zone:-the time zone of the system}" until_true test -s "$pictures/$expected"
         if [ -z "$zone" ]; then send quit; until_true gone; fi
     done
+    check "WebP is saved with loss as configured" test "$(head -c 16 "$pictures/$expected" | tail -c 4)" = "VP8 "
     send show
     until_true xdotool search --name '^PickPic$'
     main=$(xdotool search --name '^PickPic$' | tail -1)
@@ -178,6 +184,8 @@ TOML
     xdotool mousemove 650 321 click 1 sleep 0.4 type 'asia ta'
     sleep 0.4
     look zones
+    xdotool key Escape sleep 0.3 mousemove 232 224 click 1 sleep 0.4 mousemove 700 500 click --repeat 10 5 sleep 0.5
+    look saving
     send quit
     finish
 fi
@@ -311,6 +319,15 @@ tall() { [ "$(identify -format %h "$(newest)" 2>/dev/null || echo 0)" -gt 1500 ]
 check "scrolling capture is stitched" until_true tall
 echo "      stitched size: $(identify -format '%wx%h' "$(newest)")"
 [ -z "$shots" ] || cp "$(newest)" "$shots/scrolling.png"
+
+bytes() { stat -c %s "$1" 2>/dev/null || echo 0; }
+for file in low.jpg:10 high.jpg:95 low.webp:10 high.webp:95; do
+    "$bin" capture 720,130,280x260 -o "$work/${file%:*}" --quality "${file#*:}"
+done
+echo "      bytes: JPEG $(bytes "$work/low.jpg") $(bytes "$work/high.jpg"), WebP $(bytes "$work/low.webp") $(bytes "$work/high.webp")"
+check "JPEG quality changes the size" test $(($(bytes "$work/low.jpg") * 2)) -lt "$(bytes "$work/high.jpg")"
+check "WebP quality changes the size" test $(($(bytes "$work/low.webp") * 2)) -lt "$(bytes "$work/high.webp")"
+check "other programs can read lossy WebP" size_is "$work/low.webp" 280x260
 
 xdotool mousemove 850 250 click --repeat 60 --delay 8 4
 sleep 0.4

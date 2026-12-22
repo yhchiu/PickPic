@@ -19,6 +19,7 @@
 - **擷取後動作**：存檔、複製圖片或路徑、開啟編輯器、釘選在螢幕上、上傳、通知
 - **上傳**：Imgur，或匯入 ShareX 自訂上傳器（`.sxcu`）。預設不上傳，選定目的地後才會送出
 - **其他**：螢幕取色、QR Code 掃描、歷史紀錄、全域快速鍵、系統匣、檔名樣式（與 ShareX 相同的 `%y`、`%mo` 等代碼）
+- **圖片格式**：PNG、JPEG、WebP、BMP。JPEG 可設定品質、色彩細節（4:4:4／4:2:2／4:2:0）與漸進式；WebP 可選無損或有損並設定品質
 - 介面有繁體中文與英文、深色與淺色
 - 檔名、資料夾與歷史紀錄的時間預設跟隨系統時區，也可在「一般」頁指定時區（例如 `Asia/Taipei` 或 `UTC+8`）
 
@@ -59,6 +60,7 @@ pickpic region                  # 還有 fullscreen monitor window last-region s
                                 # record color-picker scan-qr pin-region
 pickpic open 圖片.png            # 用編輯器開啟
 pickpic capture -o 圖片.png      # 不開介面直接擷取，適合寫腳本
+pickpic capture -o 圖片.jpg --quality 80
 pickpic --help
 ```
 
