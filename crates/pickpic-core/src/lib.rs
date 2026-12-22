@@ -1,0 +1,18 @@
+//! Platform-independent logic. Nothing in this crate opens a window or talks to
+//! the display server, so all of it is testable on a headless machine.
+
+pub mod annotate;
+pub mod config;
+pub mod geom;
+pub mod history;
+pub mod i18n;
+pub mod naming;
+pub mod output;
+pub mod qr;
+pub mod record;
+pub mod stitch;
+pub mod text;
+pub mod upload;
+
+pub use geom::Rect;
+pub use image::RgbaImage;
