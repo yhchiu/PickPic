@@ -1,0 +1,82 @@
+# PickPic
+
+跨平台螢幕擷取工具，用 Rust 寫成，功能對標 ShareX。單一執行檔，不需安裝執行環境。
+
+| 系統 | 最低版本 | 架構 |
+|---|---|---|
+| Windows | Windows 7 SP1（不需額外安裝更新或顯示卡驅動程式） | x64、x86 |
+| Linux | Debian 10，或其他 glibc 2.28 以上的發行版 | x64 |
+
+![主視窗](docs/images/main.png)
+![編輯器](docs/images/editor.png)
+
+## 功能
+
+- **擷取**：區域（可自動偵測視窗、有放大鏡）、全螢幕、目前螢幕、作用中視窗、重複上次區域、捲動長截圖，可設定延遲與是否包含游標
+- **編輯**：矩形、橢圓、直線、箭頭、手繪、螢光筆、文字、步驟編號、模糊、馬賽克、裁切，可復原與重做，標註加上後仍可移動與調整
+- **錄影**：GIF（內建），MP4（需要 [ffmpeg](https://ffmpeg.org/)）
+- **擷取後動作**：存檔、複製圖片或路徑、開啟編輯器、釘選在螢幕上、上傳、通知
+- **上傳**：Imgur，或匯入 ShareX 自訂上傳器（`.sxcu`）。預設不上傳，選定目的地後才會送出
+- **其他**：螢幕取色、QR Code 掃描、歷史紀錄、全域快速鍵、系統匣、檔名樣式（與 ShareX 相同的 `%y`、`%mo` 等代碼）
+- 介面有繁體中文與英文、深色與淺色
+
+## 安裝
+
+**Debian、Ubuntu**
+
+```sh
+sudo apt install ./pickpic_0.1.0_amd64.deb
+```
+
+**Windows**：解壓縮 zip 後執行 `pickpic.exe`。設定與圖片預設放在同一個資料夾；刪除其中名為 `portable` 的檔案，就會改放在使用者設定檔。
+
+## 使用
+
+| 快速鍵 | 動作 |
+|---|---|
+| `Ctrl+PrintScreen` | 擷取區域 |
+| `PrintScreen` | 擷取全螢幕 |
+| `Alt+PrintScreen` | 擷取作用中視窗 |
+| `Shift+PrintScreen` | 開始或停止錄影 |
+
+選取區域時：拖曳選取，或點一下選取視窗；方向鍵微調（加 `Ctrl` 一次 10 像素，加 `Shift` 改變大小）；`M` 開關放大鏡；`Enter` 確認；`Esc` 或右鍵取消。
+
+也可以從命令列操作。程式已在執行時，命令會交給它處理：
+
+```sh
+pickpic region                  # 還有 fullscreen monitor window last-region scrolling
+                                # record color-picker scan-qr pin-region
+pickpic open 圖片.png            # 用編輯器開啟
+pickpic capture -o 圖片.png      # 不開介面直接擷取，適合寫腳本
+pickpic --help
+```
+
+## 限制
+
+- **Wayland** 不讓程式讀取其他視窗，所以錄影、捲動截圖、作用中視窗與全域快速鍵只能在 X11 使用。請在桌面環境的設定裡，把快速鍵指定給 `pickpic region` 等命令。
+- **GNOME** 沒有系統匣，需安裝 AppIndicator 擴充功能；沒有系統匣時，關閉視窗就會結束程式。
+- 與 ShareX 的差距列在 [docs/plans](docs/plans/20261222_sharex-parity/spec.md)。
+
+## 開發
+
+只需要 Docker。工具鏈都在映像檔裡，本機不必安裝 Rust。
+
+```sh
+docker build -t pickpic-linux   -f tools/docker/linux.Dockerfile   tools/docker
+docker build -t pickpic-windows -f tools/docker/windows.Dockerfile tools/docker
+
+tools/build-linux.sh build --locked --release -p pickpic
+tools/build-windows.sh x86_64
+tools/build-windows.sh i686
+tools/package.sh                # 產生 dist/ 下的安裝檔
+```
+
+| 檢查 | 命令 |
+|---|---|
+| 單元與整合測試 | `tools/with-xvfb.sh cargo test`（需本機 Rust 與 Xvfb） |
+| Debian 10 端對端測試 | `docker run --rm -v "$PWD:/work" pickpic-linux tools/e2e-linux.sh target/linux/release/pickpic` |
+| Windows 測試（Wine 模擬 Windows 7） | `docker run --rm --init -v "$PWD:/work" pickpic-windows tools/smoke-windows.sh 執行檔` |
+| Windows 7 相容性 | `python3 tools/check_win7_imports.py 執行檔`（封裝時也會自動執行） |
+| `.deb` 在乾淨的 Debian 上安裝 | `tools/test-deb.sh dist/pickpic_0.1.0_amd64.deb debian:buster-slim` |
+
+程式分成三個套件：`pickpic-core`（與平台無關的邏輯）、`pickpic-platform`（作業系統介面）、`pickpic`（介面與程式本體）。設計決策記錄在 [docs/adr](docs/adr)。
