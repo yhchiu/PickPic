@@ -67,6 +67,11 @@ until_true() { # retries for up to 8 seconds
 look() { [ -z "$shots" ] || { mkdir -p "$shots" && "$bin" capture -o "$shots/$1.png"; }; }
 send() { timeout 5 "$bin" "$@" || echo "      no running instance took: $*"; }
 newest() { ls -t "$pictures"/*.png 2>/dev/null | head -1; }
+cpu_ticks() { awk '{print $14 + $15}' "/proc/$app/stat"; }
+idle_is_quiet() { # less than 5 % of one core over two seconds
+    local before
+    before=$(cpu_ticks) && sleep 2 && [ $(($(cpu_ticks) - before)) -lt 10 ]
+}
 size_is() { [ "$(identify -format '%wx%h' "$1" 2>/dev/null)" = "$2" ]; }
 pixel_is() { [ "$(convert "$1" -format "%[hex:p{$2,$3}]" info: 2>/dev/null | cut -c1-6)" = "$4" ]; }
 clipboard_offers() { xclip -selection clipboard -o -t TARGETS | grep -qx "$1"; }
@@ -156,6 +161,7 @@ fi
 pids+=("$app")
 check "starts hidden and listens" until_true test -S "$XDG_RUNTIME_DIR/pickpic.sock"
 sleep 0.7
+check "idle program uses no CPU" idle_is_quiet
 
 send region
 check "region selector opens" until_true overlay_open

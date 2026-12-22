@@ -21,5 +21,7 @@ RUN curl -fsSL https://sh.rustup.rs \
 
 WORKDIR /work
 
-RUN apt-get update && apt-get install -y --no-install-recommends xclip \
+# Without XInput2 (libxi6), Wine loops forever when a full-screen window is clicked.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      xclip libxi6 libxi6:i386 libxcursor1 libxcursor1:i386 \
  && rm -rf /var/lib/apt/lists/*

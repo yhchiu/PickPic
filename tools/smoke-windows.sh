@@ -2,6 +2,8 @@
 # Runs the Windows executable under Wine, set to report Windows 7, inside the
 # pickpic-windows image. Wine has functions that Windows 7 lacks, so this does
 # not replace check_win7_imports.py; it shows that the Windows code works.
+# CPU use cannot be judged here: even an empty winit program keeps a core busy
+# under Wine, whose paint flag for winit's helper window never clears.
 # Usage: smoke-windows.sh EXE [SCREENSHOT_DIR]
 set -u
 exe=$(realpath "$1")
@@ -41,6 +43,8 @@ until_true() {
     for _ in $(seq 60); do "$@" && return; sleep 0.1; done
     return 1
 }
+processes() { pgrep -f '^([^ ]*[\\/])?pickpic\.exe'; }
+none_left() { ! processes; }
 size_is() { [ "$(identify -format %wx%h "$1" 2>/dev/null)" = "$2" ]; }
 pixel_is() { [ "$(convert "$1" -format "%[hex:p{$2}]" info: | cut -c1-6)" = "$3" ]; }
 
@@ -104,7 +108,7 @@ clipboard_offers() { xclip -selection clipboard -o -t TARGETS | grep -qx image/p
 check "image is on the clipboard" until_true clipboard_offers
 [ -z "$shots" ] || import -window root "$shots/toast.png"
 check "quits on request" timeout 20 wine pickpic.exe quit
-check "no process is left" until_true sh -c '! pgrep -x pickpic.exe'
+check "no process is left" until_true none_left
 check "no errors were logged" sh -c '! grep -E "ERROR|panicked" data/pickpic.log'
 cat data/pickpic.log "$work/stderr" 2>/dev/null | grep -E 'ERROR|WARN|panicked' | head -20
 [ $failed = 0 ] && echo "all checks passed" || echo "$failed check(s) failed"
