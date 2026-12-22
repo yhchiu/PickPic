@@ -1,0 +1,108 @@
+// Released builds must not open a console window beside the interface.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod app;
+mod cli;
+mod clipboard;
+mod gui;
+mod hotkeys;
+mod icon;
+mod logging;
+mod raster;
+mod recorder;
+mod select;
+mod tasks;
+mod tray;
+mod views;
+
+use anyhow::{Context as _, Result};
+use app::{App, Command};
+use cli::{Area, Cli};
+use pickpic_core::config::{Paths, Settings};
+use pickpic_core::output::{self, Format};
+use std::path::Path;
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
+    pickpic_platform::attach_console();
+    let cli = match cli::parse(std::env::args().skip(1)) {
+        Ok(cli) => cli,
+        Err(e) => {
+            eprintln!("pickpic: {e:#}\n\n{}", cli::USAGE);
+            return ExitCode::from(2);
+        }
+    };
+    let result = match cli {
+        Cli::Help => {
+            print!("{}", cli::USAGE);
+            Ok(())
+        }
+        Cli::Version => {
+            println!("pickpic {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        Cli::Capture { area, output, cursor, delay } => {
+            std::thread::sleep(std::time::Duration::from_secs_f64(delay));
+            capture(area, &output, cursor)
+        }
+        Cli::Start { hidden } => start(None, hidden),
+        Cli::Message(message) => start(Some(message), true),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            log::error!("{e:#}");
+            eprintln!("pickpic: {e:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Captures without showing anything.
+fn capture(area: Area, path: &Path, cursor: bool) -> Result<()> {
+    let desktop = pickpic_platform::Screen::open()?.desktop(cursor)?;
+    let rect = match area {
+        Area::Fullscreen => desktop.area,
+        Area::Monitor => desktop.current_monitor().context("no monitor was found")?.rect,
+        Area::Window => desktop.active.as_ref().context("there is no active window")?.rect,
+        Area::Region(rect) => rect,
+    };
+    let image = desktop.crop(rect).context("the area is outside the screen")?;
+    let format = Format::from_path(path).context("the file name must end in .png, .jpg, .webp or .bmp")?;
+    std::fs::write(path, output::encode(&image, format, 90)?)
+        .with_context(|| format!("cannot write {}", path.display()))
+}
+
+/// Hands the message to a running instance or becomes the instance.
+fn start(message: Option<String>, hidden: bool) -> Result<()> {
+    // A second start with --hidden (autostart) has nothing to do.
+    let outgoing = message.as_deref().unwrap_or(if hidden { "" } else { "show" });
+    match pickpic_platform::ipc_send(outgoing) {
+        Ok(true) => return Ok(()),
+        Ok(false) if outgoing == "quit" => return Ok(()),
+        Ok(false) => {}
+        Err(e) => eprintln!("pickpic: cannot check for a running instance: {e:#}"),
+    }
+
+    let paths = Paths::discover(pickpic_platform::user_dirs());
+    logging::start(&paths.data.join("pickpic.log"));
+    let settings = Settings::load(&paths.settings_file());
+    app::apply_language(settings.general.language);
+
+    let event_loop =
+        winit::event_loop::EventLoop::<Command>::with_user_event().build().context("cannot connect to the desktop")?;
+    let proxy = event_loop.create_proxy();
+    let listener = proxy.clone();
+    let listening = pickpic_platform::ipc_listen(move |message| {
+        if let Some(command) = Command::from_message(&message) {
+            let _ = listener.send_event(command);
+        }
+    });
+    if let Err(e) = listening {
+        log::warn!("other instances cannot reach this one: {e:#}");
+    }
+    let hidden = hidden || settings.general.start_hidden;
+    let first = message.as_deref().and_then(Command::from_message);
+    let mut app = App::new(settings, paths, proxy, hidden, first.into_iter().collect());
+    event_loop.run_app(&mut app).context("the event loop failed")
+}

@@ -1,0 +1,202 @@
+//! A native window showing an egui view, drawn by [`crate::raster`].
+
+use crate::app::Shared;
+use crate::raster::{Pictures, Raster, Target};
+use anyhow::{anyhow, Context as _, Result};
+use egui::epaint::text::{FontData, FontDefinitions};
+use egui::epaint::ClippedPrimitive;
+use egui::{Color32, CornerRadius, FontFamily, Stroke, ViewportId};
+use pickpic_core::config::Theme;
+use std::num::NonZeroU32;
+use std::rc::Rc;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
+use winit::event::WindowEvent;
+use winit::window::Window;
+
+pub const ACCENT: Color32 = Color32::from_rgb(46, 196, 182);
+pub const ON_ACCENT: Color32 = Color32::from_rgb(6, 36, 34);
+pub const DANGER: Color32 = Color32::from_rgb(235, 87, 87);
+
+pub trait View {
+    fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx);
+    /// Lets the application reach view-specific methods.
+    fn as_any(&mut self) -> &mut dyn std::any::Any;
+}
+
+/// What a view can reach besides its own state.
+pub struct Cx<'a> {
+    pub shared: &'a mut Shared,
+    pub pictures: &'a mut Pictures,
+    pub window: &'a Window,
+    /// Set to close this window after the frame.
+    pub close: bool,
+}
+
+type Surface = softbuffer::Surface<Rc<Window>, Rc<Window>>;
+
+pub struct Gui {
+    pub window: Rc<Window>,
+    pub view: Box<dyn View>,
+    pub repaint_at: Option<Instant>,
+    surface: Surface,
+    ctx: egui::Context,
+    state: egui_winit::State,
+    raster: Raster,
+    pictures: Pictures,
+}
+
+impl Gui {
+    pub fn new(window: Window, view: Box<dyn View>, theme: Theme) -> Result<Self> {
+        let window = Rc::new(window);
+        let error = |e: softbuffer::SoftBufferError| anyhow!("cannot draw into the window: {e}");
+        let context = softbuffer::Context::new(window.clone()).map_err(error)?;
+        let surface = Surface::new(&context, window.clone()).map_err(error)?;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts());
+        apply_theme(&ctx, theme);
+        let state = egui_winit::State::new(
+            ctx.clone(),
+            ViewportId::ROOT,
+            &*window,
+            Some(window.scale_factor() as f32),
+            None,
+            Some(8192),
+        );
+        window.set_ime_allowed(true);
+        window.request_redraw();
+        let (raster, pictures) = (Raster::default(), Pictures::default());
+        Ok(Self { window, view, repaint_at: None, surface, ctx, state, raster, pictures })
+    }
+
+    pub fn set_theme(&self, theme: Theme) {
+        apply_theme(&self.ctx, theme);
+        self.window.request_redraw();
+    }
+
+    pub fn on_event(&mut self, event: &WindowEvent) {
+        if self.state.on_window_event(&self.window, event).repaint {
+            self.window.request_redraw();
+        }
+    }
+
+    /// Runs the view and shows the result. Returns true if it wants to close.
+    pub fn redraw(&mut self, shared: &mut Shared) -> Result<bool> {
+        let size = self.window.inner_size();
+        let (Some(width), Some(height)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
+            return Ok(false);
+        };
+        self.repaint_at = None;
+        let info = self.state.egui_input_mut().viewports.entry(ViewportId::ROOT).or_default();
+        egui_winit::update_viewport_info(info, &self.ctx, &self.window, false);
+        let input = self.state.take_egui_input(&self.window);
+
+        let (view, pictures, window) = (&mut self.view, &mut self.pictures, &self.window);
+        let mut close = false;
+        let output = self.ctx.run_ui(input, |ui| {
+            let mut cx = Cx { shared, pictures, window, close: false };
+            view.ui(ui, &mut cx);
+            close |= cx.close;
+        });
+        self.state.handle_platform_output(&self.window, output.platform_output);
+        let delay = output.viewport_output.values().map(|v| v.repaint_delay).min().unwrap_or(Duration::MAX);
+        if delay.is_zero() {
+            self.window.request_redraw();
+        } else {
+            self.repaint_at = Instant::now().checked_add(delay);
+        }
+
+        let mut textures = output.textures_delta;
+        self.raster.update(&textures);
+        let primitives = self.ctx.tessellate(output.shapes, output.pixels_per_point);
+        let shown = self.show(width, height, output.pixels_per_point, &primitives);
+        // Even after a failed frame, or textures would pile up.
+        self.raster.free(&textures);
+        textures.clear();
+        shown.map(|()| close)
+    }
+
+    fn show(
+        &mut self,
+        width: NonZeroU32,
+        height: NonZeroU32,
+        scale: f32,
+        primitives: &[ClippedPrimitive],
+    ) -> Result<()> {
+        let error = |e: softbuffer::SoftBufferError| anyhow!("cannot draw into the window: {e}");
+        self.surface.resize(width, height).map_err(error)?;
+        let mut buffer = self.surface.buffer_mut().map_err(error)?;
+        let (width, height) = (width.get() as usize, height.get() as usize);
+        let mut target = Target { pixels: &mut buffer, width, height };
+        self.raster.paint(&mut target, scale, primitives, &self.pictures);
+        self.window.pre_present_notify();
+        buffer.present().map_err(error).context("cannot show the frame")
+    }
+}
+
+/// egui's own fonts plus a system font for Chinese, shared by all windows.
+fn fonts() -> FontDefinitions {
+    static CJK: OnceLock<Option<Arc<FontData>>> = OnceLock::new();
+    let cjk = CJK.get_or_init(|| {
+        let (bytes, index) = pickpic_core::text::cjk_font()?;
+        let mut data = FontData::from_owned(bytes);
+        data.index = index;
+        Some(Arc::new(data))
+    });
+    let mut fonts = FontDefinitions::default();
+    if let Some(cjk) = cjk {
+        fonts.font_data.insert("system-cjk".into(), cjk.clone());
+        for family in [FontFamily::Proportional, FontFamily::Monospace] {
+            // After the Latin font but before the emoji fonts, whose versions of
+            // a few CJK symbols look out of place.
+            let list = fonts.families.entry(family).or_default();
+            list.insert(1.min(list.len()), "system-cjk".into());
+        }
+    }
+    fonts
+}
+
+fn apply_theme(ctx: &egui::Context, theme: Theme) {
+    let dark = theme == Theme::Dark;
+    let grey = |d: u8, l: u8| Color32::from_gray(if dark { d } else { l });
+    let mut v = if dark { egui::Visuals::dark() } else { egui::Visuals::light() };
+    v.panel_fill = if dark { Color32::from_rgb(24, 27, 32) } else { Color32::from_rgb(247, 248, 250) };
+    v.window_fill = if dark { Color32::from_rgb(33, 37, 44) } else { Color32::WHITE };
+    v.extreme_bg_color = if dark { Color32::from_rgb(16, 18, 22) } else { Color32::WHITE };
+    v.faint_bg_color = if dark { Color32::from_rgb(33, 37, 44) } else { Color32::WHITE };
+    v.window_stroke = Stroke::new(1.0, grey(58, 214));
+    v.selection.bg_fill = ACCENT;
+    v.selection.stroke = Stroke::new(1.0, ON_ACCENT);
+    v.hyperlink_color = if dark { ACCENT } else { Color32::from_rgb(12, 122, 112) };
+    let radius = CornerRadius::same(6);
+    let w = &mut v.widgets;
+    for state in [&mut w.noninteractive, &mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
+        state.corner_radius = radius;
+        state.expansion = 0.0;
+    }
+    w.noninteractive.fg_stroke.color = grey(208, 45);
+    w.noninteractive.bg_stroke.color = grey(52, 224);
+    w.inactive.fg_stroke.color = grey(222, 35);
+    let button = if dark { Color32::from_rgb(46, 52, 62) } else { Color32::from_rgb(232, 235, 240) };
+    w.inactive.bg_fill = button;
+    w.inactive.weak_bg_fill = button;
+    let hover = if dark { Color32::from_rgb(59, 67, 80) } else { Color32::from_rgb(219, 224, 232) };
+    w.hovered.bg_fill = hover;
+    w.hovered.weak_bg_fill = hover;
+    w.hovered.bg_stroke = Stroke::new(1.0, ACCENT);
+    w.active.weak_bg_fill = hover;
+    w.active.bg_stroke = Stroke::new(1.0, ACCENT);
+
+    ctx.set_theme(if dark { egui::Theme::Dark } else { egui::Theme::Light });
+    ctx.all_styles_mut(|style| {
+        style.visuals = v.clone();
+        style.spacing.item_spacing = egui::vec2(8.0, 8.0);
+        style.spacing.button_padding = egui::vec2(10.0, 5.0);
+        style.spacing.interact_size.y = 26.0;
+        // Keeps the scroll bar from covering the edge of the content.
+        style.spacing.scroll.floating_allocated_width = 10.0;
+        for font in style.text_styles.values_mut() {
+            font.size *= 1.08;
+        }
+    });
+}

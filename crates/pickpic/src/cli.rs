@@ -1,0 +1,135 @@
+//! Command line parsing.
+
+use anyhow::{bail, Context as _, Result};
+use pickpic_core::config::Action;
+use pickpic_core::Rect;
+use std::path::{Path, PathBuf};
+
+pub const USAGE: &str = "\
+PickPic — screen capture, annotation and sharing
+
+Usage:
+  pickpic [--hidden]          Start, or show the window of the running instance
+  pickpic ACTION              Run an action, starting PickPic if necessary
+  pickpic open FILE           Edit an image
+  pickpic upload FILE         Upload a file to the chosen destination
+  pickpic show|folder|quit    Control the running instance
+  pickpic capture [AREA] -o FILE [--cursor] [--delay SECONDS]
+                              Capture straight to a file, without any window
+Actions:
+  region fullscreen monitor window last-region scrolling record
+  color-picker scan-qr pin-region
+Areas:
+  fullscreen (default), monitor, window, or X,Y,WIDTHxHEIGHT
+";
+
+#[derive(Debug, PartialEq)]
+pub enum Area {
+    Fullscreen,
+    Monitor,
+    Window,
+    Region(Rect),
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Cli {
+    Help,
+    Version,
+    Start {
+        hidden: bool,
+    },
+    /// Text understood by [`crate::app::Command::from_message`].
+    Message(String),
+    Capture {
+        area: Area,
+        output: PathBuf,
+        cursor: bool,
+        delay: f64,
+    },
+}
+
+pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli> {
+    let mut args = args.into_iter();
+    let Some(first) = args.next() else { return Ok(Cli::Start { hidden: false }) };
+    let cli = match first.as_str() {
+        "-h" | "--help" | "help" => Cli::Help,
+        "-V" | "--version" => Cli::Version,
+        "--hidden" => Cli::Start { hidden: true },
+        "open" | "upload" => {
+            let file = args.next().with_context(|| format!("{first} needs a file"))?;
+            // The running instance has a different working directory.
+            let path = std::path::absolute(Path::new(&file))?;
+            Cli::Message(format!("{first}\n{}", path.to_str().context("the path is not valid Unicode")?))
+        }
+        "capture" => return parse_capture(args),
+        "show" | "folder" | "quit" => Cli::Message(first),
+        id if Action::from_id(id).is_some() => Cli::Message(first),
+        // Files dropped onto the program icon.
+        file if Path::new(file).is_file() => return parse(["open".to_owned(), first]),
+        other => bail!("unknown command {other:?}"),
+    };
+    if let Some(extra) = args.next() {
+        bail!("unexpected argument {extra:?}");
+    }
+    Ok(cli)
+}
+
+fn parse_capture(mut args: impl Iterator<Item = String>) -> Result<Cli> {
+    let (mut area, mut output, mut cursor, mut delay) = (Area::Fullscreen, None, false, 0.0);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-o" | "--output" => output = Some(args.next().context("--output needs a file")?.into()),
+            "--cursor" => cursor = true,
+            "--delay" => {
+                let text = args.next().context("--delay needs a number of seconds")?;
+                delay = text.parse().ok().filter(|d| (0.0..=3600.0).contains(d)).context("invalid delay")?;
+            }
+            "fullscreen" => area = Area::Fullscreen,
+            "monitor" => area = Area::Monitor,
+            "window" => area = Area::Window,
+            region => area = Area::Region(parse_region(region).with_context(|| format!("invalid area {region:?}"))?),
+        }
+    }
+    Ok(Cli::Capture { area, output: output.context("capture needs -o FILE")?, cursor, delay })
+}
+
+fn parse_region(text: &str) -> Option<Rect> {
+    let mut parts = text.splitn(3, ',');
+    let (x, y) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
+    let (w, h) = parts.next()?.split_once('x')?;
+    Some(Rect::new(x, y, w.parse().ok()?, h.parse().ok()?)).filter(|r| !r.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(line: &str) -> Result<Cli> {
+        parse(line.split_whitespace().map(str::to_owned))
+    }
+
+    #[test]
+    fn parses_commands() {
+        assert_eq!(run("").unwrap(), Cli::Start { hidden: false });
+        assert_eq!(run("--hidden").unwrap(), Cli::Start { hidden: true });
+        assert_eq!(run("scan-qr").unwrap(), Cli::Message("scan-qr".into()));
+        assert!(run("bogus").is_err() && run("region extra").is_err() && run("open").is_err());
+        let Cli::Message(message) = run("open some/file.png").unwrap() else { panic!() };
+        let path = message.strip_prefix("open\n").unwrap();
+        assert!(Path::new(path).is_absolute() && path.ends_with("file.png"));
+    }
+
+    #[test]
+    fn parses_headless_captures() {
+        let expected = Cli::Capture {
+            area: Area::Region(Rect::new(-5, 10, 300, 200)),
+            output: "a.png".into(),
+            cursor: true,
+            delay: 1.5,
+        };
+        assert_eq!(run("capture -5,10,300x200 -o a.png --cursor --delay 1.5").unwrap(), expected);
+        for bad in ["capture", "capture 1,2,0x5 -o a", "capture 1,2 -o a", "capture -o a --delay -1"] {
+            assert!(run(bad).is_err(), "{bad}");
+        }
+    }
+}

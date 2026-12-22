@@ -1,0 +1,29 @@
+[Desktop Entry]
+Type=Application
+Name=PickPic
+GenericName=Screen Capture
+GenericName[zh_TW]=螢幕擷取
+Comment=Capture, annotate, record and share your screen
+Comment[zh_TW]=擷取、標註、錄製與分享螢幕畫面
+Exec=pickpic
+Icon=pickpic
+Terminal=false
+Categories=Utility;Graphics;
+Keywords=screenshot;screen;capture;record;gif;
+Keywords[zh_TW]=截圖;擷取;螢幕;錄影;
+Actions=region;fullscreen;record;
+
+[Desktop Action region]
+Name=Capture a Region
+Name[zh_TW]=擷取區域
+Exec=pickpic region
+
+[Desktop Action fullscreen]
+Name=Capture the Full Screen
+Name[zh_TW]=擷取全螢幕
+Exec=pickpic fullscreen
+
+[Desktop Action record]
+Name=Record the Screen
+Name[zh_TW]=螢幕錄影
+Exec=pickpic record

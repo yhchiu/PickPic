@@ -1,0 +1,206 @@
+//! Small helper windows: notifications, pinned images and recording controls.
+
+use super::{fit, FULL};
+use crate::app::Command;
+use crate::gui::{Cx, View, ACCENT, DANGER};
+use crate::recorder::Control;
+use egui::{vec2, Color32, PointerButton, Sense, Stroke, StrokeKind};
+use pickpic_core::i18n::t;
+use pickpic_core::RgbaImage;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use winit::dpi::PhysicalSize;
+
+const PICTURE: u64 = 1;
+
+/// Shown in the corner after a capture.
+pub struct Toast {
+    pub title: String,
+    pub detail: String,
+    pub error: bool,
+    pub image: Option<Arc<RgbaImage>>,
+    /// Opened by a click.
+    pub target: Option<PathBuf>,
+    pub until: Instant,
+}
+
+impl Toast {
+    pub const SIZE: (f64, f64) = (340.0, 92.0);
+
+    pub fn new(title: impl Into<String>, detail: impl Into<String>) -> Self {
+        let until = Instant::now() + Duration::from_secs(5);
+        Self { title: title.into(), detail: detail.into(), error: false, image: None, target: None, until }
+    }
+
+    pub fn error(detail: impl Into<String>) -> Self {
+        let until = Instant::now() + Duration::from_secs(9);
+        Self { error: true, until, ..Self::new(t("Something went wrong", "發生錯誤"), detail) }
+    }
+}
+
+impl View for Toast {
+    fn as_any(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
+        let area = ui.ctx().content_rect();
+        let response = ui.interact(area, ui.scope_id().with("toast"), Sense::click());
+        if response.hovered() {
+            self.until = self.until.max(Instant::now() + Duration::from_secs(2));
+        }
+        let left = self.until.saturating_duration_since(Instant::now());
+        ui.ctx().request_repaint_after(left);
+        cx.close = left.is_zero() || response.clicked() || response.secondary_clicked();
+        if let (true, Some(target)) = (response.clicked(), &self.target) {
+            crate::tasks::open_external(target);
+        }
+
+        let painter = ui.painter();
+        let accent = if self.error { DANGER } else { ACCENT };
+        painter.rect_filled(area, 0.0, ui.visuals().window_fill);
+        painter.rect_stroke(area, 0.0, ui.visuals().window_stroke, StrokeKind::Inside);
+        painter.rect_filled(area.with_max_x(area.left() + 4.0), 0.0, accent);
+        let mut text = area.shrink2(vec2(18.0, 12.0));
+        if let Some(image) = &self.image {
+            let frame = area.with_min_x(area.right() - 116.0).shrink(10.0);
+            let size = vec2(image.width() as f32, image.height() as f32);
+            let id = cx.pictures.set(PICTURE, image.clone());
+            painter.image(id, fit(size, frame), FULL, Color32::WHITE);
+            text.max.x = frame.left() - 8.0;
+        }
+        ui.scope_builder(egui::UiBuilder::new().max_rect(text), |ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            ui.add(egui::Label::new(egui::RichText::new(&self.title).strong()).truncate().selectable(false));
+            let detail = egui::RichText::new(&self.detail).small();
+            ui.add(egui::Label::new(detail).wrap().selectable(false));
+        });
+    }
+}
+
+/// An image that floats above other windows.
+pub struct Pin {
+    image: Arc<RgbaImage>,
+    zoom: f32,
+}
+
+impl Pin {
+    pub fn new(image: Arc<RgbaImage>) -> Self {
+        Self { image, zoom: 1.0 }
+    }
+
+    pub fn size(&self) -> PhysicalSize<u32> {
+        let scaled = |v: u32| ((v as f32 * self.zoom).round() as u32).max(24);
+        PhysicalSize::new(scaled(self.image.width()), scaled(self.image.height()))
+    }
+}
+
+impl View for Pin {
+    fn as_any(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
+        let area = ui.ctx().content_rect();
+        if !cx.pictures.has(PICTURE) {
+            cx.pictures.set(PICTURE, self.image.clone());
+        }
+        ui.painter().image(egui::TextureId::User(PICTURE), area, FULL, Color32::WHITE);
+        ui.painter().rect_stroke(area, 0.0, Stroke::new(1.0, ACCENT), StrokeKind::Inside);
+        let response = ui.interact(area, ui.scope_id().with("pin"), Sense::click_and_drag());
+        if response.drag_started_by(PointerButton::Primary) {
+            let _ = cx.window.drag_window();
+        }
+        let wheel = ui.input(|i| i.smooth_scroll_delta().y);
+        if response.hovered() && wheel != 0.0 {
+            self.zoom = (self.zoom * (wheel / 400.0).exp()).clamp(0.1, 8.0);
+            let _ = cx.window.request_inner_size(self.size());
+        }
+        response.context_menu(|ui| {
+            if ui.button(t("Copy", "複製")).clicked() {
+                cx.shared.clipboard.set_image(self.image.clone());
+                ui.close();
+            }
+            if ui.button(t("Edit", "編輯")).clicked() {
+                cx.shared.send(Command::Edit(self.image.clone(), Default::default()));
+                cx.close = true;
+            }
+            if ui.button(t("Original size", "原始大小")).clicked() {
+                self.zoom = 1.0;
+                let _ = cx.window.request_inner_size(self.size());
+                ui.close();
+            }
+            if ui.button(t("Close", "關閉")).clicked() {
+                cx.close = true;
+            }
+        });
+        cx.close |= response.double_clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+    }
+}
+
+/// Controls shown while a recording or scrolling capture runs.
+pub struct Bar {
+    control: Control,
+    started: Instant,
+    recording: bool,
+}
+
+impl Bar {
+    pub const SIZE: (f64, f64) = (300.0, 44.0);
+
+    pub fn new(control: Control, recording: bool) -> Self {
+        Self { control, started: Instant::now(), recording }
+    }
+}
+
+impl View for Bar {
+    fn as_any(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _cx: &mut Cx) {
+        let area = ui.ctx().content_rect();
+        ui.painter().rect_filled(area, 0.0, ui.visuals().window_fill);
+        ui.painter().rect_stroke(area, 0.0, ui.visuals().window_stroke, StrokeKind::Inside);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(area.shrink2(vec2(12.0, 8.0))), |ui| {
+            ui.horizontal_centered(|ui| {
+                let (dot, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
+                ui.painter().circle_filled(dot.center(), 5.0, if self.recording { DANGER } else { ACCENT });
+                let running = self.control.running();
+                if !running {
+                    // Finishing a video can take a while; the timer standing still
+                    // without a word would look like a hang.
+                    ui.label(t("Saving…", "正在儲存…"));
+                } else if self.recording {
+                    let seconds = self.started.elapsed().as_secs();
+                    ui.monospace(format!("{:02}:{:02}", seconds / 60, seconds % 60));
+                } else {
+                    ui.label(t("Scrolling — move the mouse to stop", "捲動中，移動滑鼠即停止"));
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button(t("Discard", "捨棄")).clicked() {
+                        self.control.discard();
+                    }
+                    if self.recording && running && ui.button(t("Stop", "停止")).clicked() {
+                        self.control.stop();
+                    }
+                });
+            });
+        });
+        ui.ctx().request_repaint_after(Duration::from_millis(200));
+    }
+}
+
+/// One side of the frame around a region being recorded.
+pub struct Edge;
+
+impl View for Edge {
+    fn as_any(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _cx: &mut Cx) {
+        ui.painter().rect_filled(ui.ctx().content_rect(), 0.0, DANGER);
+    }
+}

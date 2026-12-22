@@ -1,0 +1,1004 @@
+//! The event loop: owns all windows and turns commands into actions.
+
+use crate::clipboard::Clipboard;
+use crate::gui::{Gui, View};
+use crate::hotkeys::Hotkeys;
+use crate::recorder::{self, Control};
+use crate::select::Selector;
+use crate::tasks::{self, Job, Meta, Payload, Saved, Uploading};
+use crate::tray::Tray;
+use crate::views::editor::{Editor, NOTHING};
+use crate::views::main::Main;
+use crate::views::overlay::{hex, Overlay, Selection};
+use crate::views::small::{Bar, Edge, Pin, Toast};
+use anyhow::{ensure, Context as _, Result};
+use pickpic_core::config::{Action, AfterCapture, Language, Paths, RecordFormat, Settings};
+use pickpic_core::history::{Entry, History};
+use pickpic_core::i18n::{self, t};
+use pickpic_core::output::{self, Format};
+use pickpic_core::upload::{self, Uploader};
+use pickpic_core::{naming, Rect, RgbaImage};
+use pickpic_platform::{Desktop, Screen, Session};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use winit::application::ApplicationHandler;
+use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
+use winit::event::WindowEvent;
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
+use winit::window::{Fullscreen, Window, WindowAttributes, WindowId, WindowLevel};
+
+pub type Proxy = EventLoopProxy<Command>;
+
+/// Everything that can happen. Views, threads, hotkeys, the tray and other
+/// instances all send these.
+pub enum Command {
+    /// From the main window, which gets out of the way first.
+    Run(Action),
+    /// From anywhere else.
+    RunAsIs(Action),
+    Hotkey(u32),
+    Show,
+    OpenFolder,
+    Quit,
+
+    Captured(Action, Result<Box<Desktop>>),
+    Selected(Option<Rect>),
+    RedrawOverlays(WindowId),
+    Recorded(Result<Option<(PathBuf, Rect)>>),
+    Scrolled(Result<Option<RgbaImage>>),
+
+    Finish(Arc<RgbaImage>, Meta, AfterCapture),
+    Edit(Arc<RgbaImage>, Meta),
+    Open(PathBuf),
+    CopyFile(PathBuf),
+    SaveAs(Arc<RgbaImage>, Meta),
+    Upload(Payload, Option<i64>),
+    Saved(Saved),
+    Uploaded(Uploading),
+    Failed(String),
+    Notify(String, String),
+
+    /// Carries the previous settings.
+    SettingsChanged(Box<Settings>),
+    ApplyHotkeys,
+    SetDirectory(PathBuf),
+    ImportUploader(PathBuf),
+    Thumbnail(i64, Option<RgbaImage>),
+}
+
+impl Command {
+    /// Names shared by the tray menu and the command line.
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "show" => Some(Command::Show),
+            "folder" => Some(Command::OpenFolder),
+            "quit" => Some(Command::Quit),
+            _ => Action::from_id(id).map(Command::RunAsIs),
+        }
+    }
+
+    /// A message from the command line of this or another process: a name, and
+    /// for some a path on the second line.
+    pub fn from_message(message: &str) -> Option<Self> {
+        match message.split_once('\n') {
+            None => Self::from_id(message),
+            Some(("open", path)) => Some(Command::Open(path.into())),
+            Some(("upload", path)) => Some(Command::Upload(Payload::File(path.into()), None)),
+            Some(_) => None,
+        }
+    }
+}
+
+/// State that views may use directly.
+pub struct Shared {
+    pub settings: Settings,
+    pub paths: Paths,
+    pub history: History,
+    pub uploaders: Vec<(PathBuf, Uploader)>,
+    pub hotkey_errors: BTreeMap<Action, String>,
+    pub clipboard: Clipboard,
+    pub proxy: Proxy,
+    pub session: Session,
+    pub tray: bool,
+}
+
+impl Shared {
+    pub fn send(&self, command: Command) {
+        // Fails only while the application is shutting down.
+        let _ = self.proxy.send_event(command);
+    }
+
+    fn uploader(&self) -> Result<Uploader> {
+        let upload = &self.settings.upload;
+        let name = upload.destination.as_str();
+        ensure!(!name.is_empty(), t("No upload destination is chosen", "尚未選擇上傳目的地").to_owned());
+        if name == "Imgur" {
+            let id = upload.imgur_client_id.trim();
+            ensure!(!id.is_empty(), t("The Imgur Client ID is missing", "尚未填寫 Imgur Client ID").to_owned());
+            return Ok(Uploader::imgur(id));
+        }
+        let found = self.uploaders.iter().find(|(_, u)| u.name == name);
+        found.map(|(_, u)| u.clone()).with_context(|| format!("no uploader is named {name}"))
+    }
+}
+
+/// How a window is presented.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Style {
+    Normal,
+    /// Borderless and on top, but movable by the user.
+    Floating,
+    /// Placed exactly, outside the window manager's control.
+    Popup,
+}
+
+pub struct App {
+    shared: Shared,
+    windows: HashMap<WindowId, Gui>,
+    main: Option<WindowId>,
+    overlays: Vec<WindowId>,
+    toast: Option<WindowId>,
+    /// Controls and frame of the running job.
+    job_windows: Vec<WindowId>,
+    job: Option<Control>,
+    selection: Option<Rc<RefCell<Selection>>>,
+    pending: Option<(Instant, Action)>,
+    capturing: bool,
+    main_hidden: bool,
+    last_region: Option<Rect>,
+    previous_focus: Option<u64>,
+    screen: Option<Screen>,
+    hotkeys: Option<Hotkeys>,
+    tray: Option<Tray>,
+    /// Started without a window: keep running even when none is open.
+    background: bool,
+    start: Vec<Command>,
+    started: bool,
+}
+
+impl App {
+    pub fn new(settings: Settings, paths: Paths, proxy: Proxy, background: bool, start: Vec<Command>) -> Self {
+        let shared = Shared {
+            history: History::load(&paths.history_file()),
+            uploaders: upload::list(&paths.uploaders_dir()),
+            hotkey_errors: BTreeMap::new(),
+            clipboard: Clipboard::start(),
+            session: pickpic_platform::session(),
+            tray: false,
+            settings,
+            paths,
+            proxy,
+        };
+        Self {
+            shared,
+            windows: HashMap::new(),
+            main: None,
+            overlays: Vec::new(),
+            toast: None,
+            job_windows: Vec::new(),
+            job: None,
+            selection: None,
+            pending: None,
+            capturing: false,
+            main_hidden: false,
+            last_region: None,
+            previous_focus: None,
+            screen: None,
+            hotkeys: None,
+            tray: None,
+            background,
+            start,
+            started: false,
+        }
+    }
+
+    fn open(
+        &mut self,
+        target: &ActiveEventLoop,
+        attributes: WindowAttributes,
+        view: Box<dyn View>,
+    ) -> Option<WindowId> {
+        let attributes = attributes.with_window_icon(crate::icon::for_window());
+        // On Windows the above is only the title bar; this is the task bar and Alt+Tab.
+        #[cfg(windows)]
+        let attributes = winit::platform::windows::WindowAttributesExtWindows::with_taskbar_icon(
+            attributes,
+            crate::icon::for_window(),
+        );
+        let gui = target
+            .create_window(attributes)
+            .context("cannot create a window")
+            .and_then(|window| Gui::new(window, view, self.shared.settings.general.theme));
+        match gui {
+            Ok(mut gui) => {
+                let id = gui.window.id();
+                // Paint before the first expose event so no blank frame shows.
+                if let Err(e) = gui.redraw(&mut self.shared) {
+                    log::debug!("early frame: {e:#}");
+                }
+                self.windows.insert(id, gui);
+                Some(id)
+            }
+            Err(e) => {
+                log::error!("{e:#}");
+                None
+            }
+        }
+    }
+
+    fn attributes(&self, title: &str, style: Style) -> WindowAttributes {
+        let mut a = Window::default_attributes().with_title(title);
+        if style != Style::Normal {
+            a = a.with_decorations(false).with_resizable(false).with_window_level(WindowLevel::AlwaysOnTop);
+        }
+        #[cfg(target_os = "linux")]
+        {
+            use winit::platform::{wayland, x11};
+            if self.shared.session == Session::Wayland {
+                a = wayland::WindowAttributesExtWayland::with_name(a, "pickpic", "pickpic");
+            } else {
+                a = x11::WindowAttributesExtX11::with_name(a, "pickpic", "pickpic");
+                if style == Style::Popup {
+                    a = x11::WindowAttributesExtX11::with_override_redirect(a, true);
+                }
+            }
+        }
+        #[cfg(windows)]
+        {
+            use winit::platform::windows::WindowAttributesExtWindows;
+            a = a.with_skip_taskbar(style != Style::Normal);
+            // Dropping files needs OLE, which conflicts with other users of COM
+            // on this thread for windows that do not need it.
+            a = a.with_drag_and_drop(style == Style::Normal);
+        }
+        a
+    }
+
+    fn close(&mut self, target: &ActiveEventLoop, id: WindowId) {
+        self.windows.remove(&id);
+        if self.main == Some(id) {
+            self.main = None;
+            let stay = self.background || (self.shared.tray && self.shared.settings.general.close_to_tray);
+            if !stay && self.job.is_none() {
+                return target.exit();
+            }
+        }
+        if self.toast == Some(id) {
+            self.toast = None;
+        }
+    }
+
+    fn show_main(&mut self, target: &ActiveEventLoop) {
+        self.main_hidden = false;
+        if let Some(gui) = self.main.and_then(|id| self.windows.get(&id)) {
+            gui.window.set_visible(true);
+            gui.window.set_minimized(false);
+            gui.window.focus_window();
+            gui.window.request_redraw();
+            return;
+        }
+        let attributes = self
+            .attributes("PickPic", Style::Normal)
+            .with_inner_size(LogicalSize::new(940.0, 680.0))
+            .with_min_inner_size(LogicalSize::new(780.0, 480.0));
+        let view = Box::new(Main::new(&self.shared.settings));
+        self.main = self.open(target, attributes, view);
+    }
+
+    fn hide_main(&mut self) -> bool {
+        let Some(gui) = self.main.and_then(|id| self.windows.get(&id)) else { return false };
+        if self.shared.session == Session::Wayland {
+            gui.window.set_minimized(true);
+        } else {
+            gui.window.set_visible(false);
+        }
+        self.main_hidden = true;
+        true
+    }
+
+    fn restore_main(&mut self, target: &ActiveEventLoop) {
+        if std::mem::take(&mut self.main_hidden) {
+            self.show_main(target);
+        }
+    }
+
+    fn fail(&mut self, target: &ActiveEventLoop, message: impl Into<String>) {
+        let message = message.into();
+        log::error!("{message}");
+        self.show_toast(target, Toast::error(message));
+    }
+
+    fn show_toast(&mut self, target: &ActiveEventLoop, toast: Toast) {
+        if self.shared.session == Session::Wayland {
+            // Wayland windows cannot choose a corner; let the desktop show it.
+            std::thread::spawn(move || {
+                if let Err(e) = pickpic_platform::notify(&toast.title, &toast.detail) {
+                    log::warn!("cannot show a notification: {e:#}");
+                }
+            });
+            return;
+        }
+        if let Some(old) = self.toast.take() {
+            self.windows.remove(&old);
+        }
+        let monitor = target.primary_monitor().or_else(|| target.available_monitors().next());
+        let Some(monitor) = monitor else { return };
+        let scale = monitor.scale_factor();
+        let size = LogicalSize::new(Toast::SIZE.0, Toast::SIZE.1).to_physical::<u32>(scale);
+        let margin = |points: f64| (points * scale) as i32;
+        let x = monitor.position().x + monitor.size().width as i32 - size.width as i32 - margin(16.0);
+        // Leave room for a panel at the bottom.
+        let y = monitor.position().y + monitor.size().height as i32 - size.height as i32 - margin(60.0);
+        let attributes = self
+            .attributes("PickPic notification", Style::Popup)
+            .with_active(false)
+            .with_inner_size(size)
+            .with_position(PhysicalPosition::new(x, y));
+        self.toast = self.open(target, attributes, Box::new(toast));
+    }
+
+    // ---- Capturing ----
+
+    fn run(&mut self, target: &ActiveEventLoop, action: Action, hide: bool) {
+        if let Some(job) = &self.job {
+            // The same hotkey that started a recording ends it.
+            job.stop();
+            return;
+        }
+        if self.selection.is_some() || self.capturing || self.pending.is_some() {
+            return;
+        }
+        if let Some(toast) = self.toast.take() {
+            self.windows.remove(&toast);
+        }
+        let mut delay = Duration::from_secs(self.shared.settings.capture.delay_seconds as u64);
+        if hide && self.hide_main() {
+            // Give the desktop time to finish its closing animation.
+            delay += Duration::from_millis(250);
+        }
+        if delay.is_zero() {
+            self.begin(target, action);
+        } else {
+            self.pending = Some((Instant::now() + delay, action));
+        }
+    }
+
+    fn begin(&mut self, _target: &ActiveEventLoop, action: Action) {
+        self.capturing = true;
+        let cursor = self.shared.settings.capture.include_cursor && action != Action::ColorPicker;
+        let proxy = self.shared.proxy.clone();
+        // On Wayland this may wait for the user to answer a dialog.
+        std::thread::spawn(move || {
+            let desktop = Screen::open().and_then(|s| s.desktop(cursor)).map(Box::new);
+            let _ = proxy.send_event(Command::Captured(action, desktop));
+        });
+    }
+
+    fn captured(&mut self, target: &ActiveEventLoop, action: Action, desktop: Desktop) {
+        let window_meta = |w: &Option<pickpic_platform::WindowInfo>| {
+            w.as_ref().map(|w| Meta { title: w.title.clone(), process: w.process.clone() }).unwrap_or_default()
+        };
+        let meta = window_meta(&desktop.active);
+        let direct = match action {
+            Action::Fullscreen => Some(desktop.area),
+            Action::Monitor => desktop.current_monitor().map(|m| m.rect),
+            Action::Window => match &desktop.active {
+                Some(window) => Some(window.rect),
+                None => {
+                    self.restore_main(target);
+                    return self.fail(target, t("There is no active window to capture", "找不到作用中的視窗"));
+                }
+            },
+            Action::LastRegion => self.last_region,
+            _ => None,
+        };
+        if let Some(image) = direct.and_then(|rect| desktop.crop(rect)) {
+            self.restore_main(target);
+            let tasks = self.shared.settings.after_capture.clone();
+            return self.finish(target, Arc::new(image), meta, tasks);
+        }
+        self.open_overlays(target, action, desktop);
+    }
+
+    fn open_overlays(&mut self, target: &ActiveEventLoop, action: Action, desktop: Desktop) {
+        let options = &self.shared.settings.capture;
+        // Recording and scrolling start at once, so allow adjusting first.
+        let quick = options.quick_select && !matches!(action, Action::Record | Action::Scrolling);
+        let monitors: Vec<Rect> = desktop.monitors.iter().map(|m| m.rect).collect();
+        let selection = Selection::new(action, desktop, quick, options.detect_windows, options.show_magnifier);
+        let selection = Rc::new(RefCell::new(selection));
+        self.selection = Some(selection.clone());
+
+        // Wayland outputs are matched by their arrangement.
+        let mut outputs: Vec<_> = target.available_monitors().collect();
+        outputs.sort_by_key(|m| (m.position().x, m.position().y));
+        let mut order: Vec<usize> = (0..monitors.len()).collect();
+        order.sort_by_key(|i| (monitors[*i].x, monitors[*i].y));
+
+        for (rank, index) in order.into_iter().enumerate() {
+            let rect = monitors[index];
+            let mut attributes = self.attributes("PickPic selection", Style::Popup);
+            if self.shared.session == Session::Wayland {
+                attributes = attributes.with_fullscreen(Some(Fullscreen::Borderless(outputs.get(rank).cloned())));
+            } else {
+                attributes = attributes
+                    .with_position(PhysicalPosition::new(rect.x, rect.y))
+                    .with_inner_size(PhysicalSize::new(rect.w, rect.h));
+            }
+            let view = Box::new(Overlay::new(selection.clone(), rect));
+            let opened = self.open(target, attributes, view);
+            self.overlays.extend(opened);
+        }
+        if self.overlays.is_empty() {
+            self.selection = None;
+            self.restore_main(target);
+            return self.fail(target, t("The selection window cannot be opened", "無法開啟選取視窗"));
+        }
+        self.focus_overlay();
+    }
+
+    /// Popups get no keyboard input on X11 unless they take it.
+    fn focus_overlay(&mut self) {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let Some(gui) = self.overlays.first().and_then(|id| self.windows.get(id)) else { return };
+        gui.window.focus_window();
+        let handle = match gui.window.window_handle().map(|h| h.as_raw()) {
+            // 32 bits wide on 32-bit systems.
+            #[allow(clippy::unnecessary_cast)]
+            Ok(RawWindowHandle::Xlib(h)) => h.window as u64,
+            Ok(RawWindowHandle::Win32(h)) => h.hwnd.get() as usize as u64,
+            _ => return,
+        };
+        self.previous_focus = self.screen.as_ref().and_then(|s| s.take_focus(handle));
+    }
+
+    fn selected(&mut self, target: &ActiveEventLoop, rect: Option<Rect>) {
+        for id in std::mem::take(&mut self.overlays) {
+            self.windows.remove(&id);
+        }
+        if let (Some(screen), Some(focus)) = (&self.screen, self.previous_focus.take()) {
+            screen.restore_focus(focus);
+        }
+        let Some(selection) = self.selection.take() else { return };
+        let selection = selection.borrow();
+        let Some(rect) = rect else { return self.restore_main(target) };
+        let purpose = selection.purpose;
+        if matches!(purpose, Action::Record | Action::Scrolling) {
+            let started = self.start_job(target, purpose, rect);
+            if let Err(e) = started {
+                self.restore_main(target);
+                self.fail(target, format!("{e:#}"));
+            }
+            return;
+        }
+        self.restore_main(target);
+        if purpose == Action::ColorPicker {
+            if let Some(color) = selection.color_at((rect.x, rect.y)) {
+                self.shared.clipboard.set_text(hex(color));
+                let swatch = RgbaImage::from_pixel(72, 72, output::rgb(color[0], color[1], color[2]));
+                let detail = format!("RGB {}, {}, {}", color[0], color[1], color[2]);
+                let title = format!("{} {}", hex(color), t("copied", "已複製"));
+                self.show_toast(target, Toast { image: Some(Arc::new(swatch)), ..Toast::new(title, detail) });
+            }
+            return;
+        }
+        let Some(image) = selection.desktop.crop(rect) else { return };
+        match purpose {
+            Action::ScanQr => match pickpic_core::qr::decode(&image) {
+                found if found.is_empty() => {
+                    self.fail(target, t("No QR code was found in this region", "這個區域內找不到 QR Code"));
+                }
+                found => {
+                    let text = found.join("\n");
+                    self.shared.clipboard.set_text(&text);
+                    let mut toast = Toast::new(t("QR code copied", "已複製 QR Code 內容"), &text);
+                    // Only links open on click; anything else is just text.
+                    toast.target = upload::is_http(&text).then(|| text.into());
+                    self.show_toast(target, toast);
+                }
+            },
+            Action::PinRegion => self.pin(target, Arc::new(image), Some(rect)),
+            _ => {
+                self.last_region = Some(rect);
+                let (x, y) = (rect.x + rect.w as i32 / 2, rect.y + rect.h as i32 / 2);
+                let window = selection.desktop.windows.iter().find(|w| w.rect.contains(x, y));
+                let meta =
+                    window.map(|w| Meta { title: w.title.clone(), process: w.process.clone() }).unwrap_or_default();
+                let tasks = self.shared.settings.after_capture.clone();
+                self.finish(target, Arc::new(image), meta, tasks);
+            }
+        }
+    }
+
+    fn start_job(&mut self, target: &ActiveEventLoop, purpose: Action, rect: Rect) -> Result<()> {
+        let control = Control::default();
+        let recording = purpose == Action::Record;
+        let proxy = self.shared.proxy.clone();
+        let bounds = Selector::new(self.monitors(), Vec::new(), false, (rect.x, rect.y)).current().unwrap_or(rect);
+        // Open the windows first so they are not part of the first frame.
+        let scale = target.primary_monitor().map_or(1.0, |m| m.scale_factor());
+        let size: PhysicalSize<u32> = LogicalSize::new(Bar::SIZE.0, Bar::SIZE.1).to_physical(scale);
+        let gap = 10;
+        let below = rect.bottom() + gap + size.height as i32 <= bounds.bottom();
+        let above = rect.y - gap - size.height as i32 >= bounds.y;
+        let y = match (below, above) {
+            (true, _) => rect.bottom() + gap,
+            (_, true) => rect.y - gap - size.height as i32,
+            _ => bounds.bottom() - size.height as i32 - gap,
+        };
+        let place = Rect::new(rect.x, y, size.width, size.height).clamp_into(&bounds);
+        let popup = |app: &mut Self, area: Rect, view: Box<dyn View>| {
+            let attributes = app
+                .attributes("PickPic recorder", Style::Popup)
+                .with_active(false)
+                .with_position(PhysicalPosition::new(area.x, area.y))
+                .with_inner_size(PhysicalSize::new(area.w, area.h));
+            let id = app.open(target, attributes, view);
+            app.job_windows.extend(id);
+        };
+        popup(self, place, Box::new(Bar::new(control.clone(), recording)));
+        let e = 3;
+        let (w, h) = (rect.w + 2 * e as u32, rect.h);
+        for edge in [
+            Rect::new(rect.x - e, rect.y - e, w, e as u32),
+            Rect::new(rect.x - e, rect.bottom(), w, e as u32),
+            Rect::new(rect.x - e, rect.y, e as u32, h),
+            Rect::new(rect.right(), rect.y, e as u32, h),
+        ] {
+            popup(self, edge, Box::new(Edge));
+        }
+
+        if recording {
+            let result = self.create_recording(rect);
+            let file = match result {
+                Ok(file) => file,
+                Err(e) => {
+                    self.close_job_windows();
+                    return Err(e);
+                }
+            };
+            recorder::record(rect, self.shared.settings.record.clone(), file, control.clone(), proxy);
+        } else {
+            recorder::scroll(rect, self.shared.settings.capture.clone(), control.clone(), proxy);
+        }
+        self.job = Some(control);
+        Ok(())
+    }
+
+    fn create_recording(&mut self, rect: Rect) -> Result<(std::fs::File, PathBuf)> {
+        self.shared.settings.output.counter += 1;
+        self.save_settings();
+        let settings = &self.shared.settings;
+        let ctx = tasks::context(settings, &Meta::default(), rect.w, rect.h);
+        let extension = if settings.record.format == RecordFormat::Gif { "gif" } else { "mp4" };
+        let dir = self.shared.paths.output_dir(&settings.output, &ctx);
+        output::create_unique(&dir, &naming::file_stem(&settings.output.file_name, &ctx), extension)
+    }
+
+    fn monitors(&self) -> Vec<Rect> {
+        self.screen.as_ref().map(|s| s.monitors().iter().map(|m| m.rect).collect()).unwrap_or_default()
+    }
+
+    fn close_job_windows(&mut self) {
+        for id in std::mem::take(&mut self.job_windows) {
+            self.windows.remove(&id);
+        }
+    }
+
+    fn end_job(&mut self, target: &ActiveEventLoop) {
+        self.job = None;
+        self.close_job_windows();
+        self.restore_main(target);
+    }
+
+    // ---- After a capture ----
+
+    fn finish(&mut self, target: &ActiveEventLoop, image: Arc<RgbaImage>, meta: Meta, tasks: AfterCapture) {
+        if tasks.open_editor {
+            return self.edit(target, &image, meta);
+        }
+        if tasks.pin {
+            self.pin(target, image.clone(), None);
+        }
+        if tasks.copy_image {
+            self.shared.clipboard.set_image(image.clone());
+        }
+        if tasks.save_file || tasks.upload {
+            self.shared.settings.output.counter += 1;
+            self.save_settings();
+        }
+        let job = Job { image, meta, tasks };
+        tasks::save(job, &self.shared.settings, &self.shared.paths, self.shared.proxy.clone());
+    }
+
+    fn saved(&mut self, target: &ActiveEventLoop, saved: Saved) {
+        let Saved { image, meta, path, tasks } = saved;
+        let mut entry = None;
+        if path.is_some() || tasks.upload {
+            entry = self.remember(Entry {
+                path: path.clone(),
+                width: image.width(),
+                height: image.height(),
+                window: meta.title.clone(),
+                ..Entry::default()
+            });
+        }
+        if let Some(path) = path.as_ref().filter(|_| tasks.copy_path) {
+            self.shared.clipboard.set_text(path.display().to_string());
+        }
+        if tasks.save_file && path.is_none() {
+            // The failure was already reported.
+            return;
+        }
+        if tasks.notify && !tasks.upload {
+            let title = match (&path, tasks.copy_image) {
+                (Some(_), true) => t("Saved and copied", "已儲存並複製"),
+                (Some(_), false) => t("Saved", "已儲存"),
+                (None, true) => t("Copied", "已複製"),
+                (None, false) => return,
+            };
+            let name = path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
+            let detail = name.unwrap_or_else(|| format!("{} × {}", image.width(), image.height()));
+            let toast = Toast { image: Some(image.clone()), target: path.clone(), ..Toast::new(title, detail) };
+            self.show_toast(target, toast);
+        }
+        if tasks.upload {
+            let payload = path.map_or(Payload::Image(image, meta), Payload::File);
+            self.upload(target, payload, entry);
+        }
+    }
+
+    fn upload(&mut self, target: &ActiveEventLoop, payload: Payload, entry: Option<i64>) {
+        match self.shared.uploader() {
+            Ok(uploader) => {
+                let toast = Toast::new(t("Uploading…", "上傳中…"), uploader.name.clone());
+                self.show_toast(target, toast);
+                tasks::upload(payload, entry, uploader, &self.shared.settings, self.shared.proxy.clone());
+            }
+            Err(e) => self.fail(target, format!("{e:#}")),
+        }
+    }
+
+    fn uploaded(&mut self, target: &ActiveEventLoop, uploading: Uploading) {
+        let uploaded = match uploading.result {
+            Ok(uploaded) => uploaded,
+            Err(e) => return self.fail(target, format!("{}: {e:#}", t("Upload failed", "上傳失敗"))),
+        };
+        self.shared.clipboard.set_text(&uploaded.url);
+        if let Some(entry) = uploading.entry {
+            if let Err(e) = self.shared.history.set_url(entry, uploaded.url.clone(), uploaded.deletion_url) {
+                log::error!("cannot update the history: {e:#}");
+            }
+        }
+        if self.shared.settings.upload.open_url {
+            tasks::open_external(&uploaded.url);
+        }
+        let mut toast = Toast::new(t("Uploaded, link copied", "上傳完成，已複製連結"), &uploaded.url);
+        toast.target = Some(uploaded.url.into());
+        self.show_toast(target, toast);
+    }
+
+    fn remember(&mut self, entry: Entry) -> Option<i64> {
+        let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+        let entry = Entry { time: time.as_millis() as i64, ..entry };
+        let added = self.shared.history.add(entry).map_err(|e| log::error!("cannot write the history: {e:#}")).ok();
+        self.redraw_main();
+        added
+    }
+
+    fn recorded(&mut self, target: &ActiveEventLoop, path: PathBuf, rect: Rect) {
+        let entry = Entry { path: Some(path.clone()), width: rect.w, height: rect.h, ..Entry::default() };
+        let entry = self.remember(entry);
+        let tasks = self.shared.settings.after_capture.clone();
+        if tasks.copy_path {
+            self.shared.clipboard.set_text(path.display().to_string());
+        }
+        if tasks.upload {
+            self.upload(target, Payload::File(path), entry);
+        } else {
+            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let toast = Toast { target: Some(path), ..Toast::new(t("Recording saved", "錄影已儲存"), name) };
+            self.show_toast(target, toast);
+        }
+    }
+
+    fn edit(&mut self, target: &ActiveEventLoop, image: &RgbaImage, meta: Meta) {
+        let room = target.primary_monitor().map_or((1200.0, 800.0), |m| {
+            let size = m.size().to_logical::<f64>(m.scale_factor());
+            (size.width * 0.85, size.height * 0.8)
+        });
+        let (w, h) = (image.width() as f64 + 40.0, image.height() as f64 + 130.0);
+        let title = format!("PickPic — {}", t("Editor", "編輯器"));
+        let attributes = self.attributes(&title, Style::Normal).with_inner_size(LogicalSize::new(
+            w.clamp(1020.0_f64.min(room.0), room.0),
+            h.clamp(520.0_f64.min(room.1), room.1),
+        ));
+        self.open(target, attributes, Box::new(Editor::new(image.clone(), meta)));
+    }
+
+    fn pin(&mut self, target: &ActiveEventLoop, image: Arc<RgbaImage>, at: Option<Rect>) {
+        let pin = Pin::new(image);
+        let mut attributes = self.attributes("PickPic pin", Style::Floating).with_inner_size(pin.size());
+        if let Some(rect) = at {
+            attributes = attributes.with_position(PhysicalPosition::new(rect.x, rect.y));
+        }
+        self.open(target, attributes, Box::new(pin));
+    }
+
+    fn open_file(&mut self, target: &ActiveEventLoop, path: &Path) {
+        match read_image(path) {
+            Ok(image) => self.edit(target, &image, Meta::default()),
+            Err(e) => self.fail(target, format!("{e:#}")),
+        }
+    }
+
+    fn save_as(&self, image: Arc<RgbaImage>, meta: Meta) {
+        let settings = self.shared.settings.clone();
+        let proxy = self.shared.proxy.clone();
+        let ctx = tasks::context(&settings, &meta, image.width(), image.height());
+        let dir = settings.output.directory.clone().unwrap_or_else(|| self.shared.paths.pictures.clone());
+        std::thread::spawn(move || {
+            let format = settings.output.format;
+            let name = format!("{}.{}", naming::file_stem(&settings.output.file_name, &ctx), format.extension());
+            let mut dialog = rfd::FileDialog::new().set_directory(dir).set_file_name(name);
+            for format in Format::ALL {
+                dialog = dialog.add_filter(format.label(), &[format.extension()]);
+            }
+            let Some(path) = dialog.save_file() else { return };
+            let result =
+                output::encode(&image, Format::from_path(&path).unwrap_or(format), settings.output.jpeg_quality)
+                    .and_then(|bytes| {
+                        std::fs::write(&path, bytes).with_context(|| format!("cannot write {}", path.display()))
+                    });
+            let _ = proxy.send_event(match result {
+                Ok(()) => Command::Notify(t("Saved", "已儲存").into(), path.display().to_string()),
+                Err(e) => Command::Failed(format!("{e:#}")),
+            });
+        });
+    }
+
+    // ---- Settings ----
+
+    fn save_settings(&mut self) {
+        if let Err(e) = self.shared.settings.save(&self.shared.paths.settings_file()) {
+            log::error!("cannot save the settings: {e:#}");
+        }
+    }
+
+    fn settings_changed(&mut self, before: &Settings) {
+        self.save_settings();
+        let (old, new) = (&before.general, &self.shared.settings.general);
+        if old.theme != new.theme {
+            self.windows.values().for_each(|gui| gui.set_theme(new.theme));
+        }
+        if old.language != new.language {
+            apply_language(new.language);
+            if let Some(tray) = &mut self.tray {
+                tray.refresh();
+            }
+            self.windows.values().for_each(|gui| gui.window.request_redraw());
+        }
+    }
+
+    fn apply_hotkeys(&mut self) {
+        if let Some(hotkeys) = &mut self.hotkeys {
+            self.shared.hotkey_errors = hotkeys.apply(&self.shared.settings.hotkeys);
+        }
+        self.redraw_main();
+    }
+
+    /// Otherwise the first sign would be a key that does nothing.
+    fn report_taken_hotkeys(&mut self, target: &ActiveEventLoop) {
+        if self.shared.hotkey_errors.is_empty() || self.shared.session == Session::Wayland {
+            return;
+        }
+        let keys: Vec<&str> = self
+            .shared
+            .hotkey_errors
+            .keys()
+            .filter_map(|a| self.shared.settings.hotkeys.get(a))
+            .map(String::as_str)
+            .collect();
+        let hint = t("Taken by another program or the desktop:", "已被其他程式或桌面環境占用：");
+        let toast =
+            Toast::new(t("Some hotkeys do not work", "部分快速鍵無法使用"), format!("{hint} {}", keys.join(", ")));
+        self.show_toast(target, toast);
+    }
+
+    fn redraw_main(&self) {
+        if let Some(gui) = self.main.and_then(|id| self.windows.get(&id)) {
+            gui.window.request_redraw();
+        }
+    }
+
+    fn with_main(&mut self, change: impl FnOnce(&mut Main)) {
+        let gui = self.main.and_then(|id| self.windows.get_mut(&id));
+        if let Some(main) = gui.and_then(|gui| gui.view.as_any().downcast_mut::<Main>()) {
+            change(main);
+        }
+        self.redraw_main();
+    }
+
+    fn handle(&mut self, target: &ActiveEventLoop, command: Command) {
+        match command {
+            Command::Run(action) => self.run(target, action, true),
+            Command::RunAsIs(action) => self.run(target, action, false),
+            Command::Hotkey(id) => {
+                if let Some(action) = self.hotkeys.as_ref().and_then(|h| h.action(id)) {
+                    self.run(target, action, false);
+                }
+            }
+            Command::Show => self.show_main(target),
+            Command::OpenFolder => {
+                let output = &self.shared.settings.output;
+                let dir = output.directory.clone().unwrap_or_else(|| self.shared.paths.pictures.clone());
+                let _ = std::fs::create_dir_all(&dir);
+                tasks::open_external(dir);
+            }
+            Command::Quit => {
+                if let Some(job) = &self.job {
+                    job.discard();
+                }
+                target.exit();
+            }
+            Command::Captured(action, desktop) => {
+                self.capturing = false;
+                match desktop {
+                    Ok(desktop) => self.captured(target, action, *desktop),
+                    Err(e) => {
+                        self.restore_main(target);
+                        self.fail(target, format!("{e:#}"));
+                    }
+                }
+            }
+            Command::Selected(rect) => self.selected(target, rect),
+            Command::RedrawOverlays(except) => {
+                for id in self.overlays.iter().filter(|id| **id != except) {
+                    if let Some(gui) = self.windows.get(id) {
+                        gui.window.request_redraw();
+                    }
+                }
+            }
+            Command::Recorded(result) => {
+                self.end_job(target);
+                match result {
+                    Ok(Some((path, rect))) => self.recorded(target, path, rect),
+                    Ok(None) => {}
+                    Err(e) => self.fail(target, format!("{e:#}")),
+                }
+            }
+            Command::Scrolled(result) => {
+                self.end_job(target);
+                match result {
+                    Ok(Some(image)) => {
+                        let tasks = self.shared.settings.after_capture.clone();
+                        self.finish(target, Arc::new(image), Meta::default(), tasks);
+                    }
+                    Ok(None) => {}
+                    Err(e) => self.fail(target, format!("{e:#}")),
+                }
+            }
+            Command::Finish(image, meta, tasks) => self.finish(target, image, meta, tasks),
+            Command::Edit(image, meta) => self.edit(target, &image, meta),
+            Command::Open(path) => self.open_file(target, &path),
+            Command::CopyFile(path) => match read_image(&path) {
+                Ok(image) => {
+                    let tasks = AfterCapture { copy_image: true, notify: true, ..NOTHING };
+                    self.finish(target, Arc::new(image), Meta::default(), tasks);
+                }
+                Err(e) => self.fail(target, format!("{e:#}")),
+            },
+            Command::SaveAs(image, meta) => self.save_as(image, meta),
+            Command::Upload(payload, entry) => self.upload(target, payload, entry),
+            Command::Saved(saved) => self.saved(target, saved),
+            Command::Uploaded(uploading) => self.uploaded(target, uploading),
+            Command::Failed(message) => self.fail(target, message),
+            Command::Notify(title, detail) => self.show_toast(target, Toast::new(title, detail)),
+            Command::SettingsChanged(before) => self.settings_changed(&before),
+            Command::ApplyHotkeys => self.apply_hotkeys(),
+            Command::SetDirectory(dir) => {
+                self.shared.settings.output.directory = Some(dir);
+                self.redraw_main();
+            }
+            Command::ImportUploader(file) => {
+                let dir = self.shared.paths.uploaders_dir();
+                match upload::import(&file, &dir) {
+                    Ok(uploader) => {
+                        self.shared.uploaders = upload::list(&dir);
+                        self.shared.settings.upload.destination = uploader.name;
+                        self.redraw_main();
+                    }
+                    Err(e) => self.fail(target, format!("{e:#}")),
+                }
+            }
+            Command::Thumbnail(entry, image) => self.with_main(|main| main.set_thumbnail(entry, image)),
+        }
+    }
+}
+
+fn read_image(path: &Path) -> Result<RgbaImage> {
+    let bytes = std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
+    output::decode(&bytes).with_context(|| path.display().to_string())
+}
+
+/// Chinese needs both the preference and a font that can show it.
+pub fn apply_language(language: Language) {
+    let wanted = match language {
+        Language::Auto => i18n::locale_is_chinese(&pickpic_platform::locale()),
+        Language::English => false,
+        Language::TraditionalChinese => true,
+    };
+    i18n::set_chinese(wanted && pickpic_core::text::has_cjk());
+}
+
+impl ApplicationHandler<Command> for App {
+    fn resumed(&mut self, target: &ActiveEventLoop) {
+        if std::mem::replace(&mut self.started, true) {
+            return;
+        }
+        self.screen = Screen::open().map_err(|e| log::error!("{e:#}")).ok();
+        self.tray = Tray::new(self.shared.proxy.clone());
+        self.shared.tray = self.tray.is_some();
+        self.hotkeys = Some(Hotkeys::new(self.shared.proxy.clone()));
+        self.apply_hotkeys();
+        if !self.background {
+            self.show_main(target);
+        }
+        self.report_taken_hotkeys(target);
+        for command in std::mem::take(&mut self.start) {
+            self.handle(target, command);
+        }
+    }
+
+    fn user_event(&mut self, target: &ActiveEventLoop, command: Command) {
+        self.handle(target, command);
+    }
+
+    fn window_event(&mut self, target: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        let Some(gui) = self.windows.get_mut(&id) else { return };
+        match &event {
+            WindowEvent::CloseRequested if self.overlays.contains(&id) => return self.selected(target, None),
+            WindowEvent::CloseRequested => return self.close(target, id),
+            WindowEvent::RedrawRequested => {
+                match gui.redraw(&mut self.shared) {
+                    Ok(false) => {}
+                    Ok(true) => self.close(target, id),
+                    Err(e) => log::error!("{e:#}"),
+                }
+                return;
+            }
+            WindowEvent::DroppedFile(path) => {
+                let path = path.clone();
+                return self.open_file(target, &path);
+            }
+            _ => {}
+        }
+        gui.on_event(&event);
+    }
+
+    fn about_to_wait(&mut self, target: &ActiveEventLoop) {
+        let now = Instant::now();
+        if let Some((due, action)) = self.pending {
+            if due <= now {
+                self.pending = None;
+                self.begin(target, action);
+            }
+        }
+        let mut next = self.pending.map(|(due, _)| due);
+        for gui in self.windows.values_mut() {
+            match gui.repaint_at {
+                Some(at) if at <= now => {
+                    gui.repaint_at = None;
+                    gui.window.request_redraw();
+                }
+                Some(at) => next = Some(next.map_or(at, |n| n.min(at))),
+                None => {}
+            }
+        }
+        target.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
+    }
+}

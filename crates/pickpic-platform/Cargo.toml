@@ -4,7 +4,6 @@ description = "Screen capture, window enumeration and input for Windows, X11 and
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
 
 [dependencies]
 pickpic-core.workspace = true

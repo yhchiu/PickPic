@@ -1,0 +1,117 @@
+//! What happens to a finished capture: saving and uploading, off the main thread.
+
+use crate::app::{Command, Proxy};
+use anyhow::{Context as _, Result};
+use pickpic_core::config::{AfterCapture, Paths, Settings};
+use pickpic_core::naming;
+use pickpic_core::upload::{Uploaded, Uploader};
+use pickpic_core::{output, RgbaImage};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// Where a capture came from, for file names and the history.
+#[derive(Clone, Debug, Default)]
+pub struct Meta {
+    pub title: String,
+    pub process: String,
+}
+
+pub struct Job {
+    pub image: Arc<RgbaImage>,
+    pub meta: Meta,
+    pub tasks: AfterCapture,
+}
+
+pub struct Saved {
+    pub image: Arc<RgbaImage>,
+    pub meta: Meta,
+    pub path: Option<PathBuf>,
+    pub tasks: AfterCapture,
+}
+
+pub struct Uploading {
+    pub result: Result<Uploaded>,
+    /// History entry the link belongs to.
+    pub entry: Option<i64>,
+}
+
+pub fn context(settings: &Settings, meta: &Meta, width: u32, height: u32) -> naming::Context {
+    naming::Context {
+        window_title: meta.title.clone(),
+        process: meta.process.clone(),
+        counter: settings.output.counter,
+        ..naming::Context::now(width, height)
+    }
+}
+
+/// Encodes and saves; answers with [`Command::Saved`].
+pub fn save(job: Job, settings: &Settings, paths: &Paths, proxy: Proxy) {
+    let (settings, paths) = (settings.clone(), paths.clone());
+    std::thread::spawn(move || {
+        let Job { image, meta, tasks } = job;
+        let path = if tasks.save_file {
+            let result = save_now(&image, &meta, &settings, &paths);
+            match result {
+                Ok(path) => Some(path),
+                Err(e) => {
+                    let _ = proxy.send_event(Command::Failed(format!("{e:#}")));
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let _ = proxy.send_event(Command::Saved(Saved { image, meta, path, tasks }));
+    });
+}
+
+pub fn save_now(image: &RgbaImage, meta: &Meta, settings: &Settings, paths: &Paths) -> Result<PathBuf> {
+    let ctx = context(settings, meta, image.width(), image.height());
+    let bytes = output::encode(image, settings.output.format, settings.output.jpeg_quality)?;
+    output::save_unique(
+        &paths.output_dir(&settings.output, &ctx),
+        &naming::file_stem(&settings.output.file_name, &ctx),
+        settings.output.format.extension(),
+        &bytes,
+    )
+}
+
+pub enum Payload {
+    File(PathBuf),
+    /// Name without extension is derived from the settings.
+    Image(Arc<RgbaImage>, Meta),
+}
+
+/// Sends to the chosen destination; answers with [`Command::Uploaded`].
+pub fn upload(payload: Payload, entry: Option<i64>, uploader: Uploader, settings: &Settings, proxy: Proxy) {
+    let settings = settings.clone();
+    std::thread::spawn(move || {
+        let run = || {
+            let (name, bytes) = match payload {
+                Payload::File(path) => {
+                    let name = path.file_name().context("not a file")?.to_string_lossy().into_owned();
+                    (name, std::fs::read(&path).with_context(|| format!("cannot read {}", path.display()))?)
+                }
+                Payload::Image(image, meta) => {
+                    let ctx = context(&settings, &meta, image.width(), image.height());
+                    let format = settings.output.format;
+                    let stem = naming::file_stem(&settings.output.file_name, &ctx);
+                    let bytes = output::encode(&image, format, settings.output.jpeg_quality)?;
+                    (format!("{stem}.{}", format.extension()), bytes)
+                }
+            };
+            uploader.upload(&name, &bytes)
+        };
+        let _ = proxy.send_event(Command::Uploaded(Uploading { result: run(), entry }));
+    });
+}
+
+/// Opens a file, folder or link with the system's default program.
+pub fn open_external(target: impl AsRef<std::ffi::OsStr>) {
+    let target = target.as_ref().to_owned();
+    std::thread::spawn(move || {
+        if let Err(e) = open::that_detached(&target) {
+            log::error!("cannot open {}: {e}", Path::new(&target).display());
+        }
+    });
+}
