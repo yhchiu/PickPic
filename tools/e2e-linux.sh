@@ -1,0 +1,283 @@
+#!/bin/bash
+# End-to-end test: drives the real program with real mouse and keyboard events
+# on a virtual X display and checks the files and clipboard it produces.
+# Runs inside the pickpic-linux image:
+#   tools/e2e-linux.sh BINARY [SCREENSHOT_DIR]
+# Two parts run side by side, each with its own display and home directory:
+# "main" covers the whole program in English, "zh" the Chinese interface, the
+# light theme and MP4 recording.
+set -u
+if [ -z "${PICKPIC_E2E_PART:-}" ]; then
+    logs=$(mktemp -d)
+    trap 'rm -rf "$logs"' EXIT
+    run() { PICKPIC_E2E_PART=$1 "$(dirname "$0")/with-xvfb.sh" dbus-run-session -- "$0" "$2" "${3:-}" > "$logs/$1" 2>&1; }
+    run zh "$@" & zh=$!
+    run main "$@"
+    status=$?
+    wait $zh || status=1
+    cat "$logs/main"
+    echo "--- zh"
+    cat "$logs/zh"
+    exit $status
+fi
+bin=$(realpath "$1")
+shots=${2:-}
+[ "$PICKPIC_E2E_PART" = main ] || shots=${shots:+$shots/$PICKPIC_E2E_PART}
+work=$(mktemp -d)
+export HOME=$work/home XDG_RUNTIME_DIR=$work/run LANG=C.UTF-8 PICKPIC_LOG=debug
+unset XDG_CONFIG_HOME XDG_DATA_HOME
+mkdir -p "$HOME/Pictures" "$XDG_RUNTIME_DIR" "$HOME/.config/pickpic"
+chmod 700 "$XDG_RUNTIME_DIR"
+cat > "$HOME/.config/pickpic/settings.toml" <<'TOML'
+[output]
+subfolder = ""
+file_name = "shot-%i"
+[capture]
+scroll_delay_ms = 150
+TOML
+pictures=$HOME/Pictures/PickPic
+settings=$HOME/.config/pickpic/settings.toml
+pids=()
+failures=0
+
+cleanup() {
+    kill "${pids[@]}" 2>/dev/null
+    rm -rf "$work"
+}
+trap cleanup EXIT
+
+check() { # check DESCRIPTION COMMAND...
+    local name=$1
+    shift
+    if "$@" >/dev/null 2>&1; then
+        echo "ok    $name"
+    else
+        echo "FAIL  $name"
+        failures=$((failures + 1))
+        look "failure-$failures"
+    fi
+}
+until_true() { # retries for up to 8 seconds
+    for _ in $(seq 80); do
+        "$@" >/dev/null 2>&1 && return 0
+        sleep 0.1
+    done
+    return 1
+}
+look() { [ -z "$shots" ] || { mkdir -p "$shots" && "$bin" capture -o "$shots/$1.png"; }; }
+send() { timeout 5 "$bin" "$@" || echo "      no running instance took: $*"; }
+newest() { ls -t "$pictures"/*.png 2>/dev/null | head -1; }
+size_is() { [ "$(identify -format '%wx%h' "$1" 2>/dev/null)" = "$2" ]; }
+pixel_is() { [ "$(convert "$1" -format "%[hex:p{$2,$3}]" info: 2>/dev/null | cut -c1-6)" = "$4" ]; }
+clipboard_offers() { xclip -selection clipboard -o -t TARGETS | grep -qx "$1"; }
+clipboard_is() { [ "$(xclip -selection clipboard -o)" = "$1" ]; }
+recorder_windows_are() { [ "$(xwininfo -root -tree | grep -c '"PickPic recorder"')" = "$1" ]; }
+overlay_open() { xwininfo -root -tree | grep -q '"PickPic selection"' && sleep 0.3; }
+overlay_closed() { ! xwininfo -root -tree | grep -q '"PickPic selection"'; }
+drag() {
+    xdotool mousemove "$1" "$2" sleep 0.15 mousedown 1 sleep 0.1 mousemove "$((($1 + $3) / 2))" "$2" \
+        sleep 0.1 mousemove "$3" "$4" sleep 0.15 mouseup 1
+}
+
+# Debian's configuration gives PrintScreen to scrot; ours leaves all keys free.
+cat > "$work/openbox.xml" <<'XML'
+<openbox_config xmlns="http://openbox.org/3.4/rc">
+  <keyboard><keybind key="A-F4"><action name="Close"/></keybind></keyboard>
+</openbox_config>
+XML
+openbox --config-file "$work/openbox.xml" 2>/dev/null & pids+=($!)
+sleep 0.5
+# Known pixels: left half green, right half blue.
+convert -size 640x800 xc:'#20A040' xc:'#2040C0' +append "$work/root.png"
+display -window root "$work/root.png"
+
+finish() {
+    errors=$(grep -E '^(ERROR|WARN).*pickpic' "$HOME/.local/share/pickpic/pickpic.log")
+    [ -z "$errors" ] || echo "$errors"
+    check "no errors were logged" test -z "$errors"
+    echo
+    if [ "$failures" -gt 0 ]; then
+        echo "$failures check(s) failed"
+        exit 1
+    fi
+    echo "all checks passed"
+    exit 0
+}
+
+if [ "$PICKPIC_E2E_PART" = zh ]; then
+    cat >> "$settings" <<'TOML'
+[general]
+language = "traditional-chinese"
+theme = "light"
+[record]
+format = "mp4"
+fps = 15
+TOML
+    # Loading ffmpeg from a cold disk can take longer than the test waits.
+    ffmpeg -version > /dev/null
+    "$bin" & app=$!
+    pids+=("$app")
+    check "main window opens without a command" until_true xdotool search --name '^PickPic$'
+    sleep 1
+    look main
+    send region
+    until_true overlay_open
+    xdotool mousemove 500 300
+    sleep 0.4
+    look overlay
+    xdotool key Escape
+    until_true overlay_closed
+    send record
+    until_true overlay_open
+    # An odd size, which the H.264 pixel format cannot represent.
+    drag 900 600 1100 720
+    xdotool key Return
+    check "recording controls appear" until_true recorder_windows_are 5
+    for i in $(seq 10); do
+        xdotool mousemove $((910 + i * 15)) 650
+        sleep 0.2
+    done
+    look recording
+    send record
+    check "recording ends" until_true recorder_windows_are 0
+    check "MP4 is saved" test -s "$pictures/shot-1.mp4"
+    info=$(ffprobe -v error -select_streams v -count_frames -of csv=p=0 \
+        -show_entries stream=codec_name,width,height,pix_fmt,nb_read_frames "$pictures/shot-1.mp4")
+    echo "      ffprobe: $info"
+    check "MP4 is playable H.264 with even sides" grep -Eq '^h264,200,120,yuv420p,' <<< "$info"
+    check "MP4 has about 15 frames per second" test "${info##*,}" -ge 25
+    look toast
+    send quit
+    finish
+fi
+
+"$bin" --hidden & app=$!
+pids+=("$app")
+check "starts hidden and listens" until_true test -S "$XDG_RUNTIME_DIR/pickpic.sock"
+sleep 0.7
+
+send region
+check "region selector opens" until_true overlay_open
+xdotool mousemove 500 300
+sleep 0.4
+look overlay
+drag 540 200 739 299
+check "selector closes after the drag" until_true overlay_closed
+check "region is saved" until_true test -s "$pictures/shot-1.png"
+check "region has the exact size" size_is "$pictures/shot-1.png" 200x100
+check "left edge shows the left colour" pixel_is "$pictures/shot-1.png" 99 50 20A040
+check "right half shows the right colour" pixel_is "$pictures/shot-1.png" 100 50 2040C0
+check "image is on the clipboard" until_true clipboard_offers image/png
+xclip -selection clipboard -o -t image/png > "$work/clip.png" 2>/dev/null
+check "clipboard image matches" size_is "$work/clip.png" 200x100
+sleep 0.4
+look toast
+
+xdotool key ctrl+Print
+check "hotkey opens the selector" until_true overlay_open
+xdotool key Escape
+check "Escape cancels it" until_true overlay_closed
+check "cancelling saves nothing" test ! -e "$pictures/shot-2.png"
+
+xdotool key Print
+check "full screen hotkey saves" until_true test -s "$pictures/shot-2.png"
+check "full screen has the screen's size" size_is "$pictures/shot-2.png" 1280x800
+
+send last-region
+check "last region is repeated" until_true test -s "$pictures/shot-3.png"
+check "last region has the same size" size_is "$pictures/shot-3.png" 200x100
+
+send color-picker
+until_true overlay_open
+xdotool mousemove 1000 400
+sleep 0.4
+look picker
+xdotool click 1
+check "colour picker copies the colour" until_true clipboard_is "#2040C0"
+
+convert -size 400x300 xc:white "$work/blank.png"
+send open "$work/blank.png"
+check "editor opens" until_true xdotool search --name Editor
+editor=$(xdotool search --name Editor | head -1)
+xdotool windowmove "$editor" 100 60 windowfocus "$editor"
+sleep 0.6
+eval "$(xdotool getwindowgeometry --shell "$editor")"
+cx=$((X + WIDTH / 2)) cy=$((Y + HEIGHT / 2 + 40))
+drag $((cx - 100)) $((cy - 60)) $((cx + 100)) $((cy + 60))
+sleep 0.3
+xdotool key a
+drag $((cx - 60)) $((cy + 30)) $((cx + 60)) $((cy - 30))
+sleep 0.3
+xdotool key t sleep 0.2 mousemove $((cx - 80)) $((cy - 40)) click 1 sleep 0.4 type 'Hello'
+sleep 0.4
+look editor
+xdotool key Escape sleep 0.2 key ctrl+s
+check "editor saves with Ctrl+S" until_true test -s "$pictures/shot-4.png"
+check "edited image keeps its size" size_is "$pictures/shot-4.png" 400x300
+red=$(convert "$pictures/shot-4.png" -fuzz 5% -fill black +opaque '#E62828' -fill white -opaque '#E62828' \
+    -format '%[fx:int(mean*w*h)]' info: 2>/dev/null)
+echo "      annotated pixels: ${red:-none}"
+check "annotations are in the file" test "${red:-0}" -gt 2500
+xdotool windowfocus "$editor" key ctrl+z sleep 0.1 key ctrl+z sleep 0.1 key ctrl+z sleep 0.1 key ctrl+s
+check "saves again after undoing" until_true test -s "$pictures/shot-5.png"
+check "undo removed every annotation" test "$(identify -format %k "$pictures/shot-5.png")" = 1
+xdotool windowfocus "$editor" key alt+F4
+check "editor closes" until_true sh -c '! xdotool search --name Editor'
+sleep 0.3
+
+send record
+until_true overlay_open
+drag 300 300 499 419
+xdotool key Return
+check "recording controls appear" until_true recorder_windows_are 5
+for i in 1 2 3 4 5 6; do
+    xdotool mousemove $((320 + i * 20)) 350
+    sleep 0.25
+done
+look recording
+send record
+check "recording is saved" until_true sh -c "ls $pictures/*.gif"
+sleep 0.4
+gif=$(ls "$pictures"/*.gif | head -1)
+frames=$(identify "$gif" 2>/dev/null | wc -l)
+echo "      recorded frames: $frames"
+check "recording shows the pointer moving" test "$frames" -ge 4
+check "recording has the exact size" size_is "$gif[0]" 200x120
+
+xterm -geometry 60x24+700+100 -sl 2000 -e sh -c 'for i in $(seq 1 160); do echo "line $i ========= $((i * 7919))"; done; sleep 100' &
+pids+=($!)
+sleep 1
+xdotool mousemove 850 250 click --repeat 60 --delay 8 4
+sleep 0.4
+send scrolling
+until_true overlay_open
+drag 720 130 1000 390
+xdotool key Return
+tall() { [ "$(identify -format %h "$(newest)" 2>/dev/null || echo 0)" -gt 1500 ]; }
+check "scrolling capture is stitched" until_true tall
+echo "      stitched size: $(identify -format '%wx%h' "$(newest)")"
+[ -z "$shots" ] || cp "$(newest)" "$shots/scrolling.png"
+
+send show
+check "main window opens" until_true xdotool search --name '^PickPic$'
+main=$(xdotool search --name '^PickPic$' | tail -1)
+xdotool windowmove "$main" 150 60 windowfocus "$main"
+sleep 0.8
+look main
+# xdotool reports the position with the title bar counted twice.
+X=$(xwininfo -id "$main" | awk '/Absolute upper-left X/ {print $NF}')
+Y=$(xwininfo -id "$main" | awk '/Absolute upper-left Y/ {print $NF}')
+i=0
+for page in history saving hotkeys upload general; do
+    i=$((i + 1))
+    xdotool mousemove $((X + 80)) $((Y + 79 + i * 40)) click 1
+    sleep 0.7
+    look "page-$page"
+done
+check "history is recorded" test "$(wc -l < "$HOME/.local/share/pickpic/history.jsonl")" -ge 6
+
+send quit
+gone() { ! kill -0 "$app" 2>/dev/null; }
+check "quits on request" until_true gone
+check "settings are still valid" grep -q 'counter = ' "$settings"
+finish

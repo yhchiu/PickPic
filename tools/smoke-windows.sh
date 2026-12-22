@@ -1,0 +1,110 @@
+#!/bin/bash
+# Runs the Windows executable under Wine, set to report Windows 7, inside the
+# pickpic-windows image. Wine has functions that Windows 7 lacks, so this does
+# not replace check_win7_imports.py; it shows that the Windows code works.
+# Usage: smoke-windows.sh EXE [SCREENSHOT_DIR]
+set -u
+exe=$(realpath "$1")
+shots=${2:+$(realpath -m "$2")}
+work=$(mktemp -d)
+pids=()
+failed=0
+[ -z "$shots" ] || mkdir -p "$shots"
+export HOME=$work WINEDEBUG=-all WINEDLLOVERRIDES="mscoree=;mshtml="
+arch=win64
+file -b "$exe" | grep -q x86-64 || arch=win32
+export WINEARCH=$arch WINEPREFIX=$work/prefix
+# Creating a Wine installation takes a minute, so a pristine one is kept.
+pristine=$(cd "$(dirname "$0")/.." && pwd)/target/cache/wine-$arch.tar
+
+finish() {
+    timeout 10 wineserver -k
+    [ ${#pids[@]} = 0 ] || kill "${pids[@]}" 2>/dev/null
+    rm -rf "$work"
+}
+trap finish EXIT
+
+check() {
+    local name=$1
+    shift
+    if "$@" >/dev/null 2>&1; then
+        echo "ok    $name"
+    else
+        echo "FAIL  $name"
+        failed=$((failed + 1))
+        [ -z "$shots" ] || import -window root "$shots/failure-$failed.png"
+    fi
+}
+until_true() {
+    for _ in $(seq 60); do "$@" && return; sleep 0.1; done
+    return 1
+}
+size_is() { [ "$(identify -format %wx%h "$1" 2>/dev/null)" = "$2" ]; }
+pixel_is() { [ "$(convert "$1" -format "%[hex:p{$2}]" info: | cut -c1-6)" = "$3" ]; }
+
+exec 3>"$work/display"
+Xvfb -displayfd 3 -screen 0 1280x800x24 -nolisten tcp 2>/dev/null &
+pids+=($!)
+until_true test -s "$work/display"
+export DISPLAY=:$(cat "$work/display")
+
+openbox 2>/dev/null &
+pids+=($!)
+if [ ! -s "$pristine" ]; then
+    timeout 120 wineboot -i >/dev/null 2>&1
+    timeout 20 wine reg add 'HKCU\Software\Wine' /v Version /d win7 /f >/dev/null 2>&1
+    timeout 20 wineserver -w
+    cp /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf /usr/share/fonts/truetype/wqy/wqy-zenhei.ttc \
+        "$WINEPREFIX/drive_c/windows/Fonts/"
+    mkdir -p "$(dirname "$pristine")"
+    tar -C "$work" -cf "$pristine.new" prefix && mv "$pristine.new" "$pristine"
+else
+    tar -C "$work" -xf "$pristine"
+fi
+echo "      reports $(timeout 20 wine cmd /c ver 2>/dev/null | tr -d '\r\n')"
+
+# Portable mode keeps everything in one directory that the test can read.
+app=$work/app
+mkdir -p "$app/config"
+cp "$exe" "$app/pickpic.exe"
+touch "$app/portable"
+cat > "$app/config/settings.toml" <<'TOML'
+[general]
+language = "traditional-chinese"
+[output]
+subfolder = ""
+file_name = "shot-%i"
+TOML
+cd "$app"
+# A window with a known colour, drawn by Windows code.
+convert -size 200x100 xc:'#20a040' "$work/green.png"
+
+check "headless capture" timeout 30 wine pickpic.exe capture -o 'Z:'"$(echo "$work/full.png" | tr / '\\')"
+check "capture has the screen's size" size_is "$work/full.png" 1280x800
+
+wine pickpic.exe open 'Z:'"$(echo "$work/green.png" | tr / '\\')" 2>"$work/stderr" &
+check "editor opens" until_true xdotool search --name '^PickPic . '
+sleep 2
+[ -z "$shots" ] || import -window root "$shots/editor.png"
+check "second instance hands over its command" timeout 20 wine pickpic.exe show
+check "main window opens" until_true xdotool search --name '^PickPic$'
+sleep 1
+[ -z "$shots" ] || import -window root "$shots/main.png"
+check "region selector starts" timeout 20 wine pickpic.exe region
+check "selector opens" until_true xdotool search --name 'PickPic selection'
+sleep 1
+xdotool mousemove 300 200 sleep 0.2 mousedown 1 sleep 0.1 mousemove 400 260 sleep 0.1 mousemove 499 319 sleep 0.2
+[ -z "$shots" ] || import -window root "$shots/overlay.png"
+xdotool mouseup 1
+check "region is saved" until_true test -s Screenshots/shot-1.png
+sleep 1
+check "region has the exact size" size_is Screenshots/shot-1.png 200x120
+clipboard_offers() { xclip -selection clipboard -o -t TARGETS | grep -qx image/png; }
+check "image is on the clipboard" until_true clipboard_offers
+[ -z "$shots" ] || import -window root "$shots/toast.png"
+check "quits on request" timeout 20 wine pickpic.exe quit
+check "no process is left" until_true sh -c '! pgrep -x pickpic.exe'
+check "no errors were logged" sh -c '! grep -E "ERROR|panicked" data/pickpic.log'
+cat data/pickpic.log "$work/stderr" 2>/dev/null | grep -E 'ERROR|WARN|panicked' | head -20
+[ $failed = 0 ] && echo "all checks passed" || echo "$failed check(s) failed"
+exit $((failed > 0))
