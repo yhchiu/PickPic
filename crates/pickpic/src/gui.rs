@@ -163,6 +163,8 @@ fn apply_theme(ctx: &egui::Context, theme: Theme) {
     v.panel_fill = if dark { Color32::from_rgb(24, 27, 32) } else { Color32::from_rgb(247, 248, 250) };
     v.window_fill = if dark { Color32::from_rgb(33, 37, 44) } else { Color32::WHITE };
     v.extreme_bg_color = if dark { Color32::from_rgb(16, 18, 22) } else { Color32::WHITE };
+    // White fields would not show on white cards.
+    v.text_edit_bg_color = (!dark).then_some(Color32::from_rgb(238, 240, 244));
     v.faint_bg_color = if dark { Color32::from_rgb(33, 37, 44) } else { Color32::WHITE };
     v.window_stroke = Stroke::new(1.0, grey(58, 214));
     v.selection.bg_fill = ACCENT;
