@@ -15,9 +15,10 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-const RUNNING: u8 = 0;
-const STOP: u8 = 1;
-const DISCARD: u8 = 2;
+const PREPARING: u8 = 0;
+const RUNNING: u8 = 1;
+const STOP: u8 = 2;
+const DISCARD: u8 = 3;
 
 /// Lets the interface end a background job.
 #[derive(Clone, Default)]
@@ -26,15 +27,25 @@ pub struct Control(Arc<AtomicU8>);
 impl Control {
     /// Has no effect on a job that is already being discarded.
     pub fn stop(&self) {
-        let _ = self.0.compare_exchange(RUNNING, STOP, Ordering::Relaxed, Ordering::Relaxed);
+        let _ = self.0.try_update(Ordering::Relaxed, Ordering::Relaxed, |now| (now < STOP).then_some(STOP));
+    }
+
+    /// The job took its first picture.
+    fn begin(&self) {
+        let _ = self.0.compare_exchange(PREPARING, RUNNING, Ordering::Relaxed, Ordering::Relaxed);
+    }
+
+    pub fn preparing(&self) -> bool {
+        self.0.load(Ordering::Relaxed) == PREPARING
     }
 
     pub fn discard(&self) {
         self.0.store(DISCARD, Ordering::Relaxed);
     }
 
+    /// Neither stopped nor discarded.
     pub fn running(&self) -> bool {
-        self.0.load(Ordering::Relaxed) == RUNNING
+        self.0.load(Ordering::Relaxed) < STOP
     }
 
     fn discarded(&self) -> bool {
@@ -66,6 +77,7 @@ fn record_gif(rect: Rect, options: &Record, file: File, control: &Control) -> Re
     let mut recorder = GifRecorder::new(BufWriter::new(file), rect.w, rect.h)?;
     let tick = Duration::from_secs(1) / options.fps.max(1);
     let start = Instant::now();
+    control.begin();
     while control.running() {
         let began = Instant::now();
         let frame = screen.capture(rect, options.include_cursor)?;
@@ -87,9 +99,23 @@ pub fn find_ffmpeg(configured: &str) -> PathBuf {
     beside.filter(|p| p.is_file()).unwrap_or_else(|| name.into())
 }
 
+fn ffmpeg_command(options: &Record) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut command = std::process::Command::new(find_ffmpeg(&options.ffmpeg_path));
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
+    }
+    command
+}
+
+fn no_ffmpeg(options: &Record) -> String {
+    format!("MP4 recording needs ffmpeg, but {} cannot be started", find_ffmpeg(&options.ffmpeg_path).display())
+}
+
 fn start_ffmpeg(rect: Rect, options: &Record, path: &Path) -> Result<Child> {
-    let program = find_ffmpeg(&options.ffmpeg_path);
-    let mut command = std::process::Command::new(&program);
+    let mut command = ffmpeg_command(options);
     command
         .args(["-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba"])
         .args(["-video_size", &format!("{}x{}", rect.w, rect.h), "-framerate", &options.fps.to_string()])
@@ -100,17 +126,15 @@ fn start_ffmpeg(rect: Rect, options: &Record, path: &Path) -> Result<Child> {
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
-    }
-    command.spawn().with_context(|| format!("MP4 recording needs ffmpeg, but {} cannot be started", program.display()))
+    command.spawn().with_context(|| no_ffmpeg(options))
 }
 
 fn record_mp4(rect: Rect, options: &Record, path: &Path, control: &Control) -> Result<()> {
     ensure!(rect.w >= 2 && rect.h >= 2, "the region is too small for a video");
     let screen = Screen::open()?;
+    // Loading ffmpeg from a slow disk can take seconds. Do that before the
+    // recording starts, or its beginning would be lost.
+    ffmpeg_command(options).arg("-version").stdout(Stdio::null()).status().with_context(|| no_ffmpeg(options))?;
     let mut ffmpeg = start_ffmpeg(rect, options, path)?;
     let mut input = ffmpeg.stdin.take().context("no pipe to ffmpeg")?;
     let fed = feed_video(&screen, rect, options, &mut input, control);
@@ -123,7 +147,12 @@ fn record_mp4(rect: Rect, options: &Record, path: &Path, control: &Control) -> R
 }
 
 fn feed_video(screen: &Screen, rect: Rect, options: &Record, input: &mut impl Write, control: &Control) -> Result<()> {
-    let (start, mut written) = (Instant::now(), 0u32);
+    // Larger than the pipe in all but tiny regions, so this returns once ffmpeg
+    // is reading.
+    input.write_all(screen.capture(rect, options.include_cursor)?.as_raw())?;
+    let (start, mut written) = (Instant::now(), 1u32);
+    control.begin();
+    log::debug!("video recording started");
     while control.running() {
         let frame = screen.capture(rect, options.include_cursor)?;
         // Repeat the frame as often as needed to stay in step with the clock.
@@ -151,6 +180,7 @@ fn scroll_now(rect: Rect, options: &Capture, control: &Control) -> Result<RgbaIm
     let at = (rect.x + rect.w as i32 / 2, rect.y + rect.h as i32 / 2);
     let delay = Duration::from_millis(options.scroll_delay_ms as u64);
     let mut stitcher = Stitcher::new(screen.capture(rect, false)?);
+    control.begin();
     // Start gently: one notch tells how far this program scrolls.
     let (mut notches, mut stalled, mut unmatched) = (1, 0, 0);
     for step in 0..options.scroll_max_frames {
@@ -195,8 +225,11 @@ mod tests {
     #[test]
     fn stopping_does_not_rescue_a_discarded_recording() {
         let control = Control::default();
-        assert!(control.running());
+        assert!(control.running() && control.preparing());
+        control.begin();
+        assert!(control.running() && !control.preparing());
         control.stop();
+        control.begin();
         assert!(!control.running() && !control.discarded());
         control.discard();
         control.stop();

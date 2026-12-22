@@ -113,8 +113,6 @@ theme = "light"
 format = "mp4"
 fps = 15
 TOML
-    # Loading ffmpeg from a cold disk can take longer than the test waits.
-    ffmpeg -version > /dev/null
     "$bin" & app=$!
     pids+=("$app")
     check "main window opens without a command" until_true xdotool search --name '^PickPic$'
@@ -133,6 +131,9 @@ TOML
     drag 900 600 1100 720
     xdotool key Return
     check "recording controls appear" until_true recorder_windows_are 5
+    # The first use loads ffmpeg from disk, which may take a while.
+    log=$HOME/.local/share/pickpic/pickpic.log
+    check "recording starts" sh -c 'until grep -q "video recording started" "$0"; do sleep 0.1; done' "$log"
     for i in $(seq 10); do
         xdotool mousemove $((910 + i * 15)) 650
         sleep 0.2

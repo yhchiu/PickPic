@@ -142,7 +142,7 @@ impl View for Pin {
 /// Controls shown while a recording or scrolling capture runs.
 pub struct Bar {
     control: Control,
-    started: Instant,
+    started: Option<Instant>,
     recording: bool,
 }
 
@@ -150,7 +150,7 @@ impl Bar {
     pub const SIZE: (f64, f64) = (300.0, 44.0);
 
     pub fn new(control: Control, recording: bool) -> Self {
-        Self { control, started: Instant::now(), recording }
+        Self { control, started: None, recording }
     }
 }
 
@@ -172,8 +172,10 @@ impl View for Bar {
                     // Finishing a video can take a while; the timer standing still
                     // without a word would look like a hang.
                     ui.label(t("Saving…", "正在儲存…"));
+                } else if self.recording && self.control.preparing() {
+                    ui.label(t("Getting ready…", "準備中…"));
                 } else if self.recording {
-                    let seconds = self.started.elapsed().as_secs();
+                    let seconds = self.started.get_or_insert_with(Instant::now).elapsed().as_secs();
                     ui.monospace(format!("{:02}:{:02}", seconds / 60, seconds % 60));
                 } else {
                     ui.label(t("Scrolling — move the mouse to stop", "捲動中，移動滑鼠即停止"));
@@ -188,7 +190,7 @@ impl View for Bar {
                 });
             });
         });
-        ui.ctx().request_repaint_after(Duration::from_millis(200));
+        ui.ctx().request_repaint_after(Duration::from_millis(100));
     }
 }
 
