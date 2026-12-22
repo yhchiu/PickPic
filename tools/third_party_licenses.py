@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Prints the licences of every library compiled into the program.
+
+Usage: third_party_licenses.py TARGET_TRIPLE
+Fails if a library carries no licence text and none is known to apply.
+"""
+
+import json
+import pathlib
+import subprocess
+import sys
+
+COMMON = ("LICENSE", "LICENCE", "COPYING", "COPYRIGHT", "NOTICE", "OFL", "UFL", "UNLICENSE")
+
+
+def main():
+    target = sys.argv[1]
+    command = ["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", target]
+    metadata = json.loads(subprocess.run(command, check=True, stdout=subprocess.PIPE).stdout)
+    packages = {p["id"]: p for p in metadata["packages"]}
+    nodes = {n["id"]: n for n in metadata["resolve"]["nodes"]}
+
+    # Only what ends up in the program: no build scripts, macros or tests.
+    start = next(p["id"] for p in metadata["packages"] if p["name"] == "pickpic")
+    found, queue = set(), [start]
+    while queue:
+        current = queue.pop()
+        if current in found:
+            continue
+        found.add(current)
+        for dependency in nodes[current]["deps"]:
+            normal = any(kind["kind"] is None for kind in dependency["dep_kinds"])
+            macro = any("proc-macro" in t["kind"] for t in packages[dependency["pkg"]]["targets"])
+            if normal and not macro:
+                queue.append(dependency["pkg"])
+
+    print("PickPic contains the following open-source libraries.\n")
+    texts, unlicensed = {}, []
+    for package in sorted((packages[i] for i in found), key=lambda p: (p["name"], p["version"])):
+        if package["source"] is None:  # Part of this project.
+            continue
+        name = f"{package['name']} {package['version']}"
+        print(f"{name}: {package['license'] or 'see below'}  {package['repository'] or ''}".rstrip())
+        files = [f for f in pathlib.Path(package["manifest_path"]).parent.rglob("*") if f.is_file()]
+        for file in sorted(files):
+            if file.name.upper().startswith(COMMON) and file.suffix.lower() in ("", ".txt", ".md", ".mit"):
+                texts.setdefault(file.read_text(errors="replace").strip(), []).append(name)
+        if not package["license"] and not any(name in names for names in texts.values()):
+            unlicensed.append(name)
+    for text, names in texts.items():
+        print(f"\n{'=' * 78}\n{', '.join(sorted(set(names)))}\n{'=' * 78}\n\n{text}")
+    if unlicensed:
+        sys.exit(f"no licence found for {', '.join(unlicensed)}")
+
+
+if __name__ == "__main__":
+    main()

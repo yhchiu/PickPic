@@ -1,0 +1,75 @@
+#!/bin/bash
+# Turns finished release builds into packages under dist/.
+# Usage: package.sh [linux] [windows]   (default: both)
+# Build first with build-linux.sh build --locked --release -p pickpic and
+# build-windows.sh x86_64 / i686.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+stage=target/package
+mkdir -p dist
+rm -rf "$stage"
+mkdir -p "$stage"
+
+# Cargo and Python come from the image, so that only Docker is required.
+in_container() {
+    docker run --rm -v "$PWD:/work" -v "${CARGO_HOME:-$HOME/.cargo}/registry:/opt/cargo/registry" pickpic-windows "$@"
+}
+
+package_linux() {
+    local bin=target/linux/release/pickpic root=$stage/deb tar=$stage/pickpic-$version-linux-x86_64
+    in_container tools/third_party_licenses.py x86_64-unknown-linux-gnu > "$stage/licenses-linux.txt"
+    install -Dm755 "$bin" "$root/usr/bin/pickpic"
+    install -Dm644 crates/pickpic/linux/pickpic.desktop "$root/usr/share/applications/pickpic.desktop"
+    install -Dm644 crates/pickpic/linux/pickpic.png "$root/usr/share/icons/hicolor/256x256/apps/pickpic.png"
+    install -Dm644 README.md "$root/usr/share/doc/pickpic/README.md"
+    install -Dm644 "$stage/licenses-linux.txt" "$root/usr/share/doc/pickpic/copyright"
+    mkdir -p "$root/DEBIAN"
+    # The X11 libraries are loaded at run time, so no tool can detect them.
+    cat > "$root/DEBIAN/control" <<CONTROL
+Package: pickpic
+Version: $version
+Architecture: amd64
+Maintainer: PickPic <pickpic@pickpic.example>
+Section: graphics
+Priority: optional
+Installed-Size: $(du -sk "$root/usr" | cut -f1)
+Depends: libc6 (>= 2.28), libgcc1 | libgcc-s1, libwayland-client0, libx11-6, libx11-xcb1, libxcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0
+Recommends: xdg-desktop-portal, xdg-desktop-portal-gtk | xdg-desktop-portal-backend, fonts-noto-cjk | fonts-wqy-zenhei
+Suggests: ffmpeg, grim, zenity
+Description: Screen capture, annotation, recording and sharing
+ Captures regions, windows and scrolling content, annotates the result and
+ saves, copies or uploads it. Records the screen as GIF or, with ffmpeg, MP4.
+CONTROL
+    # Built inside the image so that Debian 10's dpkg can read the result.
+    docker run --rm -v "$PWD:/work" pickpic-linux \
+        dpkg-deb --root-owner-group --build "$root" "dist/pickpic_${version}_amd64.deb"
+    mkdir -p "$tar"
+    cp "$bin" crates/pickpic/linux/pickpic.desktop crates/pickpic/linux/pickpic.png README.md "$tar/"
+    cp "$stage/licenses-linux.txt" "$tar/THIRD-PARTY-LICENSES.txt"
+    tar -C "$stage" --owner=0 --group=0 -czf "dist/$(basename "$tar").tar.gz" "$(basename "$tar")"
+}
+
+package_windows() {
+    local arch label dir exe
+    for arch in x86_64 i686; do
+        exe=target/windows/$arch-win7-windows-gnu/release/pickpic.exe
+        [ -f "$exe" ] || continue
+        label=$([ $arch = x86_64 ] && echo x64 || echo x86)
+        in_container tools/check_win7_imports.py "$exe"
+        dir=$stage/pickpic-$version-windows-$label
+        mkdir -p "$dir"
+        cp "$exe" "$dir/pickpic.exe"
+        cp README.md "$dir/README.md"
+        in_container tools/third_party_licenses.py "$arch-pc-windows-gnu" > "$dir/THIRD-PARTY-LICENSES.txt"
+        # Makes the program keep its settings and pictures in its own folder.
+        echo "Delete this file to keep settings and pictures in the user profile instead." > "$dir/portable"
+        rm -f "dist/$(basename "$dir").zip"
+        in_container sh -c 'cd "$1" && zip -qr "../../dist/$2.zip" "$2"' zip "$stage" "$(basename "$dir")"
+    done
+}
+
+for what in "${@:-linux windows}"; do
+    for one in $what; do "package_$one"; done
+done
+(cd dist && sha256sum -- *.deb *.tar.gz *.zip 2>/dev/null | tee SHA256SUMS)
