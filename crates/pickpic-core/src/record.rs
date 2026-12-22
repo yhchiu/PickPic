@@ -80,10 +80,10 @@ pub fn changed_area(a: &RgbaImage, b: &RgbaImage) -> Option<Rect> {
     let bottom = h as usize - rows().rev().position(|(x, y)| x != y)?;
     let (mut left, mut right) = (w as usize, 0);
     for (x, y) in rows().skip(top).take(bottom - top) {
-        let mut pixels = x.chunks_exact(4).zip(y.chunks_exact(4));
-        if let Some(first) = pixels.position(|(p, q)| p != q) {
+        let pixels = || x.as_chunks::<4>().0.iter().zip(y.as_chunks::<4>().0);
+        if let Some(first) = pixels().position(|(p, q)| p != q) {
             left = left.min(first);
-            let last = x.chunks_exact(4).zip(y.chunks_exact(4)).rposition(|(p, q)| p != q).unwrap_or(first);
+            let last = pixels().rposition(|(p, q)| p != q).unwrap_or(first);
             right = right.max(last + 1);
         }
     }

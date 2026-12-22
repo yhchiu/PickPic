@@ -141,7 +141,13 @@ impl Uploader {
             request = request.header(name, value);
         }
 
+        // Deprecated for lacking post-quantum algorithms, but the alternative does
+        // not run on Windows 7.
+        #[allow(deprecated)]
+        let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+        let tls = ureq::tls::TlsConfig::builder().unversioned_rustls_crypto_provider(provider).build();
         let agent: ureq::Agent = ureq::Agent::config_builder()
+            .tls_config(tls)
             .http_status_as_error(false)
             .allow_non_standard_methods(true)
             .timeout_connect(Some(Duration::from_secs(20)))
@@ -629,6 +635,23 @@ mod tests {
         let error = uploader.upload("a.png", b"x").unwrap_err().to_string();
         assert_eq!(error, "HTTP 403: bad token");
         server.join().unwrap();
+    }
+
+    /// Certificates are checked against the bundled roots, so the outdated store
+    /// of an old Windows does not matter. The handshake also proves that the
+    /// cryptography works on the platform running the test.
+    #[test]
+    fn https_reaches_the_handshake() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let mut hello = [0u8; 3];
+            listener.accept().unwrap().0.read_exact(&mut hello).unwrap();
+            hello
+        });
+        let uploader = Uploader { request_url: format!("https://{address}/"), ..Uploader::default() };
+        assert!(uploader.upload("a.png", b"x").is_err());
+        assert_eq!(server.join().unwrap()[..2], [22, 3], "a TLS handshake record");
     }
 
     #[test]

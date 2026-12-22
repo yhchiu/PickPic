@@ -300,20 +300,25 @@ pub struct Paths {
     pub pictures: PathBuf,
 }
 
+/// Per-user base directories, as reported by the system.
+#[derive(Clone, Debug, Default)]
+pub struct UserDirs {
+    pub config: Option<PathBuf>,
+    pub data: Option<PathBuf>,
+    pub pictures: Option<PathBuf>,
+}
+
 impl Paths {
-    pub fn discover() -> Self {
+    pub fn discover(user: UserDirs) -> Self {
         let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_owned));
         if let Some(dir) = exe_dir.filter(|d| d.join("portable").exists()) {
             return Self { config: dir.join("config"), data: dir.join("data"), pictures: dir.join("Screenshots") };
         }
-        let fallback = std::env::temp_dir();
+        let or_temp = |dir: Option<PathBuf>| dir.unwrap_or_else(std::env::temp_dir);
         Self {
-            config: dirs::config_dir().unwrap_or_else(|| fallback.clone()).join("pickpic"),
-            data: dirs::data_local_dir().unwrap_or_else(|| fallback.clone()).join("pickpic"),
-            pictures: dirs::picture_dir()
-                .or_else(|| dirs::home_dir().map(|h| h.join("Pictures")))
-                .unwrap_or(fallback)
-                .join("PickPic"),
+            config: or_temp(user.config).join("pickpic"),
+            data: or_temp(user.data).join("pickpic"),
+            pictures: or_temp(user.pictures).join("PickPic"),
         }
     }
 
