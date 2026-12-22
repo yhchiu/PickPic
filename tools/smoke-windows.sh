@@ -13,9 +13,11 @@ failed=0
 export HOME=$work WINEDEBUG=-all WINEDLLOVERRIDES="mscoree=;mshtml="
 arch=win64
 file -b "$exe" | grep -q x86-64 || arch=win32
-export WINEARCH=$arch WINEPREFIX=$work/prefix
-# Creating a Wine installation takes a minute, so a pristine one is kept.
-pristine=$(cd "$(dirname "$0")/.." && pwd)/target/cache/wine-$arch.tar
+# Creating a Wine installation takes a minute, so it is kept for later runs.
+# The program runs in portable mode and leaves nothing in it.
+cache=$(cd "$(dirname "$0")/.." && pwd)/target/cache
+export WINEARCH=$arch WINEPREFIX=$cache/wine-$arch
+is_windows_7() { timeout 60 wine cmd /c ver 2>/dev/null | grep -q '6\.1\.7601'; }
 
 finish() {
     timeout 10 wineserver -k
@@ -50,18 +52,17 @@ export DISPLAY=:$(cat "$work/display")
 
 openbox 2>/dev/null &
 pids+=($!)
-if [ ! -s "$pristine" ]; then
-    timeout 120 wineboot -i >/dev/null 2>&1
-    timeout 20 wine reg add 'HKCU\Software\Wine' /v Version /d win7 /f >/dev/null 2>&1
-    timeout 20 wineserver -w
+if [ ! -f "$WINEPREFIX/ready" ]; then
+    rm -rf "$WINEPREFIX"
+    mkdir -p "$cache"
+    timeout 200 wineboot -i >/dev/null 2>&1
+    timeout 60 wine reg add 'HKCU\Software\Wine' /v Version /d win7 /f >/dev/null 2>&1
+    timeout 60 wineserver -w
     cp /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf /usr/share/fonts/truetype/wqy/wqy-zenhei.ttc \
         "$WINEPREFIX/drive_c/windows/Fonts/"
-    mkdir -p "$(dirname "$pristine")"
-    tar -C "$work" -cf "$pristine.new" prefix && mv "$pristine.new" "$pristine"
-else
-    tar -C "$work" -xf "$pristine"
+    is_windows_7 && touch "$WINEPREFIX/ready"
 fi
-echo "      reports $(timeout 20 wine cmd /c ver 2>/dev/null | tr -d '\r\n')"
+check "reports Windows 7 SP1" is_windows_7
 
 # Portable mode keeps everything in one directory that the test can read.
 app=$work/app
