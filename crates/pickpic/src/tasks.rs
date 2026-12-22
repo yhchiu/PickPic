@@ -40,7 +40,7 @@ pub fn context(settings: &Settings, meta: &Meta, width: u32, height: u32) -> nam
         window_title: meta.title.clone(),
         process: meta.process.clone(),
         counter: settings.output.counter,
-        ..naming::Context::now(width, height)
+        ..naming::Context::now(width, height, settings.general.zone())
     }
 }
 

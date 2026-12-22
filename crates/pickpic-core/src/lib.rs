@@ -13,6 +13,7 @@ pub mod qr;
 pub mod record;
 pub mod stitch;
 pub mod text;
+pub mod timezone;
 pub mod upload;
 
 pub use geom::Rect;

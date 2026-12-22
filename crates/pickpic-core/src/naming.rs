@@ -1,12 +1,13 @@
 //! File name patterns, using the same `%token` vocabulary as ShareX.
 
-use chrono::{DateTime, Datelike, Local, Timelike};
+use crate::timezone::Zone;
+use chrono::{DateTime, Datelike, FixedOffset, Timelike};
 use std::hash::{BuildHasher, Hasher};
 
 /// Everything a pattern may refer to.
 #[derive(Clone, Debug)]
 pub struct Context {
-    pub time: DateTime<Local>,
+    pub time: DateTime<FixedOffset>,
     pub width: u32,
     pub height: u32,
     pub window_title: String,
@@ -17,10 +18,10 @@ pub struct Context {
 }
 
 impl Context {
-    pub fn now(width: u32, height: u32) -> Self {
+    pub fn now(width: u32, height: u32, zone: Zone) -> Self {
         let env = |names: [&str; 2]| names.iter().find_map(|n| std::env::var(n).ok()).unwrap_or_default();
         Self {
-            time: Local::now(),
+            time: zone.now(),
             width,
             height,
             window_title: String::new(),
@@ -164,7 +165,7 @@ mod tests {
 
     fn ctx() -> Context {
         Context {
-            time: Local.with_ymd_and_hms(2026, 3, 7, 9, 5, 2).unwrap(),
+            time: FixedOffset::east_opt(8 * 3600).unwrap().with_ymd_and_hms(2026, 3, 7, 9, 5, 2).unwrap(),
             width: 640,
             height: 480,
             window_title: "a/b: c?".into(),
@@ -179,6 +180,14 @@ mod tests {
     fn expands_date_tokens_longest_first() {
         assert_eq!(expand("%y-%mo-%d_%h-%mi-%s", &ctx()), "2026-03-07_09-05-02");
         assert_eq!(expand("%yy%mo", &ctx()), "2603");
+    }
+
+    #[test]
+    fn names_use_the_chosen_zone() {
+        // 14 hours apart, so both never show the same day and hour.
+        let name = |zone| expand("%d_%h", &Context::now(1, 1, Zone::of(zone)));
+        assert_ne!(name("Pacific/Kiritimati"), name("UTC"));
+        assert_eq!(expand("%unix", &ctx()), "1772845502");
     }
 
     #[test]

@@ -108,11 +108,26 @@ pub struct General {
     /// Keep running in the tray when the main window is closed.
     pub close_to_tray: bool,
     pub start_hidden: bool,
+    /// Empty follows the system, otherwise as understood by
+    /// [`Zone::parse`](crate::timezone::Zone::parse).
+    pub timezone: String,
+}
+
+impl General {
+    pub fn zone(&self) -> crate::timezone::Zone {
+        crate::timezone::Zone::of(&self.timezone)
+    }
 }
 
 impl Default for General {
     fn default() -> Self {
-        Self { language: Language::Auto, theme: Theme::Dark, close_to_tray: true, start_hidden: false }
+        Self {
+            language: Language::Auto,
+            theme: Theme::Dark,
+            close_to_tray: true,
+            start_hidden: false,
+            timezone: String::new(),
+        }
     }
 }
 
@@ -410,7 +425,7 @@ mod tests {
     #[test]
     fn output_dir_cannot_escape_the_root() {
         let paths = Paths { config: "c".into(), data: "d".into(), pictures: "root".into() };
-        let ctx = crate::naming::Context::now(1, 1);
+        let ctx = crate::naming::Context::now(1, 1, crate::timezone::Zone::System);
         let output = Output { subfolder: "../a/./b".into(), ..Output::default() };
         assert_eq!(paths.output_dir(&output, &ctx), Path::new("root").join("a").join("b"));
     }

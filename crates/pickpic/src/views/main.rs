@@ -5,10 +5,11 @@ use crate::app::{Command, Shared};
 use crate::gui::{Cx, View, ACCENT, DANGER, ON_ACCENT};
 use crate::tasks::{self, Payload};
 use egui::{pos2, vec2, Color32, RichText, Sense, Stroke, StrokeKind};
-use pickpic_core::config::{Action, Language, RecordFormat, Settings, Theme};
+use pickpic_core::config::{Action, General, Language, RecordFormat, Settings, Theme};
 use pickpic_core::history::Entry;
 use pickpic_core::i18n::t;
 use pickpic_core::output::Format;
+use pickpic_core::timezone::{self, offset_label, Zone};
 use pickpic_core::{naming, upload, RgbaImage};
 use pickpic_platform::Session;
 use std::collections::{HashMap, HashSet};
@@ -51,6 +52,7 @@ pub struct Main {
     pub page: Page,
     saved: Settings,
     search: String,
+    zone_search: String,
     thumbnails: HashMap<i64, Thumbnail>,
     autostart: bool,
 }
@@ -63,6 +65,7 @@ impl Main {
             page: Page::Capture,
             saved: settings.clone(),
             search: String::new(),
+            zone_search: String::new(),
             thumbnails: HashMap::new(),
             autostart: pickpic_platform::autostart(),
         }
@@ -227,7 +230,7 @@ impl Main {
         }
         let gap = 12.0;
         let columns = (((ui.available_width() + gap) / (THUMB.x + gap)) as usize).max(1);
-        let height = THUMB.y + 58.0;
+        let height = THUMB.y + 76.0;
         let rows = entries.len().div_ceil(columns);
         ui.spacing_mut().item_spacing = vec2(gap, gap);
         let mut visible = HashSet::new();
@@ -288,6 +291,9 @@ impl Main {
             let name = entry.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
             let name = name.or_else(|| entry.url.clone()).unwrap_or_else(|| "—".to_owned());
             ui.add(egui::Label::new(RichText::new(&name).small()).truncate()).on_hover_text(&name);
+            let time = cx.shared.settings.general.zone().at_millis(entry.time);
+            let time = time.map(|time| time.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
+            ui.weak(RichText::new(format!("{time} · {}×{}", entry.width, entry.height)).small());
             let path = entry.path.clone().filter(|p| p.exists());
             if response.clicked() {
                 if let Some(path) = &path {
@@ -376,6 +382,7 @@ impl Main {
             field(ui, t("Subfolder", "子資料夾"), &mut output.subfolder);
         });
         card(ui, t("File name", "檔名"), |ui| {
+            let zone = shared.settings.general.zone();
             let output = &mut shared.settings.output;
             field(ui, t("Pattern", "樣式"), &mut output.file_name);
             let ctx = naming::Context {
@@ -383,7 +390,7 @@ impl Main {
                 process: "app".into(),
                 counter: output.counter + 1,
                 // Fixed time of day, so the preview does not flicker.
-                ..naming::Context::now(1920, 1080)
+                ..naming::Context::now(1920, 1080, zone)
             };
             let steady = output.file_name.replace("%ra", "%rx");
             let preview = if steady.contains("%r") || steady.contains("%guid") || steady.contains("%ms") {
@@ -522,6 +529,62 @@ impl Main {
         ));
     }
 
+    /// Used in file names and the history.
+    fn time_zone(&mut self, ui: &mut egui::Ui, general: &mut General) {
+        let label = |zone: Zone| offset_label(&zone.now());
+        let mut custom = !general.timezone.is_empty();
+        ui.horizontal(|ui| {
+            let system = format!("{} ({})", t("Follow the system", "跟隨系統"), label(Zone::System));
+            if ui.radio_value(&mut custom, false, system).clicked() {
+                general.timezone.clear();
+            }
+            if ui.radio_value(&mut custom, true, t("Choose:", "自訂：")).clicked() && general.timezone.is_empty() {
+                general.timezone = "UTC".to_owned();
+            }
+            let button = ui.add_enabled(custom, egui::Button::new(format!("{} …", general.timezone)));
+            let popup = egui::Popup::menu(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+            popup.show(|ui| {
+                ui.set_width(300.0);
+                let hint = t("City, or an offset such as UTC+8", "城市英文名稱，或 UTC+8 這類時差");
+                let field =
+                    ui.add(egui::TextEdit::singleline(&mut self.zone_search).margin(vec2(8.0, 5.0)).hint_text(hint));
+                if !field.has_focus() {
+                    field.request_focus();
+                }
+                let mut found = timezone::search(&self.zone_search);
+                if let Some(Zone::Fixed(_)) = Zone::parse(&self.zone_search) {
+                    found.insert(0, self.zone_search.trim());
+                }
+                let mut chosen = None;
+                let height = ui.spacing().interact_size.y;
+                egui::ScrollArea::vertical().max_height(240.0).auto_shrink(false).show_rows(
+                    ui,
+                    height,
+                    found.len(),
+                    |ui, rows| {
+                        for name in &found[rows] {
+                            let text = format!("{name}  {}", label(Zone::of(name)));
+                            if ui.selectable_label(general.timezone == *name, text).clicked() {
+                                chosen = Some((*name).to_owned());
+                            }
+                        }
+                    },
+                );
+                if let Some(name) = chosen {
+                    general.timezone = name;
+                    self.zone_search.clear();
+                    ui.close();
+                }
+            });
+        });
+        if Zone::parse(&general.timezone).is_none() {
+            ui.colored_label(DANGER, t("Unknown time zone; the system's is used", "無法辨識的時區，改用系統時區"));
+        }
+        let now = general.zone().now();
+        let text = t("Used for file names, folders and the history. Now:", "用於檔名、資料夾與歷史紀錄。現在：");
+        ui.weak(format!("{text} {} {}", now.format("%Y-%m-%d %H:%M"), offset_label(&now)));
+    }
+
     fn general(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         heading(ui, t("General", "一般"));
         let shared = &mut *cx.shared;
@@ -539,6 +602,7 @@ impl Main {
                 ui.selectable_value(&mut general.theme, Theme::Light, t("Light", "淺色"));
             });
         });
+        card(ui, t("Time zone", "時區"), |ui| self.time_zone(ui, &mut shared.settings.general));
         card(ui, t("Startup", "啟動"), |ui| {
             if ui.checkbox(&mut self.autostart, t("Start with the computer", "開機時自動啟動")).changed() {
                 if let Err(e) = pickpic_platform::set_autostart(self.autostart) {

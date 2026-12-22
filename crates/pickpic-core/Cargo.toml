@@ -13,6 +13,8 @@ log.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# Windows has no database of these zones.
+chrono-tz = { version = "0.10", default-features = false }
 fontdb = "0.24"
 gif = "0.14"
 qrcodegen = "1.8"

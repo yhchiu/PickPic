@@ -154,6 +154,31 @@ TOML
     check "MP4 has about 15 frames per second" test "${info##*,}" -ge 25
     look toast
     send quit
+    gone() { ! kill -0 "$app"; }
+    until_true gone
+
+    # File names follow the clock of the system unless another zone is chosen.
+    sed -i 's/^file_name = .*/file_name = "zone-%d-%h"/; s/^format = "mp4"/format = "gif"/' "$settings"
+    for zone in "" Pacific/Kiritimati; do
+        sed -i "s|^timezone = .*|timezone = \"$zone\"|" "$settings"
+        TZ=XST-9 "$bin" --hidden & app=$!
+        pids+=("$app")
+        until_true test -S "$XDG_RUNTIME_DIR/pickpic.sock"
+        sleep 0.3
+        expected=zone-$(TZ=$([ -n "$zone" ] && echo XST-14 || echo XST-9) date +%d-%H).png
+        send fullscreen
+        check "file name uses ${zone:-the time zone of the system}" until_true test -s "$pictures/$expected"
+        if [ -z "$zone" ]; then send quit; until_true gone; fi
+    done
+    send show
+    until_true xdotool search --name '^PickPic$'
+    main=$(xdotool search --name '^PickPic$' | tail -1)
+    xdotool windowmove "$main" 150 60 windowfocus "$main" sleep 0.8 mousemove 232 344 click 1 sleep 0.5
+    look zone
+    xdotool mousemove 650 321 click 1 sleep 0.4 type 'asia ta'
+    sleep 0.4
+    look zones
+    send quit
     finish
 fi
 
