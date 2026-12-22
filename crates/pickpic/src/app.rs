@@ -3,8 +3,8 @@
 use crate::clipboard::Clipboard;
 use crate::gui::{Gui, View};
 use crate::hotkeys::Hotkeys;
-use crate::recorder::{self, Control};
-use crate::select::Selector;
+use crate::recorder::{self, Control, Ending};
+use crate::select::beside;
 use crate::tasks::{self, Job, Meta, Payload, Saved, Uploading};
 use crate::tray::Tray;
 use crate::views::editor::{Editor, NOTHING};
@@ -49,7 +49,7 @@ pub enum Command {
     Selected(Option<Rect>),
     RedrawOverlays(WindowId),
     Recorded(Result<Option<(PathBuf, Rect)>>),
-    Scrolled(Result<Option<RgbaImage>>),
+    Scrolled(Result<Option<(RgbaImage, Ending)>>),
 
     Finish(Arc<RgbaImage>, Meta, AfterCapture),
     Edit(Arc<RgbaImage>, Meta),
@@ -145,6 +145,8 @@ pub struct App {
     /// Controls and frame of the running job.
     job_windows: Vec<WindowId>,
     job: Option<Control>,
+    /// What the next "saved" notification should say instead.
+    remark: Option<&'static str>,
     selection: Option<Rc<RefCell<Selection>>>,
     pending: Option<(Instant, Action)>,
     capturing: bool,
@@ -181,6 +183,7 @@ impl App {
             toast: None,
             job_windows: Vec::new(),
             job: None,
+            remark: None,
             selection: None,
             pending: None,
             capturing: false,
@@ -352,10 +355,12 @@ impl App {
         if self.selection.is_some() || self.capturing || self.pending.is_some() {
             return;
         }
+        let mut delay = Duration::from_secs(self.shared.settings.capture.delay_seconds as u64);
         if let Some(toast) = self.toast.take() {
             self.windows.remove(&toast);
+            // What was below it has to be painted again.
+            delay += Duration::from_millis(150);
         }
-        let mut delay = Duration::from_secs(self.shared.settings.capture.delay_seconds as u64);
         if hide && self.hide_main() {
             // Give the desktop time to finish its closing animation.
             delay += Duration::from_millis(250);
@@ -518,19 +523,17 @@ impl App {
         let control = Control::default();
         let recording = purpose == Action::Record;
         let proxy = self.shared.proxy.clone();
-        let bounds = Selector::new(self.monitors(), Vec::new(), false, (rect.x, rect.y)).current().unwrap_or(rect);
         // Open the windows first so they are not part of the first frame.
         let scale = target.primary_monitor().map_or(1.0, |m| m.scale_factor());
         let size: PhysicalSize<u32> = LogicalSize::new(Bar::SIZE.0, Bar::SIZE.1).to_physical(scale);
-        let gap = 10;
-        let below = rect.bottom() + gap + size.height as i32 <= bounds.bottom();
-        let above = rect.y - gap - size.height as i32 >= bounds.y;
-        let y = match (below, above) {
-            (true, _) => rect.bottom() + gap,
-            (_, true) => rect.y - gap - size.height as i32,
-            _ => bounds.bottom() - size.height as i32 - gap,
-        };
-        let place = Rect::new(rect.x, y, size.width, size.height).clamp_into(&bounds);
+        let monitors = self.monitors();
+        let mut place = beside(rect, (size.width, size.height), &monitors);
+        if recording && place.is_none() {
+            // Better a recording that shows the controls than one without an end.
+            let bounds = monitors.iter().find(|m| m.contains(rect.x, rect.y)).copied().unwrap_or(rect);
+            let y = bounds.bottom() - size.height as i32 - 10;
+            place = Some(Rect::new(rect.x, y, size.width, size.height).clamp_into(&bounds));
+        }
         let popup = |app: &mut Self, area: Rect, view: Box<dyn View>| {
             let attributes = app
                 .attributes("PickPic recorder", Style::Popup)
@@ -540,7 +543,9 @@ impl App {
             let id = app.open(target, attributes, view);
             app.job_windows.extend(id);
         };
-        popup(self, place, Box::new(Bar::new(control.clone(), recording)));
+        if let Some(place) = place {
+            popup(self, place, Box::new(Bar::new(control.clone(), recording)));
+        }
         let e = 3;
         let (w, h) = (rect.w + 2 * e as u32, rect.h);
         for edge in [
@@ -563,7 +568,10 @@ impl App {
             };
             recorder::record(rect, self.shared.settings.record.clone(), file, control.clone(), proxy);
         } else {
-            recorder::scroll(rect, self.shared.settings.capture.clone(), control.clone(), proxy);
+            if let Some(hotkeys) = &mut self.hotkeys {
+                hotkeys.watch_escape(true);
+            }
+            recorder::scroll(rect, self.shared.settings.capture.clone(), place.is_some(), control.clone(), proxy);
         }
         self.job = Some(control);
         Ok(())
@@ -592,6 +600,9 @@ impl App {
     fn end_job(&mut self, target: &ActiveEventLoop) {
         self.job = None;
         self.close_job_windows();
+        if let Some(hotkeys) = &mut self.hotkeys {
+            hotkeys.watch_escape(false);
+        }
         self.restore_main(target);
     }
 
@@ -599,6 +610,9 @@ impl App {
 
     fn finish(&mut self, target: &ActiveEventLoop, image: Arc<RgbaImage>, meta: Meta, tasks: AfterCapture) {
         if tasks.open_editor {
+            if let Some(remark) = self.remark.take() {
+                self.show_toast(target, Toast::new(remark, format!("{} × {}", image.width(), image.height())));
+            }
             return self.edit(target, &image, meta);
         }
         if tasks.pin {
@@ -634,8 +648,10 @@ impl App {
             // The failure was already reported.
             return;
         }
-        if tasks.notify && !tasks.upload {
+        let remark = self.remark.take();
+        if (tasks.notify && !tasks.upload) || remark.is_some() {
             let title = match (&path, tasks.copy_image) {
+                _ if remark.is_some() => remark.unwrap_or_default(),
                 (Some(_), true) => t("Saved and copied", "已儲存並複製"),
                 (Some(_), false) => t("Saved", "已儲存"),
                 (None, true) => t("Copied", "已複製"),
@@ -827,6 +843,11 @@ impl App {
         match command {
             Command::Run(action) => self.run(target, action, true),
             Command::RunAsIs(action) => self.run(target, action, false),
+            Command::Hotkey(id) if self.hotkeys.as_ref().is_some_and(|h| h.is_escape(id)) => {
+                if let Some(job) = &self.job {
+                    job.stop();
+                }
+            }
             Command::Hotkey(id) => {
                 if let Some(action) = self.hotkeys.as_ref().and_then(|h| h.action(id)) {
                     self.run(target, action, false);
@@ -874,7 +895,18 @@ impl App {
             Command::Scrolled(result) => {
                 self.end_job(target);
                 match result {
-                    Ok(Some(image)) => {
+                    Ok(Some((image, ending))) => {
+                        self.remark = match ending {
+                            Ending::Complete | Ending::Stopped => None,
+                            Ending::TooTall => {
+                                Some(t("Stopped at the greatest possible height", "已達圖片高度上限，擷取到此為止"))
+                            }
+                            Ending::Lost => Some(t(
+                                "Stopped early: the page changed too much to continue",
+                                "頁面變化太大，無法繼續接合，已保留前面的內容",
+                            )),
+                            Ending::Immovable => Some(t("Nothing here reacts to scrolling", "這個區域無法捲動")),
+                        };
                         let tasks = self.shared.settings.after_capture.clone();
                         self.finish(target, Arc::new(image), Meta::default(), tasks);
                     }

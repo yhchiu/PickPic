@@ -4,14 +4,14 @@ use crate::app::{Command, Proxy};
 use anyhow::{bail, ensure, Context as _, Result};
 use pickpic_core::config::{Capture, Record, RecordFormat};
 use pickpic_core::record::GifRecorder;
-use pickpic_core::stitch::{Step, Stitcher};
+use pickpic_core::stitch::{Frame, Motion, Step, Stitcher};
 use pickpic_core::{Rect, RgbaImage};
 use pickpic_platform::Screen;
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -20,36 +20,54 @@ const RUNNING: u8 = 1;
 const STOP: u8 = 2;
 const DISCARD: u8 = 3;
 
-/// Lets the interface end a background job.
+/// Lets the interface follow and end a background job.
 #[derive(Clone, Default)]
-pub struct Control(Arc<AtomicU8>);
+pub struct Control(Arc<Progress>);
+
+#[derive(Default)]
+struct Progress {
+    state: AtomicU8,
+    paused: AtomicBool,
+    rows: AtomicU32,
+}
 
 impl Control {
     /// Has no effect on a job that is already being discarded.
     pub fn stop(&self) {
-        let _ = self.0.try_update(Ordering::Relaxed, Ordering::Relaxed, |now| (now < STOP).then_some(STOP));
+        let stop = |now| (now < STOP).then_some(STOP);
+        let _ = self.0.state.try_update(Ordering::Relaxed, Ordering::Relaxed, stop);
     }
 
     /// The job took its first picture.
     fn begin(&self) {
-        let _ = self.0.compare_exchange(PREPARING, RUNNING, Ordering::Relaxed, Ordering::Relaxed);
+        let _ = self.0.state.compare_exchange(PREPARING, RUNNING, Ordering::Relaxed, Ordering::Relaxed);
     }
 
     pub fn preparing(&self) -> bool {
-        self.0.load(Ordering::Relaxed) == PREPARING
+        self.0.state.load(Ordering::Relaxed) == PREPARING
     }
 
     pub fn discard(&self) {
-        self.0.store(DISCARD, Ordering::Relaxed);
+        self.0.state.store(DISCARD, Ordering::Relaxed);
     }
 
     /// Neither stopped nor discarded.
     pub fn running(&self) -> bool {
-        self.0.load(Ordering::Relaxed) < STOP
+        self.0.state.load(Ordering::Relaxed) < STOP
     }
 
     fn discarded(&self) -> bool {
-        self.0.load(Ordering::Relaxed) == DISCARD
+        self.0.state.load(Ordering::Relaxed) == DISCARD
+    }
+
+    /// Whether a scrolling capture waits for the pointer to come back.
+    pub fn paused(&self) -> bool {
+        self.0.paused.load(Ordering::Relaxed)
+    }
+
+    /// Height of the scrolling capture so far.
+    pub fn rows(&self) -> u32 {
+        self.0.rows.load(Ordering::Relaxed)
     }
 }
 
@@ -167,55 +185,176 @@ fn feed_video(screen: &Screen, rect: Rect, options: &Record, input: &mut impl Wr
     Ok(())
 }
 
+/// Why a scrolling capture ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ending {
+    /// The end of the page was reached.
+    Complete,
+    Stopped,
+    /// Image formats and memory set a limit.
+    TooTall,
+    /// The page changed so much that the pieces no longer fit together.
+    Lost,
+    /// Nothing in the region reacts to the mouse wheel.
+    Immovable,
+}
+
 /// Scrolls and stitches until the end; answers with [`Command::Scrolled`].
-pub fn scroll(rect: Rect, options: Capture, control: Control, proxy: Proxy) {
+/// With `pausable`, moving the pointer out of the region interrupts the job, so
+/// that the controls beside it can be reached.
+pub fn scroll(rect: Rect, options: Capture, pausable: bool, control: Control, proxy: Proxy) {
     std::thread::spawn(move || {
-        let result = scroll_now(rect, &options, &control);
-        let _ = proxy.send_event(Command::Scrolled(result.map(|image| (!control.discarded()).then_some(image))));
+        let result = scroll_now(rect, &options, pausable, &control);
+        let _ = proxy.send_event(Command::Scrolled(result.map(|done| (!control.discarded()).then_some(done))));
     });
 }
 
-fn scroll_now(rect: Rect, options: &Capture, control: &Control) -> Result<RgbaImage> {
-    let screen = Screen::open()?;
-    let at = (rect.x + rect.w as i32 / 2, rect.y + rect.h as i32 / 2);
-    let delay = Duration::from_millis(options.scroll_delay_ms as u64);
-    let mut stitcher = Stitcher::new(screen.capture(rect, false)?);
-    control.begin();
-    // Start gently: one notch tells how far this program scrolls.
-    let (mut notches, mut stalled, mut unmatched) = (1, 0, 0);
-    for step in 0..options.scroll_max_frames {
-        // Moving the mouse is the natural way to interrupt.
-        let moved = step > 0 && screen.cursor().is_some_and(|c| (c.0 - at.0).abs() + (c.1 - at.1).abs() > 5);
-        if moved || !control.running() {
-            break;
-        }
-        screen.scroll_down(at, notches)?;
-        std::thread::sleep(delay);
-        match stitcher.push(screen.capture(rect, false)?) {
-            Step::Added(rows) => {
-                (stalled, unmatched) = (0, 0);
-                // Aim for steps of about half the visible height.
-                let per_notch = (rows / notches).max(1);
-                notches = (rect.h / 2 / per_notch).clamp(1, 10);
+/// How often to look while the view may be moving.
+const LOOK: Duration = Duration::from_millis(50);
+/// How long a program may take to react to the wheel.
+const PATIENCE: Duration = Duration::from_millis(1200);
+/// A view that never comes to rest, such as a video, is used as it is.
+const RESTLESS: Duration = Duration::from_secs(4);
+
+struct View<'a> {
+    screen: &'a Screen,
+    rect: Rect,
+    control: &'a Control,
+    delay: Duration,
+}
+
+impl View<'_> {
+    fn look(&self) -> Result<Frame> {
+        Ok(Frame::new(self.screen.capture(self.rect, false)?))
+    }
+
+    /// Browsers glide to where they scroll and only start after a moment. Waits
+    /// until the view has left `before` and come to rest again.
+    fn rest(&self, before: Option<&Frame>) -> Result<Frame> {
+        let begun = Instant::now();
+        // What was restless before the scroll most likely still is.
+        let known = |frame: &mut Frame| before.into_iter().for_each(|b| frame.inherit(b));
+        let mut last = self.look()?;
+        known(&mut last);
+        let mut calm = 0;
+        let mut left = before.is_none();
+        loop {
+            std::thread::sleep(LOOK);
+            let mut now = self.look()?;
+            known(&mut now);
+            left = left || before.is_some_and(|b| b.motion_after_scroll(&now, None) != Motion::Still);
+            if last.motion_to(&now) == Motion::Still {
+                calm += 1;
+                now.note_changes(&last);
+            } else {
+                calm = 0;
             }
-            Step::End => {
-                stalled += 1;
-                if stalled == 2 {
-                    break;
-                }
-            }
-            Step::NoMatch => {
-                // Perhaps a smooth scroll was still moving; look again once.
-                unmatched += 1;
-                std::thread::sleep(delay);
-                if unmatched == 2 || stitcher.push(screen.capture(rect, false)?) == Step::NoMatch {
-                    log::info!("scrolling capture stopped: the view changed completely");
-                    break;
-                }
+            last = now;
+            let waited = begun.elapsed();
+            let done = if left { calm >= 2 && waited >= self.delay } else { waited >= PATIENCE.max(self.delay) };
+            if done || waited >= RESTLESS.max(self.delay) || self.control.discarded() {
+                return Ok(last);
             }
         }
     }
-    Ok(stitcher.finish())
+
+    fn go_to_top(&self, mut frame: Frame) -> Result<Frame> {
+        for _ in 0..500 {
+            self.screen.scroll(-10)?;
+            let next = self.rest(Some(&frame))?;
+            let arrived = frame.motion_after_scroll(&next, None) == Motion::Still;
+            frame = next;
+            if arrived || !self.control.running() {
+                break;
+            }
+        }
+        Ok(frame)
+    }
+
+    fn has_pointer(&self) -> bool {
+        self.screen.cursor().is_none_or(|(x, y)| self.rect.contains(x, y))
+    }
+}
+
+fn scroll_now(rect: Rect, options: &Capture, pausable: bool, control: &Control) -> Result<(RgbaImage, Ending)> {
+    let screen = Screen::open()?;
+    let view = View { screen: &screen, rect, control, delay: Duration::from_millis(options.scroll_delay_ms as u64) };
+    let place = |quarters: i32| (rect.x + rect.w as i32 * quarters / 4, rect.y + rect.h as i32 / 2);
+    // The middle may be something that does not scroll, so try others as well.
+    // Browsers tend to ignore the first turn of the wheel in a new place.
+    let mut places = [2, 1, 3].map(place).into_iter();
+    let mut aim = places.next().expect("there are three");
+    screen.aim(aim)?;
+    // The selector may still be fading out.
+    let mut first = view.rest(None)?;
+    if options.scroll_from_top {
+        first = view.go_to_top(first)?;
+    }
+    let mut stitcher = Stitcher::new(first);
+    control.begin();
+
+    // Start gently: one notch tells how far this program scrolls.
+    let (mut notches, mut idle, mut failures, mut scrolled) = (1u32, 0, 0, false);
+    // Rows per notch, and how many notches the view is past the last good frame.
+    let (mut pace, mut ahead) = (None, 0);
+    let ending = loop {
+        control.0.rows.store(stitcher.height(), Ordering::Relaxed);
+        if !control.running() {
+            break Ending::Stopped;
+        }
+        if stitcher.is_full() {
+            break Ending::TooTall;
+        }
+        let away = !view.has_pointer();
+        control.0.paused.store(away && pausable, Ordering::Relaxed);
+        if away && pausable {
+            std::thread::sleep(LOOK);
+            continue;
+        } else if away {
+            screen.aim(aim)?;
+        }
+        screen.scroll(notches as i32)?;
+        let frame = view.rest(Some(stitcher.previous()))?;
+        ahead += notches as i32;
+        let step = stitcher.push(frame, pace.map(|rows: u32| rows * ahead as u32));
+        log::debug!("scrolled {notches} notch(es): {step:?}");
+        match step {
+            Step::Added(rows) => {
+                let rows_per_notch = rows.div_ceil(ahead as u32);
+                (idle, failures, scrolled, ahead) = (0, 0, true, 0);
+                pace = Some(rows_per_notch.max(pace.unwrap_or(0)));
+                // Leave enough overlap even when a bar covers part of the view.
+                notches = (rect.h * 3 / 5 / rows_per_notch).clamp(1, 10);
+            }
+            Step::Still => {
+                ahead = 0;
+                idle += 1;
+                if idle < 2 {
+                    continue;
+                } else if scrolled {
+                    break Ending::Complete;
+                }
+                let Some(next) = places.next() else { break Ending::Immovable };
+                (aim, idle) = (next, 0);
+                screen.aim(aim)?;
+            }
+            Step::Behind | Step::NoMatch => {
+                failures += 1;
+                if failures > 6 {
+                    break Ending::Lost;
+                }
+                if step == Step::NoMatch {
+                    // Too far, perhaps: go back and take a smaller step.
+                    screen.scroll(-ahead)?;
+                    view.rest(None)?;
+                    ahead = 0;
+                }
+                notches = (notches / 2).max(1);
+            }
+        }
+    };
+    log::info!("scrolling capture ended: {ending:?}, {} rows", stitcher.height());
+    Ok((stitcher.finish(), ending))
 }
 
 #[cfg(test)]

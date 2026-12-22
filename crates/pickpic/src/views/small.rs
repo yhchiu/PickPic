@@ -147,7 +147,7 @@ pub struct Bar {
 }
 
 impl Bar {
-    pub const SIZE: (f64, f64) = (300.0, 44.0);
+    pub const SIZE: (f64, f64) = (380.0, 44.0);
 
     pub fn new(control: Control, recording: bool) -> Self {
         Self { control, started: None, recording }
@@ -172,19 +172,22 @@ impl View for Bar {
                     // Finishing a video can take a while; the timer standing still
                     // without a word would look like a hang.
                     ui.label(t("Saving…", "正在儲存…"));
-                } else if self.recording && self.control.preparing() {
+                } else if self.control.preparing() {
                     ui.label(t("Getting ready…", "準備中…"));
                 } else if self.recording {
                     let seconds = self.started.get_or_insert_with(Instant::now).elapsed().as_secs();
                     ui.monospace(format!("{:02}:{:02}", seconds / 60, seconds % 60));
+                } else if self.control.paused() {
+                    ui.label(t("Paused · move back to go on", "已暫停，滑鼠移回即繼續"));
                 } else {
-                    ui.label(t("Scrolling — move the mouse to stop", "捲動中，移動滑鼠即停止"));
+                    ui.label(format!("{} {} px", t("Scrolling ·", "捲動擷取中 ·"), self.control.rows()));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button(t("Discard", "捨棄")).clicked() {
                         self.control.discard();
                     }
-                    if self.recording && running && ui.button(t("Stop", "停止")).clicked() {
+                    let finish = if self.recording { t("Stop", "停止") } else { t("Finish", "完成") };
+                    if running && ui.button(finish).clicked() {
                         self.control.stop();
                     }
                 });

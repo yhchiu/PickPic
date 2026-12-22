@@ -41,6 +41,15 @@ sudo apt install ./pickpic_0.1.0_amd64.deb
 
 選取區域時：拖曳選取，或點一下選取視窗；方向鍵微調（加 `Ctrl` 一次 10 像素，加 `Shift` 改變大小）；`M` 開關放大鏡；`Enter` 確認；`Esc` 或右鍵取消。
 
+### 捲動長截圖
+
+用來擷取瀏覽器長頁面、聊天紀錄等超出畫面的內容。選擇「捲動擷取」後，點一下視窗或拖曳選出會捲動的部分，按 `Enter`，程式就會自動往下捲並接成一張圖，到底時自動完成。
+
+- 從目前的位置開始往下。要從頁首開始，請先捲到頂端，或在「擷取」頁開啟「捲動擷取從頁面頂端開始」。
+- 滑鼠移出選取範圍會暫停，移回來就繼續；按 `Esc` 或「完成」會提前結束並保留已擷取的內容。
+- 黏在上下緣的標題列與懸浮按鈕只會出現一次。固定不動的側欄會重複出現，只框選中間的內容欄即可避開。
+- 圖片較慢載入的網頁，可調高「捲動間隔」。圖片高度上限約 65,000 像素。
+
 也可以從命令列操作。程式已在執行時，命令會交給它處理：
 
 ```sh
@@ -64,6 +73,7 @@ pickpic --help
 ```sh
 docker build -t pickpic-linux   -f tools/docker/linux.Dockerfile   tools/docker
 docker build -t pickpic-windows -f tools/docker/windows.Dockerfile tools/docker
+docker build -t pickpic-browser -f tools/docker/browser.Dockerfile tools/docker   # 只有瀏覽器測試需要
 
 tools/build-linux.sh build --locked --release -p pickpic
 tools/build-windows.sh x86_64
@@ -75,6 +85,7 @@ tools/package.sh                # 產生 dist/ 下的安裝檔
 |---|---|
 | 單元與整合測試 | `tools/with-xvfb.sh cargo test`（需本機 Rust 與 Xvfb） |
 | Debian 10 端對端測試 | `docker run --rm -v "$PWD:/work" pickpic-linux tools/e2e-linux.sh target/linux/release/pickpic` |
+| 瀏覽器長頁面（Chromium、Firefox） | `docker run --rm --init --shm-size 512m -v "$PWD:/work" pickpic-browser tools/e2e-browser.sh target/linux/release/pickpic` |
 | Windows 測試（Wine 模擬 Windows 7） | `docker run --rm --init -v "$PWD:/work" pickpic-windows tools/smoke-windows.sh 執行檔` |
 | Windows 7 相容性 | `python3 tools/check_win7_imports.py 執行檔`（封裝時也會自動執行） |
 | `.deb` 在乾淨的 Debian 上安裝 | `tools/test-deb.sh dist/pickpic_0.1.0_amd64.deb debian:buster-slim` |

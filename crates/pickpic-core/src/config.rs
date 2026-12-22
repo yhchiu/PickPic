@@ -126,8 +126,11 @@ pub struct Capture {
     pub quick_select: bool,
     pub detect_windows: bool,
     pub show_magnifier: bool,
+    /// Least time between two pictures of a scrolling capture, for content that
+    /// loads late.
     pub scroll_delay_ms: u32,
-    pub scroll_max_frames: u32,
+    /// Go to the top of the page before a scrolling capture.
+    pub scroll_from_top: bool,
 }
 
 impl Default for Capture {
@@ -139,7 +142,7 @@ impl Default for Capture {
             detect_windows: true,
             show_magnifier: true,
             scroll_delay_ms: 350,
-            scroll_max_frames: 60,
+            scroll_from_top: false,
         }
     }
 }
@@ -286,7 +289,6 @@ impl Settings {
         self.record.fps = self.record.fps.clamp(1, 60);
         self.capture.delay_seconds = self.capture.delay_seconds.min(60);
         self.capture.scroll_delay_ms = self.capture.scroll_delay_ms.clamp(50, 5000);
-        self.capture.scroll_max_frames = self.capture.scroll_max_frames.clamp(2, 500);
         self
     }
 }

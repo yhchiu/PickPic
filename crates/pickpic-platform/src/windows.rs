@@ -185,13 +185,26 @@ impl Screen {
         (unsafe { GetCursorPos(&mut p) } != 0).then_some((p.x, p.y))
     }
 
-    pub fn scroll_down(&self, at: (i32, i32), notches: u32) -> Result<()> {
+    /// Points the mouse wheel at whatever is at this place. Before Windows 10
+    /// the wheel belongs to the active window, not to the one under the pointer.
+    pub fn aim(&self, at: (i32, i32)) -> Result<()> {
         unsafe {
             SetCursorPos(at.0, at.1);
+            let window = GetAncestor(WindowFromPoint(POINT { x: at.0, y: at.1 }), GA_ROOT);
+            if !window.is_null() && window != GetForegroundWindow() {
+                SetForegroundWindow(window);
+            }
+        }
+        Ok(())
+    }
+
+    /// Turns the mouse wheel; positive is down.
+    pub fn scroll(&self, notches: i32) -> Result<()> {
+        unsafe {
             let mut input: INPUT = std::mem::zeroed();
             input.r#type = INPUT_MOUSE;
             input.Anonymous.mi.dwFlags = MOUSEEVENTF_WHEEL;
-            input.Anonymous.mi.mouseData = -(120 * notches as i32) as _;
+            input.Anonymous.mi.mouseData = (-120 * notches) as _;
             let sent = SendInput(1, &input, std::mem::size_of::<INPUT>() as i32);
             ensure!(sent == 1, last_error("cannot scroll the window"));
         }

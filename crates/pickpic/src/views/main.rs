@@ -183,6 +183,8 @@ impl Main {
                     ui.add(egui::DragValue::new(&mut c.scroll_delay_ms).range(50..=5000).speed(10));
                     ui.label(t("ms between scroll steps", "毫秒捲動間隔"));
                 });
+                let top = t("Scrolling starts at the top of the page", "捲動擷取從頁面頂端開始");
+                ui.checkbox(&mut c.scroll_from_top, top);
             });
         });
         ui.add_space(8.0);

@@ -1,5 +1,5 @@
 use crate::app::{Command, Proxy};
-use global_hotkey::hotkey::HotKey;
+use global_hotkey::hotkey::{Code, HotKey};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use pickpic_core::config::Action;
 use pickpic_core::i18n::t;
@@ -21,6 +21,19 @@ impl Hotkeys {
         }));
         let manager = GlobalHotKeyManager::new().map_err(|e| log::warn!("no global hotkeys: {e}")).ok();
         Self { manager, active: Vec::new() }
+    }
+
+    /// Makes Escape work everywhere while a job runs that may cover the screen.
+    pub fn watch_escape(&mut self, on: bool) {
+        let Some(manager) = &self.manager else { return };
+        let result = if on { manager.register(escape()) } else { manager.unregister(escape()) };
+        if let Err(e) = result {
+            log::debug!("Escape: {e}");
+        }
+    }
+
+    pub fn is_escape(&self, id: u32) -> bool {
+        id == escape().id()
     }
 
     pub fn action(&self, id: u32) -> Option<Action> {
@@ -58,6 +71,10 @@ impl Hotkeys {
         }
         errors
     }
+}
+
+fn escape() -> HotKey {
+    HotKey::new(None, Code::Escape)
 }
 
 #[cfg(test)]

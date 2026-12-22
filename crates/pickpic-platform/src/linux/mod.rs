@@ -92,8 +92,12 @@ impl Screen {
         self.native()?.cursor()
     }
 
-    pub fn scroll_down(&self, at: (i32, i32), notches: u32) -> Result<()> {
-        self.native().context(WAYLAND_LIMIT)?.scroll_down(at, notches)
+    pub fn aim(&self, at: (i32, i32)) -> Result<()> {
+        self.native().context(WAYLAND_LIMIT)?.aim(at)
+    }
+
+    pub fn scroll(&self, notches: i32) -> Result<()> {
+        self.native().context(WAYLAND_LIMIT)?.scroll(notches)
     }
 
     /// Gives keyboard input to one of our own windows that the window manager

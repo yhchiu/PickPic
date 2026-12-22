@@ -24,6 +24,25 @@ pub enum Outcome {
     Done(Rect),
 }
 
+/// Where controls for a region fit without covering it: around it or, failing
+/// that, on another monitor.
+pub fn beside(region: Rect, (w, h): (u32, u32), monitors: &[Rect]) -> Option<Rect> {
+    const GAP: i32 = 10;
+    let home = monitors.iter().find(|m| m.contains(region.x + region.w as i32 / 2, region.y + region.h as i32 / 2))?;
+    let around = [
+        (region.x, region.bottom() + GAP),
+        (region.x, region.y - GAP - h as i32),
+        (region.right() + GAP, region.bottom() - h as i32),
+        (region.x - GAP - w as i32, region.bottom() - h as i32),
+    ];
+    let elsewhere = monitors.iter().filter(|m| *m != home).map(|m| {
+        let place = Rect::new(m.x + (m.w as i32 - w as i32) / 2, m.bottom() - h as i32 - 60, w, h);
+        place.clamp_into(m)
+    });
+    let around = around.into_iter().map(|(x, y)| Rect::new(x, y, w, h).clamp_into(home));
+    around.chain(elsewhere).find(|place| place.intersect(&region).is_none())
+}
+
 /// Movement below this many pixels is a click, not a drag.
 const CLICK: i32 = 4;
 /// How close to an edge counts as grabbing it.
@@ -197,6 +216,20 @@ mod tests {
         s.pressed();
         s.moved(to.0, to.1);
         s.released()
+    }
+
+    #[test]
+    fn controls_stay_out_of_the_region() {
+        let monitors = [MAIN, LEFT];
+        let size = (300, 40);
+        assert_eq!(beside(Rect::new(100, 100, 400, 300), size, &monitors), Some(Rect::new(100, 410, 300, 40)));
+        assert_eq!(beside(Rect::new(100, 100, 400, 690), size, &monitors), Some(Rect::new(100, 50, 300, 40)));
+        assert_eq!(beside(Rect::new(0, 0, 500, 800), size, &monitors), Some(Rect::new(510, 760, 300, 40)));
+        assert_eq!(beside(Rect::new(400, 0, 600, 800), size, &monitors), Some(Rect::new(90, 760, 300, 40)));
+        // A browser that fills its monitor.
+        let other = beside(MAIN, size, &monitors).unwrap();
+        assert_eq!(LEFT.intersect(&other), Some(other));
+        assert_eq!(beside(MAIN, size, &[MAIN]), None);
     }
 
     #[test]

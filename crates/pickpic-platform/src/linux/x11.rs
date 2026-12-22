@@ -218,11 +218,19 @@ impl X11 {
         Some((pointer.root_x as i32, pointer.root_y as i32))
     }
 
-    pub fn scroll_down(&self, at: (i32, i32), notches: u32) -> Result<()> {
+    /// Points the mouse wheel at whatever is at this place.
+    pub fn aim(&self, at: (i32, i32)) -> Result<()> {
         self.conn.warp_pointer(x11rb::NONE, self.root, 0, 0, 0, 0, at.0 as i16, at.1 as i16)?;
-        for _ in 0..notches {
+        self.conn.sync()?;
+        Ok(())
+    }
+
+    /// Turns the mouse wheel; positive is down.
+    pub fn scroll(&self, notches: i32) -> Result<()> {
+        let button = if notches > 0 { 5 } else { 4 };
+        for _ in 0..notches.unsigned_abs() {
             for event in [BUTTON_PRESS_EVENT, BUTTON_RELEASE_EVENT] {
-                self.conn.xtest_fake_input(event, 5, 0, self.root, 0, 0, 0)?;
+                self.conn.xtest_fake_input(event, button, 0, self.root, 0, 0, 0)?;
             }
         }
         self.conn.sync()?;

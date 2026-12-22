@@ -265,6 +265,23 @@ check "scrolling capture is stitched" until_true tall
 echo "      stitched size: $(identify -format '%wx%h' "$(newest)")"
 [ -z "$shots" ] || cp "$(newest)" "$shots/scrolling.png"
 
+xdotool mousemove 850 250 click --repeat 60 --delay 8 4
+sleep 0.4
+before=$(newest)
+send scrolling
+until_true overlay_open
+drag 720 130 1000 390
+xdotool key Return
+until_true recorder_windows_are 5
+sleep 0.5
+xdotool mousemove 300 600
+sleep 2.5
+look scrolling-paused
+check "scrolling waits while the pointer is elsewhere" recorder_windows_are 5
+xdotool key Escape
+saved_more() { [ "$(newest)" != "$before" ]; }
+check "Escape ends scrolling and keeps the result" until_true saved_more
+
 send show
 check "main window opens" until_true xdotool search --name '^PickPic$'
 main=$(xdotool search --name '^PickPic$' | tail -1)

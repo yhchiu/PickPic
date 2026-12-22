@@ -230,6 +230,10 @@ impl View for Overlay {
                     "Enter or double-click to finish · arrows to nudge · Esc to reselect",
                     "Enter 或雙擊完成 · 方向鍵微調 · Esc 重新選取",
                 ),
+                _ if s.purpose == Action::Scrolling => t(
+                    "Click the window to capture or drag over the part that scrolls · Esc ends it early",
+                    "點一下要擷取的視窗，或拖曳選取會捲動的部分 · 捲動中按 Esc 可提前完成",
+                ),
                 _ => t(
                     "Drag to select · click for a window · M toggles the magnifier · Esc to cancel",
                     "拖曳選取區域 · 點一下選取視窗 · M 切換放大鏡 · Esc 取消",
