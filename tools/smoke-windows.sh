@@ -86,6 +86,9 @@ convert -size 200x100 xc:'#20a040' "$work/green.png"
 
 check "headless capture" timeout 30 wine pickpic.exe capture -o 'Z:'"$(echo "$work/full.png" | tr / '\\')"
 check "capture has the screen's size" size_is "$work/full.png" 1280x800
+check "lossy WebP capture" timeout 30 wine pickpic.exe capture 0,0,320x200 --quality 40 \
+    -o 'Z:'"$(echo "$work/lossy.webp" | tr / '\\')"
+check "WebP is lossy" sh -c 'test "$(head -c 16 "$0" | tail -c 4)" = "VP8 "' "$work/lossy.webp"
 
 wine pickpic.exe open 'Z:'"$(echo "$work/green.png" | tr / '\\')" 2>"$work/stderr" &
 check "editor opens" until_true xdotool search --name '^PickPic . '
@@ -107,6 +110,27 @@ check "region has the exact size" size_is Screenshots/shot-1.png 200x120
 clipboard_offers() { xclip -selection clipboard -o -t TARGETS | grep -qx image/png; }
 check "image is on the clipboard" until_true clipboard_offers
 [ -z "$shots" ] || import -window root "$shots/toast.png"
+
+for i in $(seq 200); do printf 'line %d of a long document %d\r\n' "$i" $((i * 7919)); done > "$work/long.txt"
+wine notepad 'Z:'"$(echo "$work/long.txt" | tr / '\\')" 2>/dev/null &
+check "Notepad opens" until_true xdotool search --name 'long'
+notepad=$(xdotool search --name 'long' | tail -1)
+xdotool windowsize "$notepad" 640 500 windowmove "$notepad" 500 200 windowraise "$notepad" windowfocus "$notepad"
+sleep 1
+check "scrolling selector starts" timeout 20 wine pickpic.exe scrolling
+check "scrolling selector opens" until_true xdotool search --name 'PickPic selection'
+sleep 1
+xdotool mousemove 520 270 sleep 0.2 mousedown 1 sleep 0.1 mousemove 700 400 sleep 0.1 mousemove 1099 639 sleep 0.2 \
+    mouseup 1 sleep 0.4 key Return
+long_wait() { for _ in $(seq 40); do "$@" && return; sleep 1; done; return 1; }
+check "scrolling capture is saved" long_wait test -s Screenshots/shot-2.png
+sleep 1
+height=$(identify -format %h Screenshots/shot-2.png 2>/dev/null)
+echo "      stitched height: ${height:-none}"
+check "scrolling capture has the whole document" test "${height:-0}" -gt 2400
+[ -z "$shots" ] || cp Screenshots/shot-2.png "$shots/scrolling.png"
+xdotool windowclose "$notepad"
+
 check "quits on request" timeout 20 wine pickpic.exe quit
 check "no process is left" until_true none_left
 check "no errors were logged" sh -c '! grep -E "ERROR|panicked" data/pickpic.log'

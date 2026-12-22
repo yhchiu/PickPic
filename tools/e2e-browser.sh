@@ -35,7 +35,10 @@ export HOME=$work/home XDG_RUNTIME_DIR=$work/run LANG=C.UTF-8
 mkdir -p "$HOME/Pictures" "$HOME/.config/pickpic" "$XDG_RUNTIME_DIR" "$work/profile"
 chmod 700 "$XDG_RUNTIME_DIR"
 export PICKPIC_LOG=debug
-printf '[output]\nsubfolder = ""\nfile_name = "shot-%%i"\n' > "$HOME/.config/pickpic/settings.toml"
+# One case starts at the end of the page and has the program go to the top.
+from_top=$([ "$browser $how" = "firefox window" ] && echo true || echo false)
+printf '[output]\nsubfolder = ""\nfile_name = "shot-%%i"\n[capture]\nscroll_from_top = %s\n' $from_top \
+    > "$HOME/.config/pickpic/settings.toml"
 pids=()
 trap 'kill "${pids[@]}" 2>/dev/null; sleep 0.3; rm -rf "$work" 2>/dev/null' EXIT
 
@@ -63,6 +66,7 @@ sleep 2
 xdotool windowmove "$window" 0 0 windowsize "$window" 1280 800
 sleep 1
 
+if $from_top; then xdotool mousemove 640 420 click 1 sleep 0.3 key End sleep 1.5; fi
 "$bin" --hidden & pids+=($!)
 until_true 10 test -S "$XDG_RUNTIME_DIR/pickpic.sock"
 sleep 0.5
