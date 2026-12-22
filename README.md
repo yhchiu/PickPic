@@ -80,3 +80,9 @@ tools/package.sh                # 產生 dist/ 下的安裝檔
 | `.deb` 在乾淨的 Debian 上安裝 | `tools/test-deb.sh dist/pickpic_0.1.0_amd64.deb debian:buster-slim` |
 
 程式分成三個套件：`pickpic-core`（與平台無關的邏輯）、`pickpic-platform`（作業系統介面）、`pickpic`（介面與程式本體）。設計決策記錄在 [docs/adr](docs/adr)。
+
+## 授權
+
+PickPic 是自由軟體，依 [GNU 通用公共授權條款第 3 版](LICENSE)（GPL-3.0-only）發布，不提供任何擔保。
+
+內含的第三方函式庫各有其授權，全文附在安裝檔的 `THIRD-PARTY-LICENSES.txt`（`.deb` 則在 `/usr/share/doc/pickpic/`）。

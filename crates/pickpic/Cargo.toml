@@ -4,6 +4,7 @@ description = "Screen capture, annotation and sharing tool for Windows 7+ and De
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 
 [dependencies]
 pickpic-core.workspace = true

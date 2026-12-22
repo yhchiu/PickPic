@@ -106,7 +106,7 @@ impl Main {
         }
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
             ui.add_space(10.0);
-            ui.weak(format!("v{}", env!("CARGO_PKG_VERSION")));
+            ui.weak(format!("v{} · GPL v3", env!("CARGO_PKG_VERSION")));
             if ui.link(t("Screenshots folder", "截圖資料夾")).clicked() {
                 cx.shared.send(Command::OpenFolder);
             }

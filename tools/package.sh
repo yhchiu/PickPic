@@ -23,7 +23,17 @@ package_linux() {
     install -Dm644 crates/pickpic/linux/pickpic.desktop "$root/usr/share/applications/pickpic.desktop"
     install -Dm644 crates/pickpic/linux/pickpic.png "$root/usr/share/icons/hicolor/256x256/apps/pickpic.png"
     install -Dm644 README.md "$root/usr/share/doc/pickpic/README.md"
-    install -Dm644 "$stage/licenses-linux.txt" "$root/usr/share/doc/pickpic/copyright"
+    install -Dm644 "$stage/licenses-linux.txt" "$root/usr/share/doc/pickpic/THIRD-PARTY-LICENSES.txt"
+    cat > "$root/usr/share/doc/pickpic/copyright" <<COPYRIGHT
+PickPic is Copyright (C) 2026 PickPic contributors.
+
+It is free software: you can redistribute it and/or modify it under the terms
+of version 3 of the GNU General Public License as published by the Free Software
+Foundation. It comes without any warranty. On Debian systems the full text is in
+/usr/share/common-licenses/GPL-3.
+
+The licences of the libraries it contains are in THIRD-PARTY-LICENSES.txt.
+COPYRIGHT
     mkdir -p "$root/DEBIAN"
     # The X11 libraries are loaded at run time, so no tool can detect them.
     cat > "$root/DEBIAN/control" <<CONTROL
@@ -45,7 +55,7 @@ CONTROL
     docker run --rm -v "$PWD:/work" pickpic-linux \
         dpkg-deb --root-owner-group --build "$root" "dist/pickpic_${version}_amd64.deb"
     mkdir -p "$tar"
-    cp "$bin" crates/pickpic/linux/pickpic.desktop crates/pickpic/linux/pickpic.png README.md "$tar/"
+    cp "$bin" crates/pickpic/linux/pickpic.desktop crates/pickpic/linux/pickpic.png README.md LICENSE "$tar/"
     cp "$stage/licenses-linux.txt" "$tar/THIRD-PARTY-LICENSES.txt"
     tar -C "$stage" --owner=0 --group=0 -czf "dist/$(basename "$tar").tar.gz" "$(basename "$tar")"
 }
@@ -61,6 +71,8 @@ package_windows() {
         mkdir -p "$dir"
         cp "$exe" "$dir/pickpic.exe"
         cp README.md "$dir/README.md"
+        # Windows shows nothing useful for a file without an extension.
+        cp LICENSE "$dir/LICENSE.txt"
         in_container tools/third_party_licenses.py "$arch-pc-windows-gnu" > "$dir/THIRD-PARTY-LICENSES.txt"
         # Makes the program keep its settings and pictures in its own folder.
         echo "Delete this file to keep settings and pictures in the user profile instead." > "$dir/portable"

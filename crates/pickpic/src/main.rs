@@ -39,6 +39,9 @@ fn main() -> ExitCode {
         }
         Cli::Version => {
             println!("pickpic {}", env!("CARGO_PKG_VERSION"));
+            println!("Copyright (C) 2026 PickPic contributors");
+            println!("License GPLv3: GNU GPL version 3 <https://gnu.org/licenses/gpl-3.0.html>");
+            println!("This is free software; there is NO WARRANTY, to the extent permitted by law.");
             Ok(())
         }
         Cli::Capture { area, output, cursor, delay } => {

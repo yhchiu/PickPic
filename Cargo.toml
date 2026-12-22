@@ -6,6 +6,7 @@ members = ["crates/pickpic-core", "crates/pickpic-platform", "crates/pickpic"]
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.95"
+license = "GPL-3.0-only"
 
 [workspace.dependencies]
 pickpic-core = { path = "crates/pickpic-core" }
