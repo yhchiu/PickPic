@@ -3,6 +3,7 @@
 
 pub mod annotate;
 pub mod config;
+pub mod figures;
 pub mod geom;
 pub mod history;
 pub mod i18n;

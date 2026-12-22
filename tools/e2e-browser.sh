@@ -5,6 +5,8 @@
 # "window" clicks a browser that fills the screen; "region" drags a rectangle
 # over the content of a page with pinned bars, animations and late images.
 set -u
+# Browsers may crash when they are closed at the end of a test.
+ulimit -c 0
 here=$(cd "$(dirname "$0")" && pwd)
 if [ -z "${PICKPIC_CASE:-}" ]; then
     logs=$(mktemp -d)

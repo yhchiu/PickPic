@@ -730,7 +730,7 @@ impl App {
         let (w, h) = (image.width() as f64 + 40.0, image.height() as f64 + 130.0);
         let title = format!("PickPic — {}", t("Editor", "編輯器"));
         let attributes = self.attributes(&title, Style::Normal).with_inner_size(LogicalSize::new(
-            w.clamp(1020.0_f64.min(room.0), room.0),
+            w.clamp(1110.0_f64.min(room.0), room.0),
             h.clamp(520.0_f64.min(room.1), room.1),
         ));
         self.open(target, attributes, Box::new(Editor::new(image.clone(), meta)));

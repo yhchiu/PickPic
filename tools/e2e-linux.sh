@@ -228,6 +228,28 @@ check "annotations are in the file" test "${red:-0}" -gt 2500
 xdotool windowfocus "$editor" key ctrl+z sleep 0.1 key ctrl+z sleep 0.1 key ctrl+z sleep 0.1 key ctrl+s
 check "saves again after undoing" until_true test -s "$pictures/shot-5.png"
 check "undo removed every annotation" test "$(identify -format %k "$pictures/shot-5.png")" = 1
+color_count() { # FILE COLOR
+    convert "$1" -fuzz 3% -fill black +opaque "$2" -fill white -opaque "$2" -format '%[fx:int(mean*w*h)]' info: 2>/dev/null
+}
+# The galleries open below their buttons; the window is at 100,60.
+xdotool mousemove 244 110 click 1 sleep 0.5
+look shapes
+xdotool mousemove 501 191 click 1 sleep 0.3
+drag $((cx - 150)) $((cy - 90)) $((cx - 10)) $((cy + 40))
+sleep 0.3
+xdotool mousemove $((cx - 80)) $((cy - 30)) click --repeat 2 --delay 80 1 sleep 0.5 type 'Hi'
+sleep 0.3
+xdotool key Escape sleep 0.3 mousemove 510 110 click 1 sleep 0.5
+look stamps
+xdotool mousemove 809 233 click 1 sleep 0.3 mousemove $((cx + 90)) "$cy" click 1 sleep 0.3
+look figures
+xdotool windowfocus "$editor" key ctrl+s
+check "saves shapes and stamps" until_true test -s "$pictures/shot-6.png"
+sleep 0.3
+heart=$(color_count "$pictures/shot-6.png" '#E62828') face=$(color_count "$pictures/shot-6.png" '#FFCC40')
+echo "      heart: $heart, stamp: $face pixels"
+check "shape is in the file" test "${heart:-0}" -gt 1300
+check "stamp is in the file" test "${face:-0}" -gt 2000
 xdotool windowfocus "$editor" key alt+F4
 check "editor closes" until_true sh -c '! xdotool search --name Editor'
 sleep 0.3

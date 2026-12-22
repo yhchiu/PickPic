@@ -7,6 +7,7 @@ use crate::tasks::Meta;
 use egui::{pos2, vec2, Color32, CursorIcon, Event, Key, Modifiers, PointerButton, Pos2, Sense, Stroke, StrokeKind};
 use pickpic_core::annotate::{pt, Document, Item, Kind, Pt, Style};
 use pickpic_core::config::AfterCapture;
+use pickpic_core::figures::{self, Shape, Stamp};
 use pickpic_core::i18n::t;
 use pickpic_core::{Rect, RgbaImage};
 use std::sync::Arc;
@@ -19,19 +20,22 @@ enum Tool {
 }
 
 impl Tool {
-    /// Tool, shortcut and tooltip in toolbar order.
-    fn all() -> [(Tool, Key, &'static str); 12] {
+    /// Tool, shortcut and tooltip in toolbar order. `shape` and `stamp` are the
+    /// ones used last.
+    fn all(shape: Kind, stamp: Kind) -> [(Tool, Key, &'static str); 14] {
         use Tool::{Crop, Draw, Select};
         [
             (Select, Key::V, t("Select and move", "選取與移動")),
             (Draw(Kind::Rect), Key::R, t("Rectangle", "矩形")),
             (Draw(Kind::Ellipse), Key::E, t("Ellipse", "橢圓")),
+            (Draw(shape), Key::S, t("Shapes", "圖形")),
             (Draw(Kind::Line), Key::L, t("Line", "直線")),
             (Draw(Kind::Arrow), Key::A, t("Arrow", "箭頭")),
             (Draw(Kind::Pen), Key::P, t("Freehand", "手繪")),
             (Draw(Kind::Highlight), Key::H, t("Highlighter", "螢光筆")),
             (Draw(Kind::Text), Key::T, t("Text", "文字")),
             (Draw(Kind::Step), Key::N, t("Numbered step", "步驟編號")),
+            (Draw(stamp), Key::M, t("Stamps", "圖章")),
             (Draw(Kind::Blur), Key::B, t("Blur", "模糊")),
             (Draw(Kind::Pixelate), Key::X, t("Pixelate", "馬賽克")),
             (Crop, Key::C, t("Crop", "裁切")),
@@ -49,6 +53,10 @@ enum Drag {
 }
 
 const PICTURE: u64 = 1;
+/// First of the pictures in the galleries.
+const SHAPES: u64 = 100;
+const STAMPS: u64 = 400;
+const CELL: f32 = 40.0;
 const PALETTE: [[u8; 3]; 8] = [
     [230, 40, 40],
     [255, 140, 0],
@@ -65,6 +73,12 @@ pub struct Editor {
     meta: Meta,
     tool: Tool,
     style: Style,
+    /// Shape and stamp used last, and the words for text stamps.
+    shape: Kind,
+    stamp: Kind,
+    label: &'static str,
+    /// Size and colours the gallery pictures were drawn with.
+    gallery: Option<(u32, [u8; 3], [u8; 3])>,
     selected: Option<usize>,
     /// Text item being typed.
     typing: Option<usize>,
@@ -83,6 +97,10 @@ impl Editor {
             meta,
             tool: Tool::Draw(Kind::Rect),
             style: Style::default(),
+            shape: Kind::Shape(Shape::default()),
+            stamp: Kind::Stamp(Stamp::default()),
+            label: figures::labels()[0],
+            gallery: None,
             selected: None,
             typing: None,
             drag: None,
@@ -96,6 +114,11 @@ impl Editor {
     fn choose(&mut self, tool: Tool) {
         self.finish_typing();
         self.tool = tool;
+        match tool {
+            Tool::Draw(kind @ Kind::Shape(_)) => self.shape = kind,
+            Tool::Draw(kind @ (Kind::Stamp(_) | Kind::Label)) => self.stamp = kind,
+            _ => {}
+        }
         self.crop = None;
         if tool != Tool::Select {
             self.selected = None;
@@ -222,16 +245,18 @@ impl Editor {
             }
         }
         if plain {
-            if let Some((tool, ..)) = Tool::all().into_iter().find(|(_, key, _)| ui.input(|i| i.key_pressed(*key))) {
+            let tools = Tool::all(self.shape, self.stamp);
+            if let Some((tool, ..)) = tools.into_iter().find(|(_, key, _)| ui.input(|i| i.key_pressed(*key))) {
                 self.choose(tool);
             }
         }
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
+        self.draw_gallery(ui, cx);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            for (tool, key, name) in Tool::all() {
+            for (tool, key, name) in Tool::all(self.shape, self.stamp) {
                 let selected = self.tool == tool;
                 let (rect, response) = ui.allocate_exact_size(vec2(34.0, 32.0), Sense::click());
                 let visuals = ui.style().interact_selectable(&response, selected);
@@ -240,9 +265,22 @@ impl Editor {
                     ui.painter().rect_filled(rect, 6.0, fill);
                 }
                 let color = if selected { crate::gui::ON_ACCENT } else { visuals.fg_stroke.color };
+                let shape = matches!(tool, Tool::Draw(Kind::Shape(_)));
+                let stamp = matches!(tool, Tool::Draw(Kind::Stamp(_) | Kind::Label));
                 draw_tool(ui.painter(), rect.shrink(8.0), tool, color);
-                if response.on_hover_text(format!("{name} ({})", key.name())).clicked() {
+                if shape || stamp {
+                    // A corner mark shows that there is more to choose from.
+                    let corner = rect.right_bottom() - vec2(3.0, 3.0);
+                    let points = vec![corner, corner - vec2(5.0, 0.0), corner - vec2(0.0, 5.0)];
+                    ui.painter().add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
+                }
+                let response = response.on_hover_text(format!("{name} ({})", key.name()));
+                if response.clicked() {
                     self.choose(tool);
+                }
+                if shape || stamp {
+                    let popup = egui::Popup::menu(&response);
+                    popup.show(|ui| if shape { self.shape_gallery(ui) } else { self.stamp_gallery(ui) });
                 }
             }
             ui.separator();
@@ -279,6 +317,78 @@ impl Editor {
         });
     }
 
+    /// Draws the pictures for the menus when their size or colours change.
+    fn draw_gallery(&mut self, ui: &egui::Ui, cx: &mut Cx) {
+        let text = ui.visuals().text_color();
+        let size = ((CELL - 12.0) * ui.ctx().pixels_per_point()).round() as u32;
+        let wanted = (size, [text.r(), text.g(), text.b()], self.style.color);
+        if self.gallery == Some(wanted) {
+            return;
+        }
+        for (i, shape) in Shape::all().enumerate() {
+            cx.pictures.set(SHAPES + i as u64, Arc::new(Item::preview(Kind::Shape(shape), size, wanted.1)));
+        }
+        for (i, stamp) in Stamp::all().enumerate() {
+            cx.pictures.set(STAMPS + i as u64, Arc::new(Item::preview(Kind::Stamp(stamp), size, wanted.2)));
+        }
+        self.gallery = Some(wanted);
+    }
+
+    /// A grid of pictures; returns the kind that was clicked.
+    fn grid(&self, ui: &mut egui::Ui, first: u64, entries: Vec<(Kind, &str)>) -> Option<Kind> {
+        let mut chosen = None;
+        egui::Grid::new(first).spacing(vec2(2.0, 2.0)).show(ui, |ui| {
+            for (i, (kind, name)) in entries.into_iter().enumerate() {
+                if i > 0 && i % 8 == 0 {
+                    ui.end_row();
+                }
+                let (rect, response) = ui.allocate_exact_size(vec2(CELL, CELL), Sense::click());
+                if self.tool == Tool::Draw(kind) {
+                    ui.painter().rect_stroke(rect, 6.0, Stroke::new(1.5, ACCENT), StrokeKind::Inside);
+                }
+                if response.hovered() {
+                    ui.painter().rect_filled(rect, 6.0, ui.visuals().widgets.hovered.weak_bg_fill);
+                }
+                let id = egui::TextureId::User(first + i as u64);
+                ui.painter().image(id, rect.shrink(6.0), FULL, Color32::WHITE);
+                if response.on_hover_text(name).clicked() {
+                    chosen = Some(kind);
+                }
+            }
+        });
+        chosen
+    }
+
+    fn shape_gallery(&mut self, ui: &mut egui::Ui) {
+        let entries = Shape::all().map(|shape| (Kind::Shape(shape), shape.name())).collect();
+        if let Some(kind) = self.grid(ui, SHAPES, entries) {
+            self.choose(Tool::Draw(kind));
+            ui.close();
+        }
+        ui.weak(t("Double-click a shape to write in it", "雙擊畫好的圖形可在裡面輸入文字"));
+    }
+
+    fn stamp_gallery(&mut self, ui: &mut egui::Ui) {
+        let entries = Stamp::all().map(|stamp| (Kind::Stamp(stamp), stamp.name())).collect();
+        if let Some(kind) = self.grid(ui, STAMPS, entries) {
+            self.choose(Tool::Draw(kind));
+            ui.close();
+        }
+        ui.separator();
+        ui.set_max_width(8.0 * (CELL + 2.0));
+        ui.horizontal_wrapped(|ui| {
+            for label in figures::labels() {
+                let chosen = self.tool == Tool::Draw(Kind::Label) && self.label == label;
+                if ui.selectable_label(chosen, label).clicked() {
+                    self.label = label;
+                    self.choose(Tool::Draw(Kind::Label));
+                    ui.close();
+                }
+            }
+        });
+        ui.weak(t("Double-click a text stamp to change its words", "雙擊蓋好的文字章可修改文字"));
+    }
+
     fn style_bar(&mut self, ui: &mut egui::Ui) {
         let kind = match (self.selected.and_then(|i| self.doc.items().get(i)), self.tool) {
             (Some(item), _) => Some(item.kind),
@@ -300,38 +410,31 @@ impl Editor {
                     }
                 }
                 Some(kind) => {
-                    for color in PALETTE {
-                        let (rect, response) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
-                        let fill = Color32::from_rgb(color[0], color[1], color[2]);
-                        ui.painter().circle_filled(rect.center(), 8.5, fill);
-                        let ring = if self.style.color == color { ACCENT } else { Color32::from_gray(110) };
-                        let width = if self.style.color == color { 2.5 } else { 1.0 };
-                        ui.painter().circle_stroke(rect.center(), 10.0, Stroke::new(width, ring));
-                        if response.clicked() {
-                            self.restyle(|s| s.color = color);
-                        }
+                    if !matches!(kind, Kind::Stamp(stamp) if !stamp.has_ink()) {
+                        self.color_controls(ui);
                     }
-                    let mut color = self.style.color;
-                    if ui.color_edit_button_srgb(&mut color).changed() {
-                        self.restyle(|s| s.color = color);
+                    if kind.is_figure() || kind == Kind::Label {
+                        self.fill_controls(ui);
                     }
-                    if matches!(kind, Kind::Text | Kind::Step) {
-                        let mut size = self.style.font_size;
+                    if let Kind::Stamp(_) = kind {
+                        let mut size = self.style.stamp_size;
                         ui.label(t("Size", "大小"));
-                        if ui.add(egui::Slider::new(&mut size, 8.0..=160.0).step_by(1.0)).changed() {
-                            self.restyle(|s| s.font_size = size);
+                        if ui.add(egui::Slider::new(&mut size, 16.0..=400.0).step_by(1.0)).changed() {
+                            self.restyle(|s| s.stamp_size = size);
                         }
-                    } else if kind != Kind::Highlight {
+                    } else if !kind.is_placed() && kind != Kind::Highlight {
                         let mut width = self.style.width;
                         ui.label(t("Width", "粗細"));
                         if ui.add(egui::Slider::new(&mut width, 1.0..=40.0).step_by(1.0)).changed() {
                             self.restyle(|s| s.width = width);
                         }
                     }
-                    if matches!(kind, Kind::Rect | Kind::Ellipse) {
-                        let mut filled = self.style.filled;
-                        if ui.checkbox(&mut filled, t("Filled", "填滿")).changed() {
-                            self.restyle(|s| s.filled = filled);
+                    let written = |i: usize| self.typing.is_some() || !self.doc.items()[i].text.is_empty();
+                    if kind.is_placed() || (kind.is_figure() && self.selected.is_some_and(written)) {
+                        let mut size = self.style.font_size;
+                        ui.label(t("Text size", "字級"));
+                        if ui.add(egui::Slider::new(&mut size, 8.0..=160.0).step_by(1.0)).changed() {
+                            self.restyle(|s| s.font_size = size);
                         }
                     }
                 }
@@ -357,6 +460,47 @@ impl Editor {
                 }
             });
         });
+    }
+
+    fn color_controls(&mut self, ui: &mut egui::Ui) {
+        for color in PALETTE {
+            let (rect, response) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
+            let fill = Color32::from_rgb(color[0], color[1], color[2]);
+            ui.painter().circle_filled(rect.center(), 8.5, fill);
+            let ring = if self.style.color == color { ACCENT } else { Color32::from_gray(110) };
+            let width = if self.style.color == color { 2.5 } else { 1.0 };
+            ui.painter().circle_stroke(rect.center(), 10.0, Stroke::new(width, ring));
+            if response.clicked() {
+                self.recolor(color);
+            }
+        }
+        let mut color = self.style.color;
+        if ui.color_edit_button_srgb(&mut color).changed() {
+            self.recolor(color);
+        }
+    }
+
+    /// A shape that is one solid colour stays so.
+    fn recolor(&mut self, color: [u8; 3]) {
+        self.restyle(|s| {
+            if s.fill == Some(s.color) {
+                s.fill = Some(color);
+            }
+            s.color = color;
+        });
+    }
+
+    fn fill_controls(&mut self, ui: &mut egui::Ui) {
+        let mut filled = self.style.fill.is_some();
+        if ui.checkbox(&mut filled, t("Fill", "填滿")).changed() {
+            self.restyle(|s| s.fill = filled.then_some(s.color));
+        }
+        if let Some(mut fill) = self.style.fill {
+            let button = ui.color_edit_button_srgb(&mut fill);
+            if button.on_hover_text(t("Color of the inside", "內部顏色")).changed() {
+                self.restyle(|s| s.fill = Some(fill));
+            }
+        }
     }
 
     fn canvas(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
@@ -459,10 +603,10 @@ impl Editor {
                     Drag::Move { index, last: origin }
                 }),
                 Tool::Crop => Some(Drag::Crop { from: origin }),
-                Tool::Draw(Kind::Text | Kind::Step) => None,
+                Tool::Draw(kind) if kind.is_placed() => None,
                 Tool::Draw(kind) => {
-                    let style = Style { width: self.style.width, ..self.style.clone() };
-                    let index = self.doc.add(Item::new(kind, vec![origin, here], style));
+                    let points = if let Kind::Stamp(_) = kind { vec![origin] } else { vec![origin, here] };
+                    let index = self.doc.add(Item::new(kind, points, self.style.clone()));
                     self.selected = None;
                     Some(Drag::Draw(index))
                 }
@@ -489,6 +633,12 @@ impl Editor {
                                 }
                             }
                         });
+                    } else if let Kind::Stamp(_) = item.kind {
+                        // A slight movement while clicking is not a size.
+                        let from = item.points[0];
+                        if (here.x - from.x).hypot(here.y - from.y) > tolerance * 2.0 {
+                            item.drag_handle(0, here);
+                        }
                     } else {
                         item.points[1] = if square { constrain(item.kind, item.points[0], here) } else { here };
                     }
@@ -530,21 +680,34 @@ impl Editor {
         if response.clicked() {
             let was_typing = self.typing.is_some();
             self.finish_typing();
+            let is_stamp = |kind| matches!(kind, Kind::Stamp(_) | Kind::Label);
+            let hit = self.doc.hit(here, tolerance);
             match self.tool {
-                Tool::Draw(kind @ (Kind::Text | Kind::Step)) if !was_typing => {
+                // Clicking a stamp again selects it instead of covering it.
+                Tool::Draw(kind) if is_stamp(kind) && hit.is_some_and(|i| is_stamp(self.doc.items()[i].kind)) => {
+                    self.selected = hit;
+                }
+                Tool::Draw(kind) if !was_typing && (kind.is_placed() || matches!(kind, Kind::Stamp(_))) => {
                     let mut item = Item::new(kind, vec![here], self.style.clone());
-                    item.number = self.doc.next_step();
+                    if kind == Kind::Step {
+                        item.number = self.doc.next_step();
+                    }
+                    if kind == Kind::Label {
+                        item.text = self.label.to_owned();
+                    }
                     let index = self.doc.add(item);
                     self.selected = Some(index);
                     self.typing = (kind == Kind::Text).then_some(index);
                     self.stale = true;
                 }
-                _ => self.selected = self.doc.hit(here, tolerance),
+                _ => self.selected = hit,
             }
         }
         if response.double_clicked() {
-            let hit = self.doc.hit(here, tolerance);
-            if let Some(index) = hit.filter(|i| self.doc.items()[*i].kind == Kind::Text && self.typing.is_none()) {
+            let items = self.doc.items();
+            let hit = self.doc.hit(here, tolerance).filter(|i| items[*i].kind.has_text());
+            let hit = hit.or_else(|| items.iter().rposition(|item| item.encloses(here)));
+            if let Some(index) = hit.filter(|_| self.typing.is_none()) {
                 self.doc.checkpoint();
                 self.selected = Some(index);
                 self.typing = Some(index);
@@ -618,6 +781,9 @@ fn draw_tool(painter: &egui::Painter, r: egui::Rect, tool: Tool, color: Color32)
     let text = |s: &str| {
         painter.text(r.center(), egui::Align2::CENTER_CENTER, s, egui::FontId::proportional(17.0), color);
     };
+    let figure = |id: u64| {
+        painter.image(egui::TextureId::User(id), r.expand(3.0), FULL, Color32::WHITE);
+    };
     match tool {
         Tool::Select => {
             path(&[
@@ -653,6 +819,12 @@ fn draw_tool(painter: &egui::Painter, r: egui::Rect, tool: Tool, color: Color32)
             Kind::Highlight => {
                 painter.rect_filled(r.shrink2(vec2(0.0, 4.5)), 1.0, color.gamma_multiply(0.45));
                 path(&[(0.15, 0.5), (0.85, 0.5)]);
+            }
+            Kind::Shape(shape) => figure(SHAPES + Shape::all().position(|s| s == shape).unwrap_or(0) as u64),
+            Kind::Stamp(stamp) => figure(STAMPS + Stamp::all().position(|s| s == stamp).unwrap_or(0) as u64),
+            Kind::Label => {
+                painter.rect_stroke(r.shrink2(vec2(-1.0, 3.0)), 2.0, line, StrokeKind::Middle);
+                path(&[(0.2, 0.5), (0.8, 0.5)]);
             }
             Kind::Text => text("T"),
             Kind::Step => {
@@ -708,9 +880,10 @@ mod tests {
 
     #[test]
     fn shortcuts_are_unique() {
-        let mut keys: Vec<_> = Tool::all().iter().map(|(_, key, _)| *key).collect();
+        let all = Tool::all(Kind::Shape(Shape::default()), Kind::Label);
+        let mut keys: Vec<_> = all.iter().map(|(_, key, _)| *key).collect();
         keys.sort();
         keys.dedup();
-        assert_eq!(keys.len(), Tool::all().len());
+        assert_eq!(keys.len(), all.len());
     }
 }

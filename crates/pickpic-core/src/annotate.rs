@@ -1,10 +1,11 @@
 //! The annotation document: shapes over an image, with undo and rendering. The
 //! editor preview and the exported file both come from [`Document::render`].
 
+use crate::figures::{self, Shape, Stamp, Tone};
 use crate::{text, Rect};
 use image::RgbaImage;
 use std::sync::Arc;
-use tiny_skia::{BlendMode, Color, FillRule, LineCap, LineJoin, Paint, PathBuilder, PixmapMut, Stroke, Transform};
+use tiny_skia::{BlendMode, FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, PixmapMut, Stroke, Transform};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Pt {
@@ -28,12 +29,30 @@ pub enum Kind {
     Step,
     Blur,
     Pixelate,
+    Shape(Shape),
+    Stamp(Stamp),
+    /// A text stamp: words in a frame.
+    Label,
 }
 
 impl Kind {
     /// Shapes defined by two opposite corners.
     pub fn is_box(self) -> bool {
-        matches!(self, Kind::Rect | Kind::Ellipse | Kind::Highlight | Kind::Blur | Kind::Pixelate)
+        self.is_figure() || matches!(self, Kind::Highlight | Kind::Blur | Kind::Pixelate)
+    }
+
+    /// Closed outlines, which can be filled and hold text.
+    pub fn is_figure(self) -> bool {
+        matches!(self, Kind::Rect | Kind::Ellipse | Kind::Shape(_))
+    }
+
+    pub fn has_text(self) -> bool {
+        self.is_figure() || matches!(self, Kind::Text | Kind::Label)
+    }
+
+    /// Placed with a click rather than drawn.
+    pub fn is_placed(self) -> bool {
+        matches!(self, Kind::Text | Kind::Step | Kind::Label)
     }
 
     fn is_segment(self) -> bool {
@@ -44,16 +63,19 @@ impl Kind {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Style {
     pub color: [u8; 3],
-    pub filled: bool,
+    /// Interior of closed shapes. The outline is left out when it is the same.
+    pub fill: Option<[u8; 3]>,
     pub width: f32,
     pub font_size: f32,
+    /// Side of a stamp.
+    pub stamp_size: f32,
     /// Blur radius or pixelation block size.
     pub strength: u32,
 }
 
 impl Default for Style {
     fn default() -> Self {
-        Self { color: [230, 40, 40], filled: false, width: 4.0, font_size: 28.0, strength: 12 }
+        Self { color: [230, 40, 40], fill: None, width: 4.0, font_size: 28.0, stamp_size: 64.0, strength: 12 }
     }
 }
 
@@ -104,6 +126,33 @@ impl Item {
         Self { kind, points, style, text: String::new(), number: 0 }
     }
 
+    /// Outline of closed shapes. Drawing one from right to left or upwards
+    /// mirrors it, so that arrows and balloons point where they should.
+    fn outline(&self) -> Option<Path> {
+        let [a, b] = self.points[..] else { return None };
+        let (w, h) = ((b.x - a.x).abs(), (b.y - a.y).abs());
+        let path = match self.kind {
+            Kind::Shape(shape) => shape.outline(w, h),
+            Kind::Ellipse => figures::oval(w, h),
+            _ => tiny_skia::Rect::from_xywh(0.0, 0.0, w, h).map(PathBuilder::from_rect),
+        };
+        let side = |from: f32, to: f32| if to < from { -1.0 } else { 1.0 };
+        path?.transform(Transform::from_row(side(a.x, b.x), 0.0, 0.0, side(a.y, b.y), a.x, a.y))
+    }
+
+    /// Where the text of a closed shape is centred.
+    fn text_center(&self) -> Pt {
+        let [a, b] = self.points[..] else { return Pt::default() };
+        let (x, y) = if let Kind::Shape(shape) = self.kind { shape.middle() } else { (0.5, 0.5) };
+        pt(a.x + (b.x - a.x) * x, a.y + (b.y - a.y) * y)
+    }
+
+    /// Half the width and height of a text stamp.
+    fn label_reach(&self) -> (f32, f32) {
+        let (w, _) = text::measure(&self.text, self.style.font_size);
+        (w / 2.0 + self.style.font_size * 0.6, self.style.font_size * 0.85)
+    }
+
     fn step_radius(&self) -> f32 {
         self.style.font_size * 0.75
     }
@@ -116,6 +165,11 @@ impl Item {
                 Bounds { min: first, max: pt(first.x + w.max(8.0), first.y + h.max(8.0)) }
             }
             Kind::Step => Bounds { min: first, max: first }.grow(self.step_radius()),
+            Kind::Stamp(_) => Bounds { min: first, max: first }.grow(self.style.stamp_size / 2.0),
+            Kind::Label => {
+                let (x, y) = self.label_reach();
+                Bounds { min: pt(first.x - x, first.y - y), max: pt(first.x + x, first.y + y) }
+            }
             Kind::Highlight | Kind::Blur | Kind::Pixelate => Bounds::of(&self.points),
             Kind::Arrow => Bounds::of(&self.points).grow(self.style.width * 2.5),
             _ => Bounds::of(&self.points).grow(self.style.width / 2.0),
@@ -131,24 +185,26 @@ impl Item {
                 let near = |w: &[Pt]| distance_to_segment(p, w[0], w[1]) <= reach;
                 self.points.windows(2).any(near)
             }
-            Kind::Rect if !self.style.filled => {
-                let b = Bounds::of(&self.points);
-                b.grow(reach).contains(p) && !b.grow(-reach).contains(p)
-            }
-            Kind::Ellipse => {
-                let b = Bounds::of(&self.points);
-                let inside = |b: Bounds| {
-                    let (rx, ry) = ((b.max.x - b.min.x) / 2.0, (b.max.y - b.min.y) / 2.0);
-                    if rx <= 0.0 || ry <= 0.0 {
-                        return false;
-                    }
-                    let (dx, dy) = ((p.x - b.min.x - rx) / rx, (p.y - b.min.y - ry) / ry);
-                    dx * dx + dy * dy <= 1.0
-                };
-                inside(b.grow(reach)) && (self.style.filled || !inside(b.grow(-reach)))
+            kind if kind.is_figure() => {
+                let near = |[a, b]: &[(f32, f32); 2]| distance_to_segment(p, pt(a.0, a.1), pt(b.0, b.1)) <= reach;
+                let solid = self.style.fill.is_some() || !self.text.is_empty();
+                self.edges().iter().any(near) || (solid && self.encloses(p))
             }
             _ => self.bounds().grow(tolerance).contains(p),
         }
+    }
+
+    fn edges(&self) -> Vec<[(f32, f32); 2]> {
+        self.outline().map(|path| figures::pieces(&path)).unwrap_or_default()
+    }
+
+    /// Whether the point is inside a closed shape, filled or not.
+    pub fn encloses(&self, p: Pt) -> bool {
+        // It is if a ray to the right crosses the outline an odd number of times.
+        let crosses = |[a, b]: &&[(f32, f32); 2]| {
+            (a.1 > p.y) != (b.1 > p.y) && p.x < (b.0 - a.0) * (p.y - a.1) / (b.1 - a.1) + a.0
+        };
+        self.kind.is_figure() && self.edges().iter().filter(crosses).count() % 2 == 1
     }
 
     pub fn translate(&mut self, dx: f32, dy: f32) {
@@ -162,11 +218,22 @@ impl Item {
         match (self.kind, self.points.as_slice()) {
             (k, [a, b]) if k.is_box() => vec![*a, *b, pt(a.x, b.y), pt(b.x, a.y)],
             (k, [a, b]) if k.is_segment() => vec![*a, *b],
+            (Kind::Stamp(_), _) => {
+                let b = self.bounds();
+                vec![b.min, b.max, pt(b.min.x, b.max.y), pt(b.max.x, b.min.y)]
+            }
             _ => Vec::new(),
         }
     }
 
     pub fn drag_handle(&mut self, handle: usize, to: Pt) {
+        if let Kind::Stamp(_) = self.kind {
+            // Stamps keep their centre and proportions.
+            let center = self.points[0];
+            let reach = (to.x - center.x).abs().max((to.y - center.y).abs());
+            self.style.stamp_size = (reach * 2.0).clamp(8.0, 4000.0);
+            return;
+        }
         match handle {
             0 | 1 => self.points[handle] = to,
             2 => (self.points[0].x, self.points[1].y) = (to.x, to.y),
@@ -178,8 +245,8 @@ impl Item {
     /// Too small to have been drawn on purpose.
     pub fn is_degenerate(&self) -> bool {
         match self.kind {
-            Kind::Text => self.text.trim().is_empty(),
-            Kind::Step => false,
+            Kind::Text | Kind::Label => self.text.trim().is_empty(),
+            Kind::Step | Kind::Stamp(_) => false,
             Kind::Pen => self.points.len() < 2,
             _ => {
                 let b = Bounds::of(&self.points);
@@ -207,6 +274,11 @@ impl Item {
         let [r, g, b] = self.style.color;
         let mut paint = Paint { anti_alias: true, ..Paint::default() };
         paint.set_color_rgba8(r, g, b, 255);
+        let solid = |[r, g, b]: [u8; 3]| {
+            let mut paint = Paint { anti_alias: true, ..Paint::default() };
+            paint.set_color_rgba8(r, g, b, 255);
+            paint
+        };
         let mut stroke = Stroke {
             width: self.style.width,
             line_cap: LineCap::Round,
@@ -218,20 +290,53 @@ impl Item {
         let rect = tiny_skia::Rect::from_ltrb(bounds.min.x, bounds.min.y, bounds.max.x, bounds.max.y);
 
         match self.kind {
-            Kind::Rect | Kind::Ellipse => {
-                let Some(rect) = rect else { return };
-                let path = if self.kind == Kind::Rect {
-                    Some(PathBuilder::from_rect(rect))
-                } else {
-                    PathBuilder::from_oval(rect)
-                };
-                let Some(path) = path else { return };
-                if self.style.filled {
-                    pixmap.fill_path(&path, &paint, FillRule::Winding, id, None);
-                } else {
+            Kind::Rect | Kind::Ellipse | Kind::Shape(_) => {
+                let Some(path) = self.outline() else { return };
+                if let Some(fill) = self.style.fill {
+                    pixmap.fill_path(&path, &solid(fill), FillRule::Winding, id, None);
+                }
+                if self.style.fill != Some(self.style.color) {
                     stroke.line_join = LineJoin::Miter;
                     pixmap.stroke_path(&path, &paint, &stroke, id, None);
+                } else {
+                    paint = solid(contrast(self.style.color));
                 }
+                self.draw_text(&mut pixmap, self.text_center(), &paint);
+            }
+            Kind::Stamp(stamp) => {
+                let b = self.bounds();
+                let place = Transform::from_translate(b.min.x, b.min.y);
+                for (layer, path) in stamp.layers(self.style.stamp_size) {
+                    let paint = match layer.tone {
+                        Tone::Ink => solid(self.style.color),
+                        Tone::Contrast => solid(contrast(self.style.color)),
+                        Tone::Fixed(r, g, b) => solid([r, g, b]),
+                    };
+                    if layer.line > 0.0 {
+                        stroke.width = layer.line * self.style.stamp_size / 100.0;
+                        pixmap.stroke_path(&path, &paint, &stroke, place, None);
+                    } else {
+                        pixmap.fill_path(&path, &paint, FillRule::Winding, place, None);
+                    }
+                }
+            }
+            Kind::Label => {
+                let [center] = self.points[..] else { return };
+                stroke.width = self.style.font_size * 0.11;
+                let (x, y) = self.label_reach();
+                let (w, h, inset) = (2.0 * x, 2.0 * y, stroke.width / 2.0);
+                let frame = Shape::default().outline(w - 2.0 * inset, h - 2.0 * inset);
+                if let Some(frame) = frame {
+                    let place = Transform::from_translate(center.x - x + inset, center.y - y + inset);
+                    if let Some(fill) = self.style.fill {
+                        pixmap.fill_path(&frame, &solid(fill), FillRule::Winding, place, None);
+                        if fill == self.style.color {
+                            paint = solid(contrast(fill));
+                        }
+                    }
+                    pixmap.stroke_path(&frame, &solid(self.style.color), &stroke, place, None);
+                }
+                self.draw_text(&mut pixmap, center, &paint);
             }
             Kind::Highlight => {
                 let Some(rect) = rect else { return };
@@ -296,19 +401,51 @@ impl Item {
                 pixmap.fill_path(&circle, &paint, FillRule::Winding, id, None);
                 let label = self.number.to_string();
                 let size = self.style.font_size * if label.len() > 2 { 0.6 } else { 0.85 };
-                if let Some(path) = text::outline(&label, size, 0.0, 0.0) {
-                    let ink = path.bounds();
-                    let shift = Transform::from_translate(
-                        center.x - (ink.left() + ink.right()) / 2.0,
-                        center.y - (ink.top() + ink.bottom()) / 2.0,
-                    );
-                    let luma = (r as u32 * 299 + g as u32 * 587 + b as u32 * 114) / 1000;
-                    paint.set_color(if luma > 160 { Color::BLACK } else { Color::WHITE });
-                    pixmap.fill_path(&path, &paint, FillRule::Winding, shift, None);
-                }
+                draw_centered(&mut pixmap, &label, size, center, &solid(contrast(self.style.color)));
             }
             Kind::Blur | Kind::Pixelate => unreachable!("handled above"),
         }
+    }
+}
+
+impl Item {
+    fn draw_text(&self, pixmap: &mut PixmapMut, center: Pt, paint: &Paint) {
+        draw_centered(pixmap, &self.text, self.style.font_size, center, paint);
+    }
+
+    /// A small picture of the item for menus: `kind` in a square canvas.
+    pub fn preview(kind: Kind, size: u32, color: [u8; 3]) -> RgbaImage {
+        let (s, edge) = (size as f32, size as f32 * 0.1);
+        let style = Style { color, width: (s / 18.0).max(1.0), stamp_size: s - 2.0, ..Style::default() };
+        let points = match kind {
+            Kind::Stamp(_) => vec![pt(s / 2.0, s / 2.0)],
+            _ => vec![pt(edge, edge), pt(s - edge, s - edge)],
+        };
+        let mut canvas = RgbaImage::new(size, size);
+        Item::new(kind, points, style).draw(&mut canvas);
+        canvas
+    }
+}
+
+/// Centres what is visible of the text, not the space it reserves.
+fn draw_centered(pixmap: &mut PixmapMut, words: &str, size: f32, center: Pt, paint: &Paint) {
+    if let Some(path) = text::outline(words, size, 0.0, 0.0) {
+        let ink = path.bounds();
+        let shift = Transform::from_translate(
+            center.x - (ink.left() + ink.right()) / 2.0,
+            center.y - (ink.top() + ink.bottom()) / 2.0,
+        );
+        pixmap.fill_path(&path, paint, FillRule::Winding, shift, None);
+    }
+}
+
+/// Black or white, whichever is easier to read on a colour.
+fn contrast([r, g, b]: [u8; 3]) -> [u8; 3] {
+    let luma = (r as u32 * 299 + g as u32 * 587 + b as u32 * 114) / 1000;
+    if luma > 160 {
+        [0; 3]
+    } else {
+        [255; 3]
     }
 }
 
@@ -554,6 +691,71 @@ mod tests {
         assert_eq!(out.get_pixel(20, 40), &Rgba([230, 40, 40, 255]));
         assert_eq!(out.get_pixel(45, 40), &WHITE);
         assert_eq!(out.get_pixel(5, 5), &WHITE);
+    }
+
+    #[test]
+    fn every_shape_and_stamp_is_drawn_and_can_be_hit() {
+        for shape in Shape::all() {
+            let mut item = boxed(Kind::Shape(shape), (10.0, 10.0), (90.0, 70.0));
+            item.style.fill = Some([38, 122, 235]);
+            let center = item.text_center();
+            assert!(item.hit(center, 1.0), "{}", shape.name());
+            let mut doc = doc();
+            doc.add(item);
+            let inside = doc.render().get_pixel(center.x as u32, center.y as u32).0;
+            assert_eq!(inside, [38, 122, 235, 255], "{}", shape.name());
+        }
+        for stamp in Stamp::all() {
+            let mut doc = doc();
+            doc.add(Item::new(Kind::Stamp(stamp), vec![pt(50.0, 40.0)], Style::default()));
+            assert!(doc.render().pixels().filter(|p| **p != WHITE).count() > 150, "{}", stamp.name());
+            assert_eq!(doc.hit(pt(50.0, 40.0), 1.0), Some(0));
+            let preview = Item::preview(Kind::Stamp(stamp), 24, [0, 0, 0]);
+            assert!(preview.pixels().any(|p| p[3] > 0) && preview.pixels().any(|p| p[3] == 0));
+        }
+    }
+
+    #[test]
+    fn shapes_are_only_hit_where_they_are() {
+        let triangle = Shape::all().nth(1).unwrap();
+        let mut item = boxed(Kind::Shape(triangle), (0.0, 0.0), (80.0, 80.0));
+        assert!(item.hit(pt(20.0, 40.0), 2.0), "on the slanted side");
+        assert!(!item.hit(pt(40.0, 50.0), 2.0) && item.encloses(pt(40.0, 50.0)), "inside an outline");
+        assert!(!item.hit(pt(5.0, 5.0), 2.0), "in the box but outside the triangle");
+        item.style.fill = Some([0; 3]);
+        assert!(item.hit(pt(40.0, 50.0), 2.0) && !item.hit(pt(5.0, 5.0), 2.0));
+    }
+
+    #[test]
+    fn drawing_upwards_flips_the_shape() {
+        let triangle = Kind::Shape(Shape::all().nth(1).unwrap());
+        let solid = |a, b| {
+            let mut doc = doc();
+            let style = Style { fill: Some([230, 40, 40]), ..Style::default() };
+            doc.add(Item { style, ..boxed(triangle, a, b) });
+            let out = doc.render();
+            (*out.get_pixel(25, 15) != WHITE, *out.get_pixel(25, 65) != WHITE)
+        };
+        assert_eq!(solid((10.0, 10.0), (90.0, 70.0)), (false, true));
+        assert_eq!(solid((90.0, 70.0), (10.0, 10.0)), (true, false));
+    }
+
+    #[test]
+    fn fill_and_outline_have_their_own_colours() {
+        let mut doc = doc();
+        let style = Style { fill: Some([255, 221, 51]), ..Style::default() };
+        doc.add(Item { style, ..boxed(Kind::Rect, (20.0, 20.0), (70.0, 60.0)) });
+        let out = doc.render();
+        assert_eq!(out.get_pixel(20, 40), &Rgba([230, 40, 40, 255]));
+        assert_eq!(out.get_pixel(45, 40), &Rgba([255, 221, 51, 255]));
+    }
+
+    #[test]
+    fn stamps_are_resized_around_their_centre() {
+        let mut item = Item::new(Kind::Stamp(Stamp::default()), vec![pt(50.0, 40.0)], Style::default());
+        assert_eq!(item.bounds().min, pt(18.0, 8.0));
+        item.drag_handle(1, pt(60.0, 45.0));
+        assert_eq!((item.style.stamp_size, item.bounds().max), (20.0, pt(60.0, 50.0)));
     }
 
     #[test]
