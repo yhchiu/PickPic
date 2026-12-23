@@ -582,6 +582,45 @@ impl Document {
         self.below = None;
     }
 
+    /// Removes a strip that reaches across the whole height or else the whole
+    /// width, and joins what is left. Annotations inside it go as well.
+    pub fn cut_out(&mut self, strip: Rect) {
+        let (w, h) = self.size();
+        let Some(strip) = strip.intersect(&Rect::new(0, 0, w, h)) else { return };
+        let columns = strip.h == h;
+        let (from, to, end) = if columns { (strip.x, strip.right(), w) } else { (strip.y, strip.bottom(), h) };
+        let removed = (to - from) as u32;
+        if removed == end {
+            return;
+        }
+        self.checkpoint();
+        let base = &*self.state.base;
+        let to = to as u32;
+        let (size, before, after, place) = if columns {
+            let after = image::imageops::crop_imm(base, to, 0, w - to, h);
+            ((w - removed, h), image::imageops::crop_imm(base, 0, 0, from as u32, h), after, (from as i64, 0))
+        } else {
+            let after = image::imageops::crop_imm(base, 0, to, w, h - to);
+            ((w, h - removed), image::imageops::crop_imm(base, 0, 0, w, from as u32), after, (0, from as i64))
+        };
+        let mut joined = RgbaImage::new(size.0, size.1);
+        image::imageops::replace(&mut joined, &*before, 0, 0);
+        image::imageops::replace(&mut joined, &*after, place.0, place.1);
+        self.state.base = Arc::new(joined);
+
+        let (from, to) = (from as f32, to as f32);
+        let along = |p: Pt| if columns { p.x } else { p.y };
+        self.state.items.retain(|item| {
+            let b = item.bounds();
+            along(b.min) < from || along(b.max) > to
+        });
+        let closed = |v: f32| if v >= to { v - (to - from) } else { v.min(from) };
+        for p in self.state.items.iter_mut().flat_map(|item| &mut item.points) {
+            *p = if columns { pt(closed(p.x), p.y) } else { pt(p.x, closed(p.y)) };
+        }
+        self.below = None;
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }
@@ -886,6 +925,31 @@ mod tests {
         assert_eq!(doc.items()[0].points[0], pt(10.0, 20.0));
         doc.undo();
         assert_eq!(doc.size(), (100, 80));
+    }
+
+    #[test]
+    fn cutting_out_a_strip_joins_the_rest() {
+        let numbered = RgbaImage::from_fn(100, 80, |x, y| Rgba([x as u8, y as u8, 0, 255]));
+        let mut doc = Document::new(numbered);
+        doc.add(boxed(Kind::Blur, (30.0, 5.0), (40.0, 15.0)));
+        doc.add(boxed(Kind::Rect, (10.0, 20.0), (90.0, 60.0)));
+        doc.add(boxed(Kind::Arrow, (90.0, 5.0), (35.0, 15.0)));
+        doc.cut_out(Rect::new(25, 0, 25, 80));
+        assert_eq!(doc.size(), (75, 80));
+        let base = doc.state.base.clone();
+        assert_eq!([0, 24, 25, 74].map(|x| base.get_pixel(x, 7).0[0]), [0, 24, 50, 99]);
+        // The blurred area was inside the strip; the arrow pointed into it.
+        let points: Vec<_> = doc.items().iter().map(|i| (i.points[0], i.points[1])).collect();
+        assert_eq!(points, [(pt(10.0, 20.0), pt(65.0, 60.0)), (pt(65.0, 5.0), pt(25.0, 15.0))]);
+
+        doc.cut_out(Rect::new(0, 70, 75, 10));
+        assert_eq!((doc.size(), doc.state.base.get_pixel(60, 69).0[1]), ((75, 70), 69));
+        doc.cut_out(Rect::new(0, 0, 75, 5));
+        assert_eq!((doc.size(), doc.state.base.get_pixel(60, 0).0[1]), ((75, 65), 5));
+        doc.cut_out(Rect::new(0, 0, 75, 65));
+        assert_eq!(doc.size(), (75, 65), "something has to remain");
+        (0..3).for_each(|_| doc.undo());
+        assert_eq!((doc.size(), doc.items().len()), ((100, 80), 3));
     }
 
     #[test]

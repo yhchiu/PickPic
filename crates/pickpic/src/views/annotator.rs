@@ -14,15 +14,16 @@ use std::sync::Arc;
 pub enum Tool {
     Select,
     Draw(Kind),
-    /// Left to the view, like everything that changes the picture as a whole.
+    /// These two are left to the view, since they change the picture as a whole.
     Crop,
+    CutOut,
 }
 
 impl Tool {
     /// Tool, shortcut and tooltip in toolbar order. `shape` and `stamp` are the
     /// ones used last.
-    fn all(shape: Kind, stamp: Kind) -> [(Tool, Key, &'static str); 17] {
-        use Tool::{Crop, Draw, Select};
+    fn all(shape: Kind, stamp: Kind) -> [(Tool, Key, &'static str); 18] {
+        use Tool::{Crop, CutOut, Draw, Select};
         [
             (Select, Key::V, t("Select and move", "選取與移動")),
             (Draw(Kind::Rect), Key::R, t("Rectangle", "矩形")),
@@ -41,6 +42,7 @@ impl Tool {
             (Draw(Kind::Magnify), Key::G, t("Magnifying glass", "放大鏡")),
             (Draw(Kind::Spotlight), Key::O, t("Spotlight", "聚光燈")),
             (Crop, Key::C, t("Crop", "裁切")),
+            (CutOut, Key::U, t("Cut out a strip", "剪掉中段")),
         ]
     }
 }
@@ -740,6 +742,14 @@ fn draw_tool(painter: &egui::Painter, r: egui::Rect, tool: Tool, color: Color32)
         Tool::Crop => {
             path(&[(0.25, 0.0), (0.25, 0.75), (1.0, 0.75)]);
             path(&[(0.0, 0.25), (0.75, 0.25), (0.75, 1.0)]);
+        }
+        Tool::CutOut => {
+            // Two parts of a page, moving together.
+            path(&[(0.05, 0.28), (0.05, 0.0), (0.95, 0.0), (0.95, 0.28)]);
+            path(&[(0.05, 0.72), (0.05, 1.0), (0.95, 1.0), (0.95, 0.72)]);
+            for x in [0.0, 0.4, 0.8] {
+                path(&[(x, 0.5), (x + 0.2, 0.5)]);
+            }
         }
         Tool::Draw(kind) => match kind {
             Kind::Rect => {

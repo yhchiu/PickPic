@@ -406,6 +406,19 @@ if [ "$PICKPIC_E2E_PART" = edit ]; then
     xdotool key ctrl+z sleep 0.1 key ctrl+z sleep 0.1 key ctrl+z sleep 0.1 key ctrl+z sleep 0.1
     saved
     check "everything can be undone" test "$(compare -metric AE "$file" "$work/page.png" null: 2>&1)" = 0
+    # Down across the black square, then sideways across the blue one.
+    xdotool key u
+    on 200 30 210 69
+    look cut-out
+    xdotool key Return sleep 0.2 key u
+    on 280 $((100 + 20)) 319 $((105 + 20))
+    xdotool key Return sleep 0.2
+    saved
+    check "two strips are cut out" size_is "$file" 360x260
+    check "what was in them is gone" test "$(count "$file" '#F0E0D0')" = 93600
+    for i in 1 2; do xdotool key ctrl+z sleep 0.1; done
+    saved
+    check "cutting out can be undone" test "$(compare -metric AE "$file" "$work/page.png" null: 2>&1)" = 0
     send quit
     finish
 fi

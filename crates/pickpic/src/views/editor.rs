@@ -3,7 +3,7 @@
 use super::annotator::{Annotator, Tool};
 use super::FULL;
 use crate::app::Command;
-use crate::gui::{Cx, View, ACCENT, ON_ACCENT};
+use crate::gui::{Cx, View, ACCENT, DANGER, ON_ACCENT};
 use crate::tasks::Meta;
 use egui::{pos2, vec2, Color32, CursorIcon, Event, Key, Modifiers, PointerButton, Pos2, Sense, Stroke, StrokeKind};
 use pickpic_core::annotate::{pt, Document, Kind, Pt};
@@ -17,9 +17,12 @@ const PICTURE: u64 = 1;
 pub struct Editor {
     notes: Annotator,
     meta: Meta,
-    crop: Option<Rect>,
+    /// What to keep when cropping, or to remove when cutting out.
+    area: Option<Rect>,
     /// Where dragging the area began, in the picture.
-    crop_from: Pt,
+    area_from: Pt,
+    /// The tool the area is for.
+    area_tool: Tool,
     /// Points per image pixel; `None` fits the window.
     zoom: Option<f32>,
     pan: egui::Vec2,
@@ -33,8 +36,9 @@ impl Editor {
         Self {
             notes: Annotator::new(Document::new(image), Tool::Draw(Kind::Rect)),
             meta,
-            crop: None,
-            crop_from: Pt::default(),
+            area: None,
+            area_from: Pt::default(),
+            area_tool: Tool::Select,
             zoom: None,
             pan: egui::Vec2::ZERO,
             panning: false,
@@ -42,9 +46,12 @@ impl Editor {
         }
     }
 
-    fn apply_crop(&mut self) {
-        if let Some(area) = self.crop.take() {
-            self.notes.reshape(|doc| doc.crop(area));
+    fn apply_area(&mut self) {
+        let Some(area) = self.area.take() else { return };
+        match self.notes.tool() {
+            Tool::Crop => self.notes.reshape(|doc| doc.crop(area)),
+            Tool::CutOut => self.notes.reshape(|doc| doc.cut_out(area)),
+            _ => {}
         }
     }
 
@@ -77,10 +84,10 @@ impl Editor {
             (self.zoom, self.pan) = (None, egui::Vec2::ZERO);
         }
         if pressed(Modifiers::NONE, Key::Enter) {
-            self.apply_crop();
+            self.apply_area();
         }
         if pressed(Modifiers::NONE, Key::Escape) {
-            self.crop = None;
+            self.area = None;
         }
     }
 
@@ -115,21 +122,35 @@ impl Editor {
                 cx.close = true;
             }
         });
-        if self.notes.tool() != Tool::Crop {
-            self.crop = None;
+        if self.notes.tool() != self.area_tool {
+            (self.area, self.area_tool) = (None, self.notes.tool());
         }
     }
 
     fn style_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.set_min_height(28.0);
-            if self.notes.tool() == Tool::Crop {
-                ui.label(t("Drag the area to keep.", "拖曳選取要保留的範圍。"));
-                if self.crop.is_some() && ui.button(t("Apply crop (Enter)", "套用裁切 (Enter)")).clicked() {
-                    self.apply_crop();
+            let (hint, apply) = match self.notes.tool() {
+                Tool::Crop => {
+                    (t("Drag the area to keep.", "拖曳選取要保留的範圍。"), t("Apply crop (Enter)", "套用裁切 (Enter)"))
                 }
-            } else {
-                self.notes.style_controls(ui);
+                Tool::CutOut => (
+                    t(
+                        "Drag across what to remove, down for rows or sideways for columns.",
+                        "拖過要移除的部分：往下拖移除橫列，往旁邊拖移除直欄。",
+                    ),
+                    t("Cut out (Enter)", "剪掉 (Enter)"),
+                ),
+                _ => {
+                    self.notes.style_controls(ui);
+                    ("", "")
+                }
+            };
+            if !hint.is_empty() {
+                ui.label(hint);
+                if self.area.is_some() && ui.button(apply).clicked() {
+                    self.apply_area();
+                }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let (w, h) = self.notes.size();
@@ -182,7 +203,7 @@ impl Editor {
         let to_image = |p: Pos2| pt((p.x - origin.x) / zoom, (p.y - origin.y) / zoom);
         let to_ui = |p: Pt| pos2(origin.x + p.x * zoom, origin.y + p.y * zoom);
 
-        if self.notes.tool() == Tool::Crop {
+        if matches!(self.notes.tool(), Tool::Crop | Tool::CutOut) {
             self.choose_area(ui, &response, to_image);
         } else {
             self.notes.pointer(ui, &response, &to_image, zoom);
@@ -200,11 +221,14 @@ impl Editor {
         painter.image(egui::TextureId::User(PICTURE), picture, FULL, Color32::WHITE);
 
         self.notes.paint(&painter, to_ui);
-        if let Some(crop) = self.crop {
-            let keep = egui::Rect::from_min_max(
-                to_ui(pt(crop.x as f32, crop.y as f32)),
-                to_ui(pt(crop.right() as f32, crop.bottom() as f32)),
-            );
+        let area = self.area.map(|a| {
+            let end = to_ui(pt(a.right() as f32, a.bottom() as f32));
+            egui::Rect::from_min_max(to_ui(pt(a.x as f32, a.y as f32)), end)
+        });
+        if let (Some(strip), Tool::CutOut) = (area, self.notes.tool()) {
+            painter.rect_filled(strip, 0.0, DANGER.gamma_multiply(0.45));
+            painter.rect_stroke(strip, 0.0, Stroke::new(1.5, DANGER), StrokeKind::Inside);
+        } else if let Some(keep) = area {
             let shade = Color32::from_black_alpha(140);
             let (p, k) = (picture, keep);
             for part in [
@@ -220,19 +244,23 @@ impl Editor {
         self.notes.text_box(ui, to_ui, zoom);
     }
 
-    /// Dragging the part of the picture to keep.
+    /// Dragging the part of the picture to keep or remove.
     fn choose_area(&mut self, ui: &egui::Ui, response: &egui::Response, to_image: impl Fn(Pos2) -> Pt) {
         ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
         let button = PointerButton::Primary;
         let Some(here) = response.interact_pointer_pos().map(&to_image) else { return };
         if response.drag_started_by(button) {
             // Drags are recognised late; what counts is where the button went down.
-            self.crop_from = ui.input(|i| i.pointer.press_origin()).map_or(here, &to_image);
+            self.area_from = ui.input(|i| i.pointer.press_origin()).map_or(here, &to_image);
         }
         if response.dragged_by(button) || response.drag_stopped_by(button) {
             let (w, h) = self.notes.size();
             let px = |p: Pt| (p.x.floor() as i32, p.y.floor() as i32);
-            self.crop = Rect::from_corners(px(self.crop_from), px(here)).intersect(&Rect::new(0, 0, w, h));
+            let mut area = Rect::from_corners(px(self.area_from), px(here));
+            if self.notes.tool() == Tool::CutOut {
+                area = if area.w > area.h { Rect::new(area.x, 0, area.w, h) } else { Rect::new(0, area.y, w, area.h) };
+            }
+            self.area = area.intersect(&Rect::new(0, 0, w, h));
         }
     }
 }
