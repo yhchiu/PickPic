@@ -53,10 +53,31 @@ impl Clipboard {
     }
 
     pub fn set_text(&self, text: impl Into<String>) {
-        let _ = self.0.send(Content::Text(text.into()));
+        let _ = self.0.send(Content::Text(for_system(text.into())));
     }
 
     pub fn set_image(&self, image: Arc<RgbaImage>) {
         let _ = self.0.send(Content::Image(image));
+    }
+}
+
+/// Notepad in Windows 7 puts lines that end otherwise into a single one.
+pub fn for_system(text: String) -> String {
+    if cfg!(windows) {
+        with_carriage_returns(&text)
+    } else {
+        text
+    }
+}
+
+fn with_carriage_returns(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\n', "\r\n")
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_line_ends_the_windows_way() {
+        assert_eq!(super::with_carriage_returns("a\nb\r\n\nc"), "a\r\nb\r\n\r\nc");
     }
 }

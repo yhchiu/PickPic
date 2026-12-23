@@ -90,6 +90,8 @@ app=$work/app
 mkdir -p "$app/config"
 cp "$exe" "$app/pickpic.exe"
 touch "$app/portable"
+"$tools/fetch-models.sh"
+cp -r "$tools/../models" "$app/models"
 cat > "$app/config/settings.toml" <<'TOML'
 [general]
 language = "traditional-chinese"
@@ -137,6 +139,15 @@ check "capture has the screen's size" size_is "$work/full.png" 1280x800
 check "lossy WebP capture" timeout 30 wine pickpic.exe capture 0,0,320x200 --quality 40 \
     -o 'Z:'"$(echo "$work/lossy.webp" | tr / '\\')"
 check "WebP is lossy" sh -c 'test "$(head -c 16 "$0" | tail -c 4)" = "VP8 "' "$work/lossy.webp"
+
+font=$(fc-list | grep -i zenhei | head -1 | cut -d: -f1)
+printf '選取區域時可以直接標註\n完成後照平常的設定存檔。\nError 404: Page not found' > "$work/expected"
+convert -background '#202428' -fill '#E0E0E0' -font "$font" -pointsize 16 label:"$(cat "$work/expected")" \
+    -bordercolor '#202428' -border 12 "$work/words.png"
+begun=$(date +%s%N)
+timeout 60 wine pickpic.exe read-text 'Z:'"$(echo "$work/words.png" | tr / '\\')" 2>/dev/null | tr -d '\r' > "$work/read"
+echo "      read in $((($(date +%s%N) - begun) / 1000000)) ms"
+check "the text in a file is printed" test "$(cat "$work/read")" = "$(cat "$work/expected")"
 
 wine pickpic.exe open 'Z:'"$(echo "$work/green.png" | tr / '\\')" 2>"$work/stderr" &
 check "editor opens" until_true xdotool search --name '^PickPic . '
@@ -219,6 +230,28 @@ path_copied() { xclip -selection clipboard -o | grep -q 'a page\.bak$'; }
 check "later steps use its result" until_true path_copied
 sleep 0.5
 [ -z "$shots" ] || import -window root "$shots/workflow.png"
+
+# Text on the screen: copied, and shown in a window.
+display -geometry +500+200 "$work/words.png" 2>/dev/null &
+pids+=($!)
+until_true xdotool search --name 'words.png' >/dev/null
+sleep 0.5
+words=$(xdotool search --name 'words.png' | tail -1)
+xdotool windowactivate --sync "$words" sleep 0.5
+check "text selector starts" timeout 20 wine pickpic.exe read-text
+until_true xdotool search --name 'PickPic selection' >/dev/null
+sleep 1
+slow_drag 503 224 715 307
+# The editor is still open. xdotool cannot search for Chinese titles.
+text_window() { xdotool search --name '^PickPic . ' | grep -vx "$editor"; }
+check "the text opens in a window" until_true text_window
+text_copied() { [ "$(xclip -selection clipboard -o | tr -d '\r')" = "$(cat "$work/expected")" ]; }
+check "the text is copied" long_wait text_copied
+sleep 0.5
+[ -z "$shots" ] || import -window root "$shots/text.png"
+xdotool windowactivate --sync "$(text_window)" sleep 0.3 key Escape
+check "Escape closes the window" until_true sh -c 'test "$(xdotool search --name "^PickPic . " | wc -l)" = 1'
+xdotool windowclose "$words"
 
 # Nothing plays at first, when Windows has no sound to offer. Then a tone starts.
 check "recording starts by name" timeout 20 wine pickpic.exe workflow Film

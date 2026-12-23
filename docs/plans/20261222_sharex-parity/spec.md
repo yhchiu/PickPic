@@ -16,12 +16,12 @@
 | 每個快速鍵各自的設定、外部程式 | 完成（0.3.0，[07](issues/07-workflows.md)） |
 | 錄影的聲音、暫停、倒數、固定時長 | 完成（0.4.0，[08](issues/08-recording-sound-and-pause.md)） |
 | 選取時直接標註、選取多個區域、編輯器其餘工具 | 完成（0.5.0，[09](issues/09-annotate-and-edit.md)） |
+| 文字辨識（OCR），與 ShareX 使用相同的模型 | 完成（0.6.0，[02](issues/02-ocr.md)） |
 
 ## 待辦，依建議順序
 
 | 順序 | 項目 | 說明 |
 |---|---|---|
-| 1 | 文字辨識（OCR） | [02](issues/02-ocr.md) |
 | 1 | FTP、SFTP、S3 等上傳目的地 | [04](issues/04-more-destinations.md) |
 | 2 | 產生 QR、自動擷取、尺規、檔案雜湊 | [06](issues/06-small-tools.md) |
 | 2 | 浮水印與圖片效果、自訂圖章 | [05](issues/05-image-effects.md) |

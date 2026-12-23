@@ -1,6 +1,6 @@
 # PickPic
 
-跨平台螢幕擷取工具，用 Rust 寫成，功能對標 ShareX。單一執行檔，不需安裝執行環境。
+跨平台螢幕擷取工具，用 Rust 寫成，功能對標 ShareX。不需安裝執行環境，解壓縮就能用。
 
 | 系統 | 最低版本 | 架構 |
 |---|---|---|
@@ -18,7 +18,8 @@
 - **編輯器**：另有裁切、剪掉中段、插入圖片（選檔案、貼上或拖放）
 - **圖形與圖章**：29 種幾何圖形（多邊形、星形、箭號、對話框等，可設定填滿色並在裡面寫字）、35 種圖章（打勾、警告、手指、表情等）、可改字的文字章
 - **錄影**：GIF（內建），或 MP4（需要 [ffmpeg](#錄影)）。MP4 可錄下電腦播放的聲音與麥克風；可暫停、倒數，或錄滿指定時間自動停止
-- **擷取後動作**：存檔、複製圖片或路徑、開啟編輯器、釘選在螢幕上、上傳、通知
+- **文字辨識（OCR）**：框選畫面就能複製裡面的文字，支援中文、英文、日文等，不必選擇語言。完全在本機處理，不需要網路
+- **擷取後動作**：存檔、複製圖片或路徑、開啟編輯器、釘選在螢幕上、辨識文字、上傳、通知
 - **工作流程**：每個工作流程有自己的快速鍵，擷取後動作、存檔位置、檔名、格式、錄影與上傳目的地都能各自設定
 - **外部程式**：存檔後自動交給其他程式處理，例如壓縮或加浮水印
 - **上傳**：Imgur，或匯入 ShareX 自訂上傳器（`.sxcu`）。預設不上傳，選定目的地後才會送出
@@ -32,10 +33,12 @@
 **Debian、Ubuntu**
 
 ```sh
-sudo apt install ./pickpic_0.5.0_amd64.deb
+sudo apt install ./pickpic_0.6.0_amd64.deb
 ```
 
 **Windows**：解壓縮 zip 後執行 `pickpic.exe`。設定與圖片預設放在同一個資料夾；刪除其中名為 `portable` 的檔案，就會改放在使用者設定檔。
+
+`models` 資料夾（約 31 MB）是辨識文字用的。用不到這項功能的話可以刪除，其他功能不受影響。
 
 ## 使用
 
@@ -70,6 +73,16 @@ sudo apt install ./pickpic_0.5.0_amd64.deb
 - **放大鏡**（`G`）放大框內的內容；**聚光燈**（`O`）把框外變暗，可放好幾個。
 - **剪掉中段**（`U`，僅編輯器）拖出一段橫條或直條，移除後把兩邊接起來。
 - **插入圖片**：`Ctrl+V` 貼上；在編輯器裡也可以按 `I` 選檔案，或直接拖進視窗。
+
+### 辨識文字
+
+選擇「辨識文字」並框選範圍後，文字會直接複製，並開啟視窗供檢查與修改。
+
+- **合併成一行**會去掉換行，中文之間不留空白，適合貼上被拆成多行的段落；**還原**可回到辨識結果。
+- 分欄的內容會逐欄讀；表格的欄位之間以 Tab 隔開，可直接貼到試算表。
+- 不想開視窗，可在「一般」頁取消「顯示結果視窗，可檢查並修改」。
+- 也可以辨識歷史紀錄裡的圖片，或在「擷取之後」與工作流程勾選「辨識圖中的文字」。若圖片、路徑或連結也要複製，就不會用文字蓋掉剪貼簿。
+- 直排文字可以辨識，傾斜的文字不行。字很小或圖片模糊時容易出錯，請先放大畫面再擷取。
 
 ### 工作流程
 
@@ -114,10 +127,11 @@ MP4 需要 ffmpeg：Debian 與 Ubuntu 請執行 `sudo apt install ffmpeg`；Wind
 
 ```sh
 pickpic region                  # 還有 fullscreen monitor window last-region scrolling
-                                # record color-picker scan-qr pin-region
+                                # record color-picker scan-qr read-text pin-region
 pickpic workflow "文件截圖"      # 執行工作流程
 pickpic pause                   # 暫停或繼續錄影
 pickpic open 圖片.png            # 用編輯器開啟
+pickpic read-text 圖片.png       # 印出圖片裡的文字
 pickpic capture -o 圖片.png      # 不開介面直接擷取，適合寫腳本
 pickpic capture -o 圖片.jpg --quality 80
 pickpic --help
@@ -127,6 +141,7 @@ pickpic --help
 
 - **Wayland** 不讓程式讀取其他視窗，所以錄影、捲動截圖、作用中視窗與全域快速鍵只能在 X11 使用。請在桌面環境的設定裡，把快速鍵指定給 `pickpic region`、`pickpic workflow "名稱"` 等命令。
 - **GNOME** 沒有系統匣，需安裝 AppIndicator 擴充功能；沒有系統匣時，關閉視窗就會結束程式。
+- **辨識文字**在 32 位元版本，或不支援 AVX2 的處理器（多為 2013 年以前的機型）上，需要兩到三倍的時間。
 - 與 ShareX 的差距列在 [docs/plans](docs/plans/20261222_sharex-parity/spec.md)。
 
 ## 開發
@@ -138,6 +153,7 @@ docker build -t pickpic-linux   -f tools/docker/linux.Dockerfile   tools/docker
 docker build -t pickpic-windows -f tools/docker/windows.Dockerfile tools/docker
 docker build -t pickpic-browser -f tools/docker/browser.Dockerfile tools/docker   # 只有瀏覽器測試需要
 
+tools/fetch-models.sh           # 下載辨識文字的模型到 models/，測試與封裝都需要
 tools/build-linux.sh build --locked --release -p pickpic
 tools/build-windows.sh x86_64
 tools/build-windows.sh i686
@@ -151,7 +167,7 @@ tools/package.sh                # 產生 dist/ 下的安裝檔
 | 瀏覽器長頁面（Chromium、Firefox） | `docker run --rm --init --shm-size 512m -v "$PWD:/work" pickpic-browser tools/e2e-browser.sh target/linux/release/pickpic` |
 | Windows 測試（Wine 模擬 Windows 7） | `docker run --rm --init -v "$PWD:/work" pickpic-windows tools/smoke-windows.sh 執行檔` |
 | Windows 7 相容性 | `python3 tools/check_win7_imports.py 執行檔`（封裝時也會自動執行） |
-| `.deb` 在乾淨的 Debian 上安裝 | `tools/test-deb.sh dist/pickpic_0.5.0_amd64.deb debian:buster-slim` |
+| `.deb` 在乾淨的 Debian 上安裝 | `tools/test-deb.sh dist/pickpic_0.6.0_amd64.deb debian:buster-slim` |
 
 程式分成三個套件：`pickpic-core`（與平台無關的邏輯）、`pickpic-platform`（作業系統介面）、`pickpic`（介面與程式本體）。設計決策記錄在 [docs/adr](docs/adr)。
 
@@ -159,4 +175,4 @@ tools/package.sh                # 產生 dist/ 下的安裝檔
 
 PickPic 是自由軟體，依 [GNU 通用公共授權條款第 3 版](LICENSE)（GPL-3.0-only）發布，不提供任何擔保。
 
-內含的第三方函式庫各有其授權，全文附在安裝檔的 `THIRD-PARTY-LICENSES.txt`（`.deb` 則在 `/usr/share/doc/pickpic/`）。
+內含的第三方函式庫各有其授權，全文附在安裝檔的 `THIRD-PARTY-LICENSES.txt`（`.deb` 則在 `/usr/share/doc/pickpic/`）。辨識文字使用 [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) 的 PP-OCRv6 模型，繁簡字對照取自 [OpenCC](https://github.com/BYVoid/OpenCC)，兩者都採用 Apache License 2.0。

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prints the licences of every library compiled into the program.
+"""Prints the licences of every library compiled into the program, and of its data.
 
 Usage: third_party_licenses.py TARGET_TRIPLE
 Fails if a library carries no licence text and none is known to apply.
@@ -9,6 +9,18 @@ import json
 import pathlib
 import subprocess
 import sys
+
+# Not libraries, and all under the Apache License 2.0.
+DATA = """
+The models that read text, in the folder "models":
+PP-OCRv6 small, part of PaddleOCR: Apache-2.0  https://github.com/PaddlePaddle/PaddleOCR
+Copyright (c) PaddlePaddle Authors. All Rights Reserved.
+
+The table of traditional and simplified Chinese letters, shortened by PickPic:
+OpenCC: Apache-2.0  https://github.com/BYVoid/OpenCC
+Copyright (c) BYVoid and the OpenCC contributors.
+
+The text of the Apache License 2.0 is among those below."""
 
 COMMON = ("LICENSE", "LICENCE", "COPYING", "COPYRIGHT", "NOTICE", "OFL", "UFL", "UNLICENSE")
 
@@ -47,6 +59,9 @@ def main():
                 texts.setdefault(file.read_text(errors="replace").strip(), []).append(name)
         if not package["license"] and not any(name in names for names in texts.values()):
             unlicensed.append(name)
+    print(DATA)
+    if not any("TERMS AND CONDITIONS FOR USE, REPRODUCTION" in t and "Apache License" in t for t in texts):
+        sys.exit("the text of the Apache License is missing")
     for text, names in texts.items():
         print(f"\n{'=' * 78}\n{', '.join(sorted(set(names)))}\n{'=' * 78}\n\n{text}")
     if unlicensed:

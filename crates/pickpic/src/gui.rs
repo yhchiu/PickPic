@@ -1,6 +1,7 @@
 //! A native window showing an egui view, drawn by [`crate::raster`].
 
 use crate::app::Shared;
+use crate::clipboard;
 use crate::raster::{Pictures, Raster, Target};
 use anyhow::{anyhow, Context as _, Result};
 use egui::epaint::text::{FontData, FontDefinitions};
@@ -93,11 +94,16 @@ impl Gui {
 
         let (view, pictures, window) = (&mut self.view, &mut self.pictures, &self.window);
         let mut close = false;
-        let output = self.ctx.run_ui(input, |ui| {
+        let mut output = self.ctx.run_ui(input, |ui| {
             let mut cx = Cx { shared, pictures, window, close: false };
             view.ui(ui, &mut cx);
             close |= cx.close;
         });
+        for command in &mut output.platform_output.commands {
+            if let egui::OutputCommand::CopyText(text) = command {
+                *text = clipboard::for_system(std::mem::take(text));
+            }
+        }
         self.state.handle_platform_output(&self.window, output.platform_output);
         let delay = output.viewport_output.values().map(|v| v.repaint_delay).min().unwrap_or(Duration::MAX);
         if delay.is_zero() {

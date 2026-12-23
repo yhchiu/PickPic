@@ -4,7 +4,11 @@
 set -eu
 deb=$(realpath "$1")
 image=${2:-debian:buster-slim}
-exec docker run --rm --init -v "$deb:/pickpic.deb:ro" "$image" bash -euc '
+words=$(mktemp -d)
+trap 'rm -rf "$words"' EXIT
+docker run --rm -v "$words:/words" pickpic-linux convert -background white -fill black -font DejaVu-Sans \
+    -pointsize 20 label:"Page not found" -bordercolor white -border 20 /words/words.png
+docker run --rm --init -v "$deb:/pickpic.deb:ro" -v "$words:/words:ro" "$image" bash -euc '
     if grep -q "VERSION_ID=\"10\"" /etc/os-release; then
         echo "deb http://archive.debian.org/debian buster main" > /etc/apt/sources.list
         echo "Acquire::Check-Valid-Until \"false\";" > /etc/apt/apt.conf.d/99archive
@@ -24,6 +28,7 @@ exec docker run --rm --init -v "$deb:/pickpic.deb:ro" "$image" bash -euc '
     sleep 1
     pickpic capture -o /tmp/a.png
     test -s /tmp/a.png && echo "ok    headless capture"
+    test "$(pickpic read-text /words/words.png)" = "Page not found" && echo "ok    reads text"
     pickpic > /tmp/log 2>&1 & app=$!
     for _ in $(seq 100); do
         xwininfo -name PickPic > /dev/null 2>&1 && break

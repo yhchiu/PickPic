@@ -16,12 +16,15 @@ in_container() {
     docker run --rm -v "$PWD:/work" -v "${CARGO_HOME:-$HOME/.cargo}/registry:/opt/cargo/registry" pickpic-windows "$@"
 }
 
+in_container tools/fetch-models.sh
+
 package_linux() {
     local bin=target/linux/release/pickpic root=$stage/deb tar=$stage/pickpic-$version-linux-x86_64
     in_container tools/third_party_licenses.py x86_64-unknown-linux-gnu > "$stage/licenses-linux.txt"
     install -Dm755 "$bin" "$root/usr/bin/pickpic"
     install -Dm644 crates/pickpic/linux/pickpic.desktop "$root/usr/share/applications/pickpic.desktop"
     install -Dm644 crates/pickpic/linux/pickpic.png "$root/usr/share/icons/hicolor/256x256/apps/pickpic.png"
+    install -Dm644 -t "$root/usr/share/pickpic/models" models/PP-OCRv6_*
     install -Dm644 README.md "$root/usr/share/doc/pickpic/README.md"
     install -Dm644 "$stage/licenses-linux.txt" "$root/usr/share/doc/pickpic/THIRD-PARTY-LICENSES.txt"
     cat > "$root/usr/share/doc/pickpic/copyright" <<COPYRIGHT
@@ -31,6 +34,11 @@ It is free software: you can redistribute it and/or modify it under the terms
 of version 3 of the GNU General Public License as published by the Free Software
 Foundation. It comes without any warranty. On Debian systems the full text is in
 /usr/share/common-licenses/GPL-3.
+
+The models that read text, in /usr/share/pickpic/models, are part of PaddleOCR,
+Copyright (C) PaddlePaddle Authors, and licensed under the Apache License,
+Version 2.0. On Debian systems the full text is in
+/usr/share/common-licenses/Apache-2.0.
 
 The licences of the libraries it contains are in THIRD-PARTY-LICENSES.txt.
 COPYRIGHT
@@ -49,13 +57,13 @@ Recommends: xdg-desktop-portal, xdg-desktop-portal-gtk | xdg-desktop-portal-back
 Suggests: ffmpeg, grim, libpulse0, zenity
 Description: Screen capture, annotation, recording and sharing
  Captures regions, windows and scrolling content, annotates the result and
- saves, copies or uploads it. Records the screen as GIF or, with ffmpeg, as MP4
- with sound.
+ saves, copies or uploads it. Reads the text in pictures. Records the screen as
+ GIF or, with ffmpeg, as MP4 with sound.
 CONTROL
     # Built inside the image so that Debian 10's dpkg can read the result.
     docker run --rm -v "$PWD:/work" pickpic-linux \
         dpkg-deb --root-owner-group --build "$root" "dist/pickpic_${version}_amd64.deb"
-    mkdir -p "$tar"
+    install -Dm644 -t "$tar/models" models/PP-OCRv6_*
     cp "$bin" crates/pickpic/linux/pickpic.desktop crates/pickpic/linux/pickpic.png README.md LICENSE "$tar/"
     cp "$stage/licenses-linux.txt" "$tar/THIRD-PARTY-LICENSES.txt"
     tar -C "$stage" --owner=0 --group=0 -czf "dist/$(basename "$tar").tar.gz" "$(basename "$tar")"
@@ -69,7 +77,7 @@ package_windows() {
         label=$([ $arch = x86_64 ] && echo x64 || echo x86)
         in_container tools/check_win7_imports.py "$exe"
         dir=$stage/pickpic-$version-windows-$label
-        mkdir -p "$dir"
+        install -Dm644 -t "$dir/models" models/PP-OCRv6_*
         cp "$exe" "$dir/pickpic.exe"
         cp README.md "$dir/README.md"
         # Windows shows nothing useful for a file without an extension.

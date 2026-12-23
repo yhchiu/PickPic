@@ -22,5 +22,7 @@ long.
 - Large pictures are searched in parts, since the memory needed grows with the
   area, and a 32-bit program cannot have more than 2 GB.
 - Nothing is sent anywhere.
+- The models confuse some traditional letters with simplified ones. A table made
+  from OpenCC puts them right where the text is clearly traditional.
 - Text that is inclined is not read, unlike in PaddleOCR itself. It is rare on
   screens, and upright boxes keep the program simple.
