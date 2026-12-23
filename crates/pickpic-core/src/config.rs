@@ -35,6 +35,16 @@ pub enum RecordFormat {
     Mp4,
 }
 
+/// How the pictures of MP4 files are compressed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VideoCodec {
+    #[default]
+    H264,
+    H265,
+    Vp9,
+}
+
 /// Everything a hotkey, tray entry, button or command line can trigger.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -263,6 +273,7 @@ pub struct Upload {
 #[serde(default)]
 pub struct Record {
     pub format: RecordFormat,
+    pub codec: VideoCodec,
     pub fps: u32,
     pub include_cursor: bool,
     /// What the computer plays. GIF files have no sound.
@@ -280,6 +291,7 @@ impl Default for Record {
     fn default() -> Self {
         Self {
             format: RecordFormat::Gif,
+            codec: VideoCodec::H264,
             fps: 12,
             include_cursor: true,
             system_sound: false,

@@ -3,7 +3,7 @@
 use crate::app::{Command, Proxy};
 use anyhow::{bail, ensure, Context as _, Result};
 use pickpic_core::clock::Clock;
-use pickpic_core::config::{Capture, Record, RecordFormat};
+use pickpic_core::config::{Capture, Record, RecordFormat, VideoCodec};
 use pickpic_core::i18n::t;
 use pickpic_core::record::GifRecorder;
 use pickpic_core::sound::{level, SoundFormat, SoundTrack};
@@ -233,13 +233,27 @@ fn no_ffmpeg(options: &Record) -> String {
     format!("MP4 recording needs ffmpeg, but {} cannot be started", find_ffmpeg(&options.ffmpeg_path).display())
 }
 
+/// Chosen by comparing them on scrolling text in full HD: the picture is about as
+/// good with all three, the files of the last two are a third smaller, and
+/// encoding those takes twice the time. Faster presets of H.265 lose that gain.
+fn encoder(codec: VideoCodec) -> std::str::SplitWhitespace<'static> {
+    match codec {
+        VideoCodec::H264 => "-c:v libx264 -preset veryfast -crf 20",
+        // Apple's players only know it by this tag.
+        VideoCodec::H265 => "-c:v libx265 -preset veryfast -crf 26 -tag:v hvc1 -x265-params log-level=error",
+        VideoCodec::Vp9 => "-c:v libvpx-vp9 -deadline realtime -cpu-used 6 -row-mt 1 -tile-columns 2 -crf 32 -b:v 0",
+    }
+    .split_whitespace()
+}
+
 /// `last` tells whether `path` is the finished file.
 fn start_ffmpeg(rect: Rect, options: &Record, path: &Path, last: bool) -> Result<Child> {
     let mut command = ffmpeg_command(options);
     command
         .args(["-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba"])
         .args(["-video_size", &format!("{}x{}", rect.w, rect.h), "-framerate", &options.fps.to_string()])
-        .args(["-i", "-", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20"])
+        .args(["-i", "-", "-an"])
+        .args(encoder(options.codec))
         // Players expect 4:2:0, which needs even dimensions.
         .args(["-vf", "crop=trunc(iw/2)*2:trunc(ih/2)*2", "-pix_fmt", "yuv420p"])
         .args(if last { FAST_START } else { &[] })

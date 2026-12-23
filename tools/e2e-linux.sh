@@ -228,7 +228,17 @@ name = "Voice"
 action = "record"
 [workflows.record]
 format = "mp4"
+codec = "h265"
 fps = 15
+microphone = true
+[[workflows]]
+name = "Interrupted"
+action = "record"
+[workflows.record]
+format = "mp4"
+codec = "vp9"
+fps = 15
+system_sound = true
 microphone = true
 TOML
     # Speakers that nobody hears, and a microphone in a room with a tone of 1000 Hz.
@@ -249,6 +259,7 @@ TOML
     }
     hears() { [ "$(loudness "$1" "$2")" -gt -35 ]; }
     lacks() { [ "$(loudness "$1" "$2")" -lt -50 ]; }
+    codec() { ffprobe -v error -select_streams v -show_entries stream=codec_name -of csv=p=0 "$1"; }
     length() { ffprobe -v error -select_streams "$2" -show_entries stream=duration -of csv=p=0 "$1"; }
     about() { awk -v a="$1" -v b="$2" -v by="$3" 'BEGIN {exit !(a != "" && b != "" && a - b < by && b - a < by)}'; }
     start() { # start COMMAND..., returns once the recording runs
@@ -309,10 +320,11 @@ TOML
     until_true ready 2
     check "a workflow can record the microphone alone" hears "$clip" 1000
     check "nothing else is in it" lacks "$clip" 440
+    check "it can be H.265" test "$(codec "$clip")" = hevc
     pactl unload-module "$tone"
 
     # The sound server goes away: the video and the sound until then remain.
-    start record
+    start workflow Interrupted
     sleep 1.5
     pactl unload-module "$microphone"
     sleep 1.5
@@ -321,6 +333,7 @@ TOML
     until_true ready 3
     check "a device that goes away does not end the recording" hears "$clip" 1000
     check "the sound stays as long as the picture" about "$(length "$clip" v)" "$(length "$clip" a)" 0.15
+    check "it can be VP9" test "$(codec "$clip")" = vp9
     check "the loss is reported" grep -q "ERROR.*is saved, but a sound device went away" "$log"
     look sound-lost
     send workflow Voice

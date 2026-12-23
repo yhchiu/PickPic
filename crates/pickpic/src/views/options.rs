@@ -4,7 +4,7 @@ use super::field;
 use crate::app::{Command, Proxy};
 use crate::gui::DANGER;
 use egui::{vec2, RichText};
-use pickpic_core::config::{AfterCapture, Capture, Output, Record, RecordFormat, Settings};
+use pickpic_core::config::{AfterCapture, Capture, Output, Record, RecordFormat, Settings, VideoCodec};
 use pickpic_core::i18n::t;
 use pickpic_core::naming;
 use pickpic_core::output::{Chroma, Compression, Format};
@@ -97,6 +97,23 @@ pub fn record(ui: &mut egui::Ui, r: &mut Record) {
         }
     });
     if r.format == RecordFormat::Mp4 {
+        ui.horizontal(|ui| {
+            ui.label(t("Compression", "影片編碼"));
+            for (codec, name, hint) in [
+                (VideoCodec::H264, "H.264", t("Plays everywhere", "幾乎所有裝置都能播放")),
+                (VideoCodec::H265, "H.265", t("Smaller files, needs a faster computer", "檔案較小，需要較快的電腦")),
+                (
+                    VideoCodec::Vp9,
+                    "VP9",
+                    t(
+                        "Smaller files for browsers, needs a faster computer",
+                        "檔案較小，適合瀏覽器播放，需要較快的電腦",
+                    ),
+                ),
+            ] {
+                ui.selectable_value(&mut r.codec, codec, name).on_hover_text(hint);
+            }
+        });
         ui.horizontal(|ui| {
             ui.label(t("ffmpeg program", "ffmpeg 程式"));
             let hint = t("found automatically", "自動尋找");
