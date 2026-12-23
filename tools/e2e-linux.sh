@@ -7,7 +7,7 @@
 # "main" covers the whole program in English, "zh" the Chinese interface, the
 # light theme and MP4 recording, "edit" the tools of the editor and what can be done
 # while selecting, "flows" external programs and workflows, "sound" recordings with
-# sound.
+# sound, "text" reading text, which needs the models: run tools/fetch-models.sh first.
 set -u
 if [ -z "${PICKPIC_E2E_PART:-}" ]; then
     logs=$(mktemp -d)
@@ -17,13 +17,15 @@ if [ -z "${PICKPIC_E2E_PART:-}" ]; then
     run edit "$@" & edit=$!
     run flows "$@" & flows=$!
     run sound "$@" & sound=$!
+    run text "$@" & text=$!
     run main "$@"
     status=$?
     wait $zh || status=1
     wait $edit || status=1
     wait $flows || status=1
     wait $sound || status=1
-    for part in main zh edit flows sound; do
+    wait $text || status=1
+    for part in main zh edit flows sound text; do
         echo "--- $part"
         cat "$logs/$part"
     done
@@ -35,6 +37,7 @@ shots=${2:-}
 work=$(mktemp -d)
 export HOME=$work/home XDG_RUNTIME_DIR=$work/run LANG=C.UTF-8 PICKPIC_LOG=debug
 unset XDG_CONFIG_HOME XDG_DATA_HOME
+export PICKPIC_MODELS=${PICKPIC_MODELS:-$(realpath "$(dirname "$0")/..")/models}
 mkdir -p "$HOME/Pictures" "$XDG_RUNTIME_DIR" "$HOME/.config/pickpic"
 chmod 700 "$XDG_RUNTIME_DIR"
 cat > "$HOME/.config/pickpic/settings.toml" <<'TOML'
@@ -217,6 +220,98 @@ TOML
     look saving
     xdotool mousemove 232 304 click 1 sleep 0.5 mousemove 390 180 click 1 sleep 0.5
     look workflows
+    send quit
+    finish
+fi
+
+if [ "$PICKPIC_E2E_PART" = text ]; then
+    cat >> "$settings" <<'TOML'
+[[workflows]]
+name = "Read it"
+action = "region"
+[workflows.after_capture]
+save_file = true
+copy_image = true
+read_text = true
+TOML
+    font=$(fc-list | grep -i zenhei | head -1 | cut -d: -f1)
+    printf '選取區域時可以直接標註\n完成後照平常的設定存檔。\nError 404: Page not found' > "$work/expected"
+    convert -background '#202428' -fill '#E0E0E0' -font "$font" -pointsize 16 label:"$(cat "$work/expected")" \
+        -bordercolor '#202428' -border 12 "$work/words.png"
+    reads() { [ "$("$bin" read-text "$1")" = "$(cat "$work/expected")" ]; }
+    check "the text in a file is printed" reads "$work/words.png"
+    nothing_in() { [ -z "$("$bin" read-text "$1")" ]; }
+    check "a picture without text gives nothing" nothing_in "$work/root.png"
+    without_models() { PICKPIC_MODELS=/nowhere "$bin" read-text "$work/words.png" 2>&1 | grep -q 'folder “models”'; }
+    check "missing models are explained" without_models
+
+    convert "$work/root.png" "$work/words.png" -geometry +500+200 -composite "$work/page.png"
+    display -window root "$work/page.png"
+    size=$(identify -format '%w %h' "$work/words.png")
+    around() { drag 498 198 $((502 + ${size% *})) $((202 + ${size#* })); }
+    "$bin" --hidden & app=$!
+    pids+=("$app")
+    until_true test -S "$XDG_RUNTIME_DIR/pickpic.sock"
+    sleep 0.5
+    send read-text
+    until_true overlay_open
+    around
+    window() { xdotool search --name 'PickPic .*Text'; }
+    check "the text opens in a window" until_true window
+    copied() { [ "$(xclip -selection clipboard -o)" = "$(cat "$work/expected")" ]; }
+    check "the text is copied" until_true copied
+    text=$(window | tail -1)
+    xdotool windowmove "$text" 100 360 windowfocus "$text" sleep 0.6
+    look text
+    # Joined, changed and copied again.
+    xdotool mousemove 223 740 click 1 sleep 0.4 mousemove 400 400 click 1 sleep 0.2 key ctrl+End type ' OK'
+    sleep 0.3
+    look text-joined
+    xdotool mousemove 138 740 click 1
+    one_line='選取區域時可以直接標註完成後照平常的設定存檔。 Error 404: Page not found OK'
+    check "joined and changed text can be copied" until_true clipboard_is "$one_line"
+    xdotool key Escape
+    check "Escape closes the window" until_true sh -c '! xdotool search --name "PickPic .*Text"'
+
+    # After a capture, next to the usual steps.
+    send workflow "Read it"
+    until_true overlay_open
+    around
+    check "a workflow can read the text, too" until_true window
+    check "and still saves the picture" until_true test -s "$pictures/shot-1.png"
+    sleep 1.5
+    check "the picture stays in the clipboard" clipboard_offers image/png
+
+    # From the history. The picture there is the same.
+    xdotool windowfocus "$(window | tail -1)" key Escape
+    until_true sh -c '! xdotool search --name "PickPic .*Text"'
+    send show
+    until_true xdotool search --name '^PickPic$'
+    main=$(xdotool search --name '^PickPic$' | tail -1)
+    xdotool windowmove "$main" 150 60 windowfocus "$main" sleep 0.8 mousemove 232 184 click 1 sleep 0.8
+    xdotool mousemove 443 343 click 1 sleep 0.5
+    look text-history
+    xdotool mousemove 470 410 click 1
+    check "the text of an earlier picture can be read" until_true window
+    check "and is copied" until_true copied
+    check "nothing went wrong so far" sh -c 'kill -0 "$0" && ! grep "^ERROR.*pickpic" "$1"' \
+        "$app" "$HOME/.local/share/pickpic/pickpic.log"
+    send quit
+    gone() { ! kill -0 "$app"; }
+    until_true gone
+
+    sed -i 's/^show_text = .*/show_text = false/' "$settings"
+    "$bin" --hidden & app=$!
+    pids+=("$app")
+    until_true test -S "$XDG_RUNTIME_DIR/pickpic.sock"
+    sleep 0.5
+    send read-text
+    until_true overlay_open
+    around
+    check "without the window, the text is only copied" until_true copied
+    sleep 0.3
+    look text-toast
+    check "and no window opens" sh -c '! xdotool search --name "PickPic .*Text"'
     send quit
     finish
 fi

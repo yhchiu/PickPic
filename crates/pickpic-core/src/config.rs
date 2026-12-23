@@ -58,13 +58,14 @@ pub enum Action {
     Record,
     ColorPicker,
     ScanQr,
+    ReadText,
     PinRegion,
     /// Pauses or resumes the recording in progress.
     Pause,
 }
 
 impl Action {
-    pub const ALL: [Action; 11] = [
+    pub const ALL: [Action; 12] = [
         Action::Region,
         Action::Fullscreen,
         Action::Monitor,
@@ -74,6 +75,7 @@ impl Action {
         Action::Record,
         Action::ColorPicker,
         Action::ScanQr,
+        Action::ReadText,
         Action::PinRegion,
         Action::Pause,
     ];
@@ -95,6 +97,7 @@ impl Action {
             Action::Record => "record",
             Action::ColorPicker => "color-picker",
             Action::ScanQr => "scan-qr",
+            Action::ReadText => "read-text",
             Action::PinRegion => "pin-region",
             Action::Pause => "pause",
         }
@@ -115,6 +118,7 @@ impl Action {
             Action::Record => t("Screen recording", "螢幕錄影"),
             Action::ColorPicker => t("Color picker", "螢幕取色"),
             Action::ScanQr => t("Scan QR code", "掃描 QR Code"),
+            Action::ReadText => t("Read text (OCR)", "辨識文字"),
             Action::PinRegion => t("Pin region to screen", "將區域釘選在螢幕上"),
             Action::Pause => t("Pause or resume the recording", "暫停或繼續錄影"),
         }
@@ -132,6 +136,8 @@ pub struct General {
     /// Empty follows the system, otherwise as understood by
     /// [`Zone::parse`](crate::timezone::Zone::parse).
     pub timezone: String,
+    /// Shows text that was read in a window, rather than only copying it.
+    pub show_text: bool,
 }
 
 impl General {
@@ -148,6 +154,7 @@ impl Default for General {
             close_to_tray: true,
             start_hidden: false,
             timezone: String::new(),
+            show_text: true,
         }
     }
 }
@@ -224,6 +231,7 @@ pub struct AfterCapture {
     pub copy_path: bool,
     pub upload: bool,
     pub pin: bool,
+    pub read_text: bool,
     pub notify: bool,
     /// Names of the external programs to run on the saved file. They run in the
     /// order of [`Settings::programs`].
@@ -239,6 +247,7 @@ impl AfterCapture {
         copy_path: false,
         upload: false,
         pin: false,
+        read_text: false,
         notify: false,
         programs: Vec::new(),
     };
@@ -261,6 +270,7 @@ impl Default for AfterCapture {
             copy_path: false,
             upload: false,
             pin: false,
+            read_text: false,
             notify: true,
             programs: Vec::new(),
         }

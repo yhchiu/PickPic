@@ -3,6 +3,7 @@
 use crate::clipboard::Clipboard;
 use crate::gui::{Gui, View};
 use crate::hotkeys::Hotkeys;
+use crate::reading;
 use crate::recorder::{self, Control, Ending, Recording};
 use crate::select::beside;
 use crate::tasks::{self, Job, Meta, Payload, Saved, Uploading};
@@ -11,11 +12,13 @@ use crate::views::editor::Editor;
 use crate::views::main::Main;
 use crate::views::overlay::{hex, Choice, Overlay, Selection};
 use crate::views::small::{Bar, Edge, Pin, Toast};
+use crate::views::text::TextWindow;
 use anyhow::{ensure, Context as _, Result};
 use pickpic_core::annotate::Document;
 use pickpic_core::config::{Action, AfterCapture, Language, Paths, RecordFormat, Settings, Trigger, Workflow};
 use pickpic_core::history::{Entry, History};
 use pickpic_core::i18n::{self, t};
+use pickpic_core::ocr::Progress;
 use pickpic_core::output::{self, Format};
 use pickpic_core::upload::{self, Uploader};
 use pickpic_core::{naming, Rect, RgbaImage};
@@ -62,6 +65,9 @@ pub enum Command {
     /// Into the picture in this editor.
     Insert(WindowId, PathBuf),
     CopyFile(PathBuf),
+    ReadFile(PathBuf),
+    /// The window to show it in, if any, and whether to copy it.
+    TextRead(Option<WindowId>, bool, Result<String>),
     SaveAs(Arc<RgbaImage>, Meta),
     Upload(Payload, Option<i64>),
     Saved(Saved),
@@ -575,6 +581,7 @@ impl App {
                     self.show_toast(target, toast);
                 }
             },
+            Action::ReadText => self.read_text(target, Arc::new(image), true),
             _ if pin => self.pin(target, Arc::new(image), Some(rect)),
             _ => self.finish(target, Arc::new(image), meta, tasks),
         }
@@ -681,6 +688,11 @@ impl App {
         }
         if tasks.copy_image {
             self.shared.clipboard.set_image(image.clone());
+        }
+        if tasks.read_text {
+            // Not in the place of something else that should be copied.
+            let taken = tasks.copy_image || tasks.copy_path || tasks.upload;
+            self.read_text(target, image.clone(), !taken);
         }
         if tasks.save_file || tasks.upload {
             self.shared.settings.output.counter += 1;
@@ -817,6 +829,49 @@ impl App {
             attributes = attributes.with_position(PhysicalPosition::new(rect.x, rect.y));
         }
         self.open(target, attributes, Box::new(pin));
+    }
+
+    fn read_text(&mut self, target: &ActiveEventLoop, image: Arc<RgbaImage>, copy: bool) {
+        let progress = Arc::new(Progress::default());
+        let proxy = self.shared.proxy.clone();
+        if !self.shared.settings.general.show_text {
+            self.show_toast(target, Toast::new(t("Reading the text…", "辨識文字中…"), ""));
+            // There is no other way to get it.
+            return reading::start(image, progress, None, true, proxy);
+        }
+        let title = format!("PickPic — {}", t("Text", "文字"));
+        let size = LogicalSize::new(560.0, 380.0);
+        let attributes = self.attributes(&title, Style::Normal).with_inner_size(size);
+        let window = self.open(target, attributes, Box::new(TextWindow::new(progress.clone())));
+        reading::start(image, progress, window, copy, proxy);
+    }
+
+    fn text_read(&mut self, target: &ActiveEventLoop, window: Option<WindowId>, copy: bool, text: Result<String>) {
+        let gui = window.and_then(|id| self.windows.get_mut(&id));
+        if window.is_some() && gui.is_none() {
+            // Closed meanwhile, which means that it is not wanted any more.
+            return;
+        }
+        let found = text.as_ref().ok().filter(|text| copy && !text.is_empty());
+        if let Some(text) = found {
+            self.shared.clipboard.set_text(text);
+        }
+        if let Some(gui) = gui {
+            if let Err(e) = &text {
+                log::error!("{e:#}");
+            }
+            if let Some(view) = gui.view.as_any().downcast_mut::<TextWindow>() {
+                view.show(text, copy);
+            }
+            return gui.window.request_redraw();
+        }
+        match text {
+            Ok(text) if text.is_empty() => {
+                self.fail(target, t("No text was found in this picture", "圖片內找不到文字"));
+            }
+            Ok(text) => self.show_toast(target, Toast::new(t("Text copied", "已複製文字"), text)),
+            Err(e) => self.fail(target, format!("{e:#}")),
+        }
     }
 
     fn open_file(&mut self, target: &ActiveEventLoop, path: &Path) {
@@ -1025,6 +1080,11 @@ impl App {
                 }
                 Err(e) => self.fail(target, format!("{e:#}")),
             },
+            Command::ReadFile(path) => match read_image(&path) {
+                Ok(image) => self.read_text(target, Arc::new(image), true),
+                Err(e) => self.fail(target, format!("{e:#}")),
+            },
+            Command::TextRead(window, copy, text) => self.text_read(target, window, copy, text),
             Command::SaveAs(image, meta) => self.save_as(image, meta),
             Command::Upload(payload, entry) => {
                 let settings = self.shared.settings.clone();

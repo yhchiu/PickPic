@@ -36,8 +36,9 @@ const MULTIPLE: u32 = 32;
 const PIXEL: f32 = 0.2;
 const BOX: f32 = 0.45;
 const GROW: f32 = 1.4;
-/// Below this, what was read is rather an icon or a pattern.
-const SURE: f32 = 0.5;
+/// Below this, what was read is rather an icon or a pattern. Those reach 0.7, and
+/// text that is not blurred 0.84.
+const SURE: f32 = 0.7;
 const LINE_HEIGHT: u32 = 48;
 
 /// Tells how far a job is, and lets it be given up.
@@ -168,15 +169,18 @@ impl Reader {
             // Written from top to bottom.
             line = imageops::rotate270(&line);
         }
+        let room = line.width() / line.height();
         let width = (line.width() * LINE_HEIGHT).div_ceil(line.height()).max(8);
-        let line = imageops::resize(&line, width, LINE_HEIGHT, FilterType::Triangle);
+        let line = imageops::resize(&line, width, LINE_HEIGHT, FilterType::CatmullRom);
         let input = planes(&line, width.next_multiple_of(8).max(LINE_HEIGHT), LINE_HEIGHT, [0.5; 3], [0.5; 3]);
         let options = RunOptions::default().with_thread_pool(Some(pool.clone()));
         let output: Tensor<f32> = self.reader.run_one(ValueOrView::from(input.view()), Some(options))?.try_into()?;
         // Nothing comes first, and a space last.
         let choices = self.letters.len() + 2;
         ensure!(output.shape().last() == Some(&choices), "the letters do not belong to this model");
-        Ok(decode(&output.to_vec(), choices, &self.letters))
+        // The edge of a window is no "1", however sure the model is.
+        let fills = |text: &String| text.chars().count() * 3 >= room as usize;
+        Ok(decode(&output.to_vec(), choices, &self.letters).filter(fills))
     }
 }
 
@@ -402,5 +406,11 @@ mod tests {
         assert!(reader.read(&picture, &progress).unwrap().is_empty());
         let nothing = RgbaImage::from_pixel(1, 1, Rgba([0; 4]));
         assert!(reader.read(&nothing, &Progress::default()).unwrap().is_empty());
+        for upright in [true, false] {
+            let color =
+                |x, y| if (if upright { x } else { y }) < 300 { [32, 160, 64, 255] } else { [32, 64, 192, 255] };
+            let halves = RgbaImage::from_fn(600, 600, |x, y| Rgba(color(x, y)));
+            assert_eq!(reader.read(&halves, &Progress::default()).unwrap(), [], "an edge is no text");
+        }
     }
 }

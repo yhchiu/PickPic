@@ -1,10 +1,13 @@
 //! Reading the text in pictures, with the models that come with the program.
 
+use crate::app::{Command, Proxy};
 use anyhow::{Context as _, Result};
 use pickpic_core::i18n::t;
 use pickpic_core::ocr::{self, Progress, Reader};
 use pickpic_core::{output, RgbaImage};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use winit::window::WindowId;
 
 /// They lie beside the program, or where Debian keeps such files.
 fn models() -> Result<PathBuf> {
@@ -29,6 +32,14 @@ pub fn read(picture: &RgbaImage, progress: &Progress) -> Result<String> {
     let found = Reader::load(&models()?)?.read(picture, progress)?;
     log::debug!("read {} piece(s) of text in {} ms", found.len(), begun.elapsed().as_millis());
     Ok(ocr::compose(found))
+}
+
+/// Reads without waiting for it; answers with [`Command::TextRead`].
+pub fn start(picture: Arc<RgbaImage>, progress: Arc<Progress>, window: Option<WindowId>, copy: bool, proxy: Proxy) {
+    std::thread::spawn(move || {
+        let text = read(&picture, &progress);
+        let _ = proxy.send_event(Command::TextRead(window, copy, text));
+    });
 }
 
 /// Prints the text in a file.

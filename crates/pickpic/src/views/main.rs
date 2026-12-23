@@ -131,7 +131,7 @@ impl Main {
 
     fn capture(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         heading(ui, t("Capture", "擷取"));
-        let columns = 5;
+        let columns = 6;
         let gap = 10.0;
         let width = (ui.available_width() - gap * (columns - 1) as f32) / columns as f32;
         egui::Grid::new("actions").spacing(vec2(gap, gap)).show(ui, |ui| {
@@ -305,6 +305,10 @@ impl Main {
                     if let Some(path) = &path {
                         if ui.button(t("Upload", "上傳")).clicked() {
                             cx.shared.send(Command::Upload(Payload::File(path.clone()), Some(entry.time)));
+                            ui.close();
+                        }
+                        if Format::from_path(path).is_some() && ui.button(t("Read text", "辨識文字")).clicked() {
+                            cx.shared.send(Command::ReadFile(path.clone()));
                             ui.close();
                         }
                         if ui.button(t("Copy path", "複製路徑")).clicked() {
@@ -536,6 +540,10 @@ impl Main {
                 ));
             }
         });
+        card(ui, t("Reading text", "辨識文字"), |ui| {
+            let label = t("Show the text in a window, to check and change it", "顯示結果視窗，可檢查並修改");
+            ui.checkbox(&mut shared.settings.general.show_text, label);
+        });
         if ui.button(t("Quit PickPic", "結束 PickPic")).clicked() {
             shared.send(Command::Quit);
         }
@@ -606,6 +614,7 @@ fn short_label(action: Action) -> &'static str {
         Action::Scrolling => t("Scrolling", "捲動擷取"),
         Action::Record => t("Record", "螢幕錄影"),
         Action::ScanQr => t("QR code", "掃描 QR Code"),
+        Action::ReadText => t("Read text", "辨識文字"),
         Action::PinRegion => t("Pin region", "釘選區域"),
         other => other.label(),
     }
@@ -667,6 +676,11 @@ fn draw_action(painter: &egui::Painter, r: egui::Rect, action: Action, color: Co
             }
             painter.rect_filled(egui::Rect::from_min_size(at(0.62, 0.62), vec2(4.0, 4.0)), 0.0, color);
             painter.rect_filled(egui::Rect::from_min_size(at(0.8, 0.8), vec2(4.0, 4.0)), 0.0, color);
+        }
+        Action::ReadText => {
+            corners();
+            path(&[(0.3, 0.27), (0.7, 0.27)]);
+            path(&[(0.5, 0.27), (0.5, 0.78)]);
         }
         Action::PinRegion => {
             painter.circle_stroke(at(0.5, 0.3), r.height() * 0.28, line);

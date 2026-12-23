@@ -23,7 +23,7 @@ Usage:
                               it, the settings of the program apply
 Actions:
   region fullscreen monitor window last-region scrolling record
-  color-picker scan-qr pin-region
+  color-picker scan-qr read-text pin-region
 Areas:
   fullscreen (default), monitor, window, or X,Y,WIDTHxHEIGHT
 ";
@@ -69,7 +69,10 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli> {
             Cli::Message(format!("{first}\n{}", path.to_str().context("the path is not valid Unicode")?))
         }
         "workflow" => Cli::Message(format!("workflow\n{}", args.next().context("workflow needs a name")?)),
-        "read-text" => Cli::ReadText(args.next().context("read-text needs a file")?.into()),
+        "read-text" => match args.next() {
+            Some(file) => Cli::ReadText(file.into()),
+            None => Cli::Message(first),
+        },
         "capture" => return parse_capture(args),
         "show" | "folder" | "quit" => Cli::Message(first),
         id if Action::from_id(id).is_some() => Cli::Message(first),
@@ -128,6 +131,8 @@ mod tests {
         assert_eq!(run("--hidden").unwrap(), Cli::Start { hidden: true });
         assert_eq!(run("scan-qr").unwrap(), Cli::Message("scan-qr".into()));
         assert_eq!(run("pause").unwrap(), Cli::Message("pause".into()));
+        assert_eq!(run("read-text").unwrap(), Cli::Message("read-text".into()));
+        assert_eq!(run("read-text a.png").unwrap(), Cli::ReadText("a.png".into()));
         let named = parse(["workflow".to_owned(), "My docs".to_owned()]);
         assert_eq!(named.unwrap(), Cli::Message("workflow\nMy docs".into()));
         assert!(run("workflow").is_err());
