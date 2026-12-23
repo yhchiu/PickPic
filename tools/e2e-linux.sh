@@ -129,6 +129,8 @@ TOML
     check "main window opens without a command" until_true xdotool search --name '^PickPic$'
     sleep 1
     look main
+    xdotool mousemove 640 600 click --repeat 15 5 sleep 0.5
+    look recording-options
     send region
     until_true overlay_open
     xdotool mousemove 500 300

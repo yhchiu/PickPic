@@ -15,7 +15,7 @@
 - **擷取**：區域（可自動偵測視窗、有放大鏡）、全螢幕、目前螢幕、作用中視窗、重複上次區域、捲動長截圖，可設定延遲與是否包含游標
 - **編輯**：矩形、橢圓、直線、箭頭、手繪、螢光筆、文字、步驟編號、模糊、馬賽克、裁切，可復原與重做，標註加上後仍可移動與調整
 - **圖形與圖章**：29 種幾何圖形（多邊形、星形、箭號、對話框等，可設定填滿色並在裡面寫字）、35 種圖章（打勾、警告、手指、表情等）、可改字的文字章
-- **錄影**：GIF（內建），MP4（需要 [ffmpeg](https://ffmpeg.org/)）
+- **錄影**：GIF（內建），或 MP4（需要 [ffmpeg](#錄影)）。MP4 可錄下電腦播放的聲音與麥克風；可暫停、倒數，或錄滿指定時間自動停止
 - **擷取後動作**：存檔、複製圖片或路徑、開啟編輯器、釘選在螢幕上、上傳、通知
 - **工作流程**：每個工作流程有自己的快速鍵，擷取後動作、存檔位置、檔名、格式、錄影與上傳目的地都能各自設定
 - **外部程式**：存檔後自動交給其他程式處理，例如壓縮或加浮水印
@@ -30,7 +30,7 @@
 **Debian、Ubuntu**
 
 ```sh
-sudo apt install ./pickpic_0.3.0_amd64.deb
+sudo apt install ./pickpic_0.4.0_amd64.deb
 ```
 
 **Windows**：解壓縮 zip 後執行 `pickpic.exe`。設定與圖片預設放在同一個資料夾；刪除其中名為 `portable` 的檔案，就會改放在使用者設定檔。
@@ -68,6 +68,16 @@ sudo apt install ./pickpic_0.3.0_amd64.deb
 
 `$input` 是擷取的檔案，`$output` 是同資料夾的新檔案，後續的複製路徑與上傳會改用它。含空白的參數請用雙引號包住，檔名則不需要。任何一個程式失敗就會停止並通知，檔案會保留，也不會上傳。
 
+### 錄影
+
+選擇「螢幕錄影」並框選範圍後開始。旁邊的控制列可以暫停、停止或捨棄，再按一次錄影快速鍵也會停止。錄全螢幕時控制列會入鏡，建議先到「快速鍵」頁設定「暫停或繼續錄影」的按鍵。
+
+- **聲音**（僅 MP4）：可分別勾選「電腦播放的聲音」與「麥克風」，使用系統的預設裝置。控制列的橫條顯示目前音量，沒有起伏就表示沒錄到。Linux 需要 PulseAudio 或 PipeWire（套件 `libpulse0`，多數桌面環境已內建）。
+- **暫停**的時間不會留在影片裡。
+- **影片編碼**：H.264 幾乎到處都能播放；H.265 與 VP9 的檔案約小三分之一，但需要較快的電腦。
+
+MP4 需要 ffmpeg：Debian 與 Ubuntu 請執行 `sudo apt install ffmpeg`；Windows 可下載 [gyan.dev 的 essentials 版](https://www.gyan.dev/ffmpeg/builds/)，把 `ffmpeg.exe` 放到 `pickpic.exe` 旁邊。這個版本以 Windows 10 為準，在 Windows 7 上至少要先安裝通用 C 執行階段更新（KB2999226），而且不保證能用。
+
 ### 捲動長截圖
 
 用來擷取瀏覽器長頁面、聊天紀錄等超出畫面的內容。選擇「捲動擷取」後，點一下視窗或拖曳選出會捲動的部分，按 `Enter`，程式就會自動往下捲並接成一張圖，到底時自動完成。
@@ -83,6 +93,7 @@ sudo apt install ./pickpic_0.3.0_amd64.deb
 pickpic region                  # 還有 fullscreen monitor window last-region scrolling
                                 # record color-picker scan-qr pin-region
 pickpic workflow "文件截圖"      # 執行工作流程
+pickpic pause                   # 暫停或繼續錄影
 pickpic open 圖片.png            # 用編輯器開啟
 pickpic capture -o 圖片.png      # 不開介面直接擷取，適合寫腳本
 pickpic capture -o 圖片.jpg --quality 80
@@ -117,7 +128,7 @@ tools/package.sh                # 產生 dist/ 下的安裝檔
 | 瀏覽器長頁面（Chromium、Firefox） | `docker run --rm --init --shm-size 512m -v "$PWD:/work" pickpic-browser tools/e2e-browser.sh target/linux/release/pickpic` |
 | Windows 測試（Wine 模擬 Windows 7） | `docker run --rm --init -v "$PWD:/work" pickpic-windows tools/smoke-windows.sh 執行檔` |
 | Windows 7 相容性 | `python3 tools/check_win7_imports.py 執行檔`（封裝時也會自動執行） |
-| `.deb` 在乾淨的 Debian 上安裝 | `tools/test-deb.sh dist/pickpic_0.3.0_amd64.deb debian:buster-slim` |
+| `.deb` 在乾淨的 Debian 上安裝 | `tools/test-deb.sh dist/pickpic_0.4.0_amd64.deb debian:buster-slim` |
 
 程式分成三個套件：`pickpic-core`（與平台無關的邏輯）、`pickpic-platform`（作業系統介面）、`pickpic`（介面與程式本體）。設計決策記錄在 [docs/adr](docs/adr)。
 

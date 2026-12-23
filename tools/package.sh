@@ -46,10 +46,11 @@ Priority: optional
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Depends: libc6 (>= 2.28), libgcc1 | libgcc-s1, libwayland-client0, libx11-6, libx11-xcb1, libxcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0
 Recommends: xdg-desktop-portal, xdg-desktop-portal-gtk | xdg-desktop-portal-backend, fonts-noto-cjk | fonts-wqy-zenhei
-Suggests: ffmpeg, grim, zenity
+Suggests: ffmpeg, grim, libpulse0, zenity
 Description: Screen capture, annotation, recording and sharing
  Captures regions, windows and scrolling content, annotates the result and
- saves, copies or uploads it. Records the screen as GIF or, with ffmpeg, MP4.
+ saves, copies or uploads it. Records the screen as GIF or, with ffmpeg, as MP4
+ with sound.
 CONTROL
     # Built inside the image so that Debian 10's dpkg can read the result.
     docker run --rm -v "$PWD:/work" pickpic-linux \
