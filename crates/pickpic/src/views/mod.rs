@@ -1,5 +1,6 @@
 //! The windows of the application.
 
+pub mod annotator;
 pub mod editor;
 pub mod main;
 pub mod options;
