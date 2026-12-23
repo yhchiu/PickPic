@@ -1,11 +1,12 @@
 //! What happens to a finished capture: saving and uploading, off the main thread.
 
 use crate::app::{Command, Proxy};
+use crate::recorder::Recording;
 use anyhow::{anyhow, Context as _, Result};
 use pickpic_core::config::{AfterCapture, Paths, Settings, Workflow};
 use pickpic_core::i18n::t;
 use pickpic_core::upload::{Uploaded, Uploader};
-use pickpic_core::{naming, output, program, Rect, RgbaImage};
+use pickpic_core::{naming, output, program, RgbaImage};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -76,12 +77,16 @@ pub fn save(job: Job, settings: &Settings, paths: &Paths, proxy: Proxy) {
 }
 
 /// Hands a finished recording to the external programs; answers with
-/// [`Command::RecordingReady`].
-pub fn process_recording(path: PathBuf, rect: Rect, meta: Meta, settings: &Settings, proxy: Proxy) {
+/// [`Command::RecordingReady`]. One that is not as it should be is only kept.
+pub fn process_recording(recording: Recording, meta: Meta, settings: &Settings, proxy: Proxy) {
     let settings = settings.clone();
     std::thread::spawn(move || {
-        let (path, result) = run_programs(path, &settings.after_capture, &settings);
-        let failure = result.err().map(|e| format!("{e:#}"));
+        let Recording { mut path, rect, mut failure } = recording;
+        if failure.is_none() {
+            let result;
+            (path, result) = run_programs(path, &settings.after_capture, &settings);
+            failure = result.err().map(|e| format!("{e:#}"));
+        }
         let _ = proxy.send_event(Command::RecordingReady(path, rect, meta, failure));
     });
 }

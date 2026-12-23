@@ -87,6 +87,15 @@ pub fn record(ui: &mut egui::Ui, r: &mut Record) {
         ui.add(egui::DragValue::new(&mut r.limit_seconds).range(0..=86400));
         ui.label(t("seconds (0: no limit)", "秒後自動停止（0 為不限）"));
     });
+    ui.horizontal(|ui| {
+        ui.label(t("Sound", "聲音"));
+        if r.format == RecordFormat::Gif {
+            ui.weak(t("GIF files have none; choose MP4 to record it", "GIF 沒有聲音，請改用 MP4"));
+        } else {
+            ui.checkbox(&mut r.system_sound, t("What the computer plays", "電腦播放的聲音"));
+            ui.checkbox(&mut r.microphone, t("Microphone", "麥克風"));
+        }
+    });
     if r.format == RecordFormat::Mp4 {
         ui.horizontal(|ui| {
             ui.label(t("ffmpeg program", "ffmpeg 程式"));

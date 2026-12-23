@@ -4,7 +4,7 @@ use super::{fit, FULL};
 use crate::app::Command;
 use crate::gui::{Cx, View, ACCENT, DANGER};
 use crate::recorder::Control;
-use egui::{vec2, Color32, PointerButton, Sense, Stroke, StrokeKind};
+use egui::{pos2, vec2, Color32, PointerButton, Sense, Stroke, StrokeKind};
 use pickpic_core::i18n::t;
 use pickpic_core::RgbaImage;
 use std::path::PathBuf;
@@ -195,6 +195,18 @@ impl View for Bar {
                     ui.monospace(minutes(seconds));
                     if self.limit > 0 {
                         ui.weak(format!("/ {}", minutes(self.limit as u64)));
+                    }
+                    let levels: Vec<f32> = self.control.levels().into_iter().flatten().collect();
+                    if !levels.is_empty() {
+                        let (place, _) = ui.allocate_exact_size(vec2(36.0, 12.0), Sense::hover());
+                        let first = place.center().y - 4.0 * (levels.len() - 1) as f32;
+                        for (i, level) in levels.into_iter().enumerate() {
+                            let center = pos2(place.center().x, first + 8.0 * i as f32);
+                            let bar = egui::Rect::from_center_size(center, vec2(place.width(), 4.0));
+                            ui.painter().rect_filled(bar, 1.0, ui.visuals().widgets.inactive.bg_fill);
+                            let right = egui::lerp(bar.left()..=bar.right(), level);
+                            ui.painter().rect_filled(bar.with_max_x(right), 1.0, ACCENT);
+                        }
                     }
                     if paused {
                         ui.label(t("Paused", "已暫停"));

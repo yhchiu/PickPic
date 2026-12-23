@@ -25,3 +25,8 @@ WORKDIR /work
 RUN apt-get update && apt-get install -y --no-install-recommends \
       xclip libxi6 libxi6:i386 libxcursor1 libxcursor1:i386 \
  && rm -rf /var/lib/apt/lists/*
+
+# Recordings with sound: Wine passes its sound devices through to PulseAudio.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      pulseaudio pulseaudio-utils libpulse0:i386 \
+ && rm -rf /var/lib/apt/lists/*

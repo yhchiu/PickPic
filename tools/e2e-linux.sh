@@ -5,7 +5,8 @@
 #   tools/e2e-linux.sh BINARY [SCREENSHOT_DIR]
 # The parts run side by side, each with its own display and home directory:
 # "main" covers the whole program in English, "zh" the Chinese interface, the
-# light theme and MP4 recording, "flows" external programs and workflows.
+# light theme and MP4 recording, "flows" external programs and workflows, "sound"
+# recordings with sound.
 set -u
 if [ -z "${PICKPIC_E2E_PART:-}" ]; then
     logs=$(mktemp -d)
@@ -13,11 +14,13 @@ if [ -z "${PICKPIC_E2E_PART:-}" ]; then
     run() { PICKPIC_E2E_PART=$1 "$(dirname "$0")/with-xvfb.sh" dbus-run-session -- "$0" "$2" "${3:-}" > "$logs/$1" 2>&1; }
     run zh "$@" & zh=$!
     run flows "$@" & flows=$!
+    run sound "$@" & sound=$!
     run main "$@"
     status=$?
     wait $zh || status=1
     wait $flows || status=1
-    for part in main zh flows; do
+    wait $sound || status=1
+    for part in main zh flows sound; do
         echo "--- $part"
         cat "$logs/$part"
     done
@@ -209,6 +212,125 @@ TOML
     look saving
     xdotool mousemove 232 304 click 1 sleep 0.5 mousemove 390 180 click 1 sleep 0.5
     look workflows
+    send quit
+    finish
+fi
+
+if [ "$PICKPIC_E2E_PART" = sound ]; then
+    cat >> "$settings" <<'TOML'
+[record]
+format = "mp4"
+fps = 15
+system_sound = true
+microphone = true
+[[workflows]]
+name = "Voice"
+action = "record"
+[workflows.record]
+format = "mp4"
+fps = 15
+microphone = true
+TOML
+    # Speakers that nobody hears, and a microphone in a room with a tone of 1000 Hz.
+    pulseaudio -n --daemonize=no --exit-idle-time=-1 -L module-native-protocol-unix \
+        -L "module-null-sink sink_name=speakers" -L "module-null-sink sink_name=room" 2>/dev/null & server=$!
+    pids+=("$server")
+    until_true pactl info
+    play() { pactl load-module module-sine sink="${2:-speakers}" frequency="$1"; }
+    play 1000 room > /dev/null
+    microphone=$(pactl load-module module-remap-source source_name=voice master=room.monitor)
+    pactl set-default-source voice
+    pactl set-default-sink speakers
+
+    only() { echo "bandpass=f=$1:width_type=h:w=60,bandpass=f=$1:width_type=h:w=60"; }
+    loudness() { # loudness FILE HERTZ, in dB
+        ffmpeg -hide_banner -i "$1" -vn -af "$(only "$2"),volumedetect" -f null - 2>&1 |
+            sed -n 's/.*mean_volume: \(-*[0-9]*\).*/\1/p'
+    }
+    hears() { [ "$(loudness "$1" "$2")" -gt -35 ]; }
+    lacks() { [ "$(loudness "$1" "$2")" -lt -50 ]; }
+    length() { ffprobe -v error -select_streams "$2" -show_entries stream=duration -of csv=p=0 "$1"; }
+    about() { awk -v a="$1" -v b="$2" -v by="$3" 'BEGIN {exit !(a != "" && b != "" && a - b < by && b - a < by)}'; }
+    start() { # start COMMAND..., returns once the recording runs
+        local before
+        before=$(grep -c "video recording started" "$log")
+        send "$@"
+        until_true overlay_open
+        drag 300 300 499 419
+        xdotool key Return
+        begun() { [ "$(grep -c "video recording started" "$log")" -gt "$before" ]; }
+        until_true begun
+    }
+    log=$HOME/.local/share/pickpic/pickpic.log
+    "$bin" --hidden & app=$!
+    pids+=("$app")
+    until_true test -S "$XDG_RUNTIME_DIR/pickpic.sock"
+    sleep 0.5
+
+    start record
+    sleep 1.5
+    send pause
+    tone=$(play 2000)
+    sleep 1.5
+    pactl unload-module "$tone"
+    sleep 0.3
+    send pause
+    sleep 1
+    # The picture and the sound change at the same time.
+    xsetroot -solid '#C02020'
+    tone=$(play 440)
+    sleep 1.5
+    look sound
+    pactl unload-module "$tone"
+    sleep 0.5
+    send record
+    clip=$pictures/shot-1.mp4
+    check "recording with sound is saved" until_true sh -c "grep -q 'recording ready' '$log'"
+    video=$(length "$clip" v) sound=$(length "$clip" a)
+    echo "      video: $video s, sound: $sound s"
+    check "sound is as long as the picture" about "$video" "$sound" 0.15
+    echo "      440 Hz: $(loudness "$clip" 440) dB, 1000 Hz: $(loudness "$clip" 1000) dB, 2000 Hz: $(loudness "$clip" 2000) dB"
+    check "what the computer plays is recorded" hears "$clip" 440
+    check "the microphone is recorded" hears "$clip" 1000
+    check "sound from the pause is left out" lacks "$clip" 2000
+    seen=$(ffmpeg -v error -i "$clip" -vf scale=8:8 -f rawvideo -pix_fmt rgb24 - | od -An -v -t u1 -w192 |
+        awk '$1 > 150 && $2 < 90 {print (NR - 1) / 15; exit}')
+    heard=$(ffmpeg -hide_banner -i "$clip" -vn -af "$(only 440),silencedetect=n=-30dB:d=0.3" -f null - 2>&1 |
+        sed -n 's/.*silence_end: \([0-9.]*\).*/\1/p' | head -1)
+    echo "      seen at $seen s, heard at $heard s"
+    check "sound and picture are in step after a pause" about "$seen" "$heard" 0.2
+
+    tone=$(play 440)
+    start workflow Voice
+    sleep 1.5
+    send record
+    clip=$pictures/shot-2.mp4
+    ready() { [ "$(grep -c 'recording ready' "$log")" = "$1" ]; }
+    until_true ready 2
+    check "a workflow can record the microphone alone" hears "$clip" 1000
+    check "nothing else is in it" lacks "$clip" 440
+    pactl unload-module "$tone"
+
+    # The sound server goes away: the video and the sound until then remain.
+    start record
+    sleep 1.5
+    pactl unload-module "$microphone"
+    sleep 1.5
+    send record
+    clip=$pictures/shot-3.mp4
+    until_true ready 3
+    check "a device that goes away does not end the recording" hears "$clip" 1000
+    check "the sound stays as long as the picture" about "$(length "$clip" v)" "$(length "$clip" a)" 0.15
+    check "the loss is reported" grep -q "ERROR.*is saved, but a sound device went away" "$log"
+    look sound-lost
+    send workflow Voice
+    until_true overlay_open
+    drag 300 300 499 419
+    xdotool key Return
+    check "a missing microphone is reported" until_true grep -q "ERROR.*Cannot record the microphone: no microphone" "$log"
+    check "the controls close again" until_true recorder_windows_are 0
+    check "nothing else is left behind" test "$(ls "$pictures" | tr '\n' ' ')" = "shot-1.mp4 shot-2.mp4 shot-3.mp4 "
+    sed -i '/sound device\|no microphone\|sound: /d' "$log"
     send quit
     finish
 fi

@@ -3,7 +3,7 @@
 use crate::clipboard::Clipboard;
 use crate::gui::{Gui, View};
 use crate::hotkeys::Hotkeys;
-use crate::recorder::{self, Control, Ending};
+use crate::recorder::{self, Control, Ending, Recording};
 use crate::select::beside;
 use crate::tasks::{self, Job, Meta, Payload, Saved, Uploading};
 use crate::tray::Tray;
@@ -48,8 +48,9 @@ pub enum Command {
     Captured(Action, Result<Box<Desktop>>),
     Selected(Option<Rect>),
     RedrawOverlays(WindowId),
-    Recorded(Result<Option<(PathBuf, Rect)>>),
+    Recorded(Result<Option<Recording>>),
     /// After the external programs, with the reason if one failed.
+    /// The last is what went wrong, if anything did.
     RecordingReady(PathBuf, Rect, Meta, Option<String>),
     Scrolled(Result<Option<(RgbaImage, Ending)>>),
 
@@ -757,6 +758,7 @@ impl App {
         meta: Meta,
         failure: Option<String>,
     ) {
+        log::debug!("recording ready: {}", path.display());
         let entry = Entry { path: Some(path.clone()), width: rect.w, height: rect.h, ..Entry::default() };
         let entry = self.remember(entry);
         let settings = self.shared.settings.with(meta.workflow.as_deref());
@@ -944,9 +946,9 @@ impl App {
             Command::Recorded(result) => {
                 self.end_job(target);
                 match result {
-                    Ok(Some((path, rect))) => {
+                    Ok(Some(recording)) => {
                         let settings = self.active_settings();
-                        tasks::process_recording(path, rect, self.meta(None), &settings, self.shared.proxy.clone());
+                        tasks::process_recording(recording, self.meta(None), &settings, self.shared.proxy.clone());
                     }
                     Ok(None) => {}
                     Err(e) => self.fail(target, format!("{e:#}")),

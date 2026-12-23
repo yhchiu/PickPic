@@ -13,6 +13,7 @@ pub mod output;
 pub mod program;
 pub mod qr;
 pub mod record;
+pub mod sound;
 pub mod stitch;
 pub mod text;
 pub mod timezone;

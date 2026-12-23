@@ -13,7 +13,7 @@ mod windows;
 use windows as imp;
 
 pub use imp::{
-    attach_console, autostart, ipc_listen, ipc_send, locale, notify, session, set_autostart, user_dirs, Screen,
+    attach_console, autostart, ipc_listen, ipc_send, locale, notify, session, set_autostart, user_dirs, Screen, Sound,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,6 +22,14 @@ pub enum Session {
     X11,
     /// Clients cannot place windows, read the screen freely or inject input.
     Wayland,
+}
+
+/// What a recording can listen to; always the device chosen in the system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SoundSource {
+    /// Everything that is played.
+    System,
+    Microphone,
 }
 
 /// A monitor in desktop pixels, the coordinate system of [`Desktop::image`].

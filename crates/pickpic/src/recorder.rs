@@ -4,15 +4,18 @@ use crate::app::{Command, Proxy};
 use anyhow::{bail, ensure, Context as _, Result};
 use pickpic_core::clock::Clock;
 use pickpic_core::config::{Capture, Record, RecordFormat};
+use pickpic_core::i18n::t;
 use pickpic_core::record::GifRecorder;
+use pickpic_core::sound::{level, SoundFormat, SoundTrack};
 use pickpic_core::stitch::{Frame, Motion, Step, Stitcher};
 use pickpic_core::{Rect, RgbaImage};
-use pickpic_platform::Screen;
+use pickpic_platform::{Screen, Sound, SoundSource};
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -37,6 +40,9 @@ struct Progress {
     /// The pointer has left the region of a scrolling capture.
     away: AtomicBool,
     rows: AtomicU32,
+    /// Loudness of the system and the microphone in percent, plus one; 0 if it
+    /// is not recorded.
+    levels: [AtomicU8; 2],
 }
 
 impl Control {
@@ -143,10 +149,24 @@ impl Control {
         }
     }
 
+    /// How loud the sounds being recorded are, from 0 to 1.
+    pub fn levels(&self) -> [Option<f32>; 2] {
+        let level = |level: &AtomicU8| level.load(Ordering::Relaxed).checked_sub(1).map(|v| v as f32 / 100.0);
+        self.0.levels.each_ref().map(level)
+    }
+
     /// Height of the scrolling capture so far.
     pub fn rows(&self) -> u32 {
         self.0.rows.load(Ordering::Relaxed)
     }
+}
+
+/// A finished file.
+pub struct Recording {
+    pub path: PathBuf,
+    pub rect: Rect,
+    /// What is missing, if anything is.
+    pub failure: Option<String>,
 }
 
 /// Records until stopped; answers with [`Command::Recorded`].
@@ -154,16 +174,20 @@ pub fn record(rect: Rect, options: Record, file: (File, PathBuf), control: Contr
     std::thread::spawn(move || {
         let (file, path) = file;
         let result = match options.format {
-            RecordFormat::Gif => record_gif(rect, &options, file, &control),
+            RecordFormat::Gif => record_gif(rect, &options, file, &control).map(|()| None),
             RecordFormat::Mp4 => {
                 drop(file);
                 record_mp4(rect, &options, &path, &control)
             }
         };
-        if result.is_err() || control.discarded() {
+        if result.is_err() {
+            // Ends what still listens.
+            control.discard();
+        }
+        if control.discarded() {
             let _ = std::fs::remove_file(&path);
         }
-        let outcome = result.map(|()| (!control.discarded()).then_some((path, rect)));
+        let outcome = result.map(|failure| (!control.discarded()).then_some(Recording { path, rect, failure }));
         let _ = proxy.send_event(Command::Recorded(outcome));
     });
 }
@@ -209,14 +233,17 @@ fn no_ffmpeg(options: &Record) -> String {
     format!("MP4 recording needs ffmpeg, but {} cannot be started", find_ffmpeg(&options.ffmpeg_path).display())
 }
 
-fn start_ffmpeg(rect: Rect, options: &Record, path: &Path) -> Result<Child> {
+/// `last` tells whether `path` is the finished file.
+fn start_ffmpeg(rect: Rect, options: &Record, path: &Path, last: bool) -> Result<Child> {
     let mut command = ffmpeg_command(options);
     command
         .args(["-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba"])
         .args(["-video_size", &format!("{}x{}", rect.w, rect.h), "-framerate", &options.fps.to_string()])
         .args(["-i", "-", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20"])
         // Players expect 4:2:0, which needs even dimensions.
-        .args(["-vf", "crop=trunc(iw/2)*2:trunc(ih/2)*2", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-y"])
+        .args(["-vf", "crop=trunc(iw/2)*2:trunc(ih/2)*2", "-pix_fmt", "yuv420p"])
+        .args(if last { FAST_START } else { &[] })
+        .args(["-f", "mp4", "-y"])
         .arg(path)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -224,14 +251,30 @@ fn start_ffmpeg(rect: Rect, options: &Record, path: &Path) -> Result<Child> {
     command.spawn().with_context(|| no_ffmpeg(options))
 }
 
-fn record_mp4(rect: Rect, options: &Record, path: &Path, control: &Control) -> Result<()> {
+/// Puts the table of contents first, so that players on the web can begin before
+/// they have the whole file.
+const FAST_START: &[&str] = &["-movflags", "+faststart"];
+
+/// Returns what is missing from the file, if anything is.
+fn record_mp4(rect: Rect, options: &Record, path: &Path, control: &Control) -> Result<Option<String>> {
     ensure!(rect.w >= 2 && rect.h >= 2, "the region is too small for a video");
     let screen = Screen::open()?;
     // Loading ffmpeg from a slow disk can take seconds. Do that before the
     // recording starts, or its beginning would be lost.
     ffmpeg_command(options).arg("-version").stdout(Stdio::null()).status().with_context(|| no_ffmpeg(options))?;
+    let mut sounds = Vec::new();
+    for (source, wanted) in [(SoundSource::System, options.system_sound), (SoundSource::Microphone, options.microphone)]
+    {
+        if wanted {
+            sounds.push(Listener::start(source, path, control)?);
+        }
+    }
+    // Sound cannot be added while ffmpeg reads the pictures from its input, so
+    // that happens afterwards; it takes little time, as the video stays as it is.
+    let silent = Temporary(path.with_extension("video.tmp"));
+    let target = if sounds.is_empty() { path } else { &silent.0 };
     control.count_down(options.countdown_seconds);
-    let mut ffmpeg = start_ffmpeg(rect, options, path)?;
+    let mut ffmpeg = start_ffmpeg(rect, options, target, sounds.is_empty())?;
     let mut input = ffmpeg.stdin.take().context("no pipe to ffmpeg")?;
     let fed = feed_video(&screen, rect, options, &mut input, control);
     drop(input);
@@ -239,7 +282,134 @@ fn record_mp4(rect: Rect, options: &Record, path: &Path, control: &Control) -> R
     if !output.status.success() {
         bail!("ffmpeg failed: {}", String::from_utf8_lossy(&output.stderr).trim());
     }
-    fed
+    fed?;
+    if sounds.is_empty() || control.discarded() {
+        return Ok(None);
+    }
+    let result = sounds.into_iter().map(Listener::finish).collect::<Result<Vec<_>>>().and_then(|heard| {
+        add_sound(options, &silent.0, &heard, path)?;
+        Ok(heard.into_iter().find_map(|heard| heard.failure))
+    });
+    result.or_else(|e| {
+        // Better a video without sound than none.
+        std::fs::rename(&silent.0, path)?;
+        Ok(Some(format!("{}: {e:#}", t("The video was saved without sound", "影片已儲存，但沒有聲音"))))
+    })
+}
+
+fn add_sound(options: &Record, video: &Path, sounds: &[Heard], path: &Path) -> Result<()> {
+    let mut command = ffmpeg_command(options);
+    command.args(["-hide_banner", "-loglevel", "error", "-i"]).arg(video);
+    for sound in sounds {
+        let SoundFormat { rate, channels } = sound.format;
+        command.args(["-f", "s16le", "-ar", &rate.to_string(), "-ac", &channels.to_string(), "-i"]).arg(&sound.file.0);
+    }
+    if sounds.len() > 1 {
+        // The mixer halves both to be safe, which would make them too quiet.
+        command.args(["-filter_complex", "[1:a][2:a]amix=inputs=2:duration=longest,volume=2[sound]"]);
+        command.args(["-map", "0:v", "-map", "[sound]"]);
+    } else {
+        command.args(["-map", "0:v", "-map", "1:a"]);
+    }
+    command.args(["-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2"]);
+    command.args(FAST_START).args(["-f", "mp4", "-y"]).arg(path).stdin(Stdio::null());
+    let output = command.output().with_context(|| no_ffmpeg(options))?;
+    ensure!(output.status.success(), "ffmpeg failed: {}", String::from_utf8_lossy(&output.stderr).trim());
+    Ok(())
+}
+
+/// A file that is only needed for a while.
+struct Temporary(PathBuf);
+
+impl Drop for Temporary {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Records one sound while the pictures are taken.
+struct Listener(std::thread::JoinHandle<Result<Heard>>);
+
+struct Heard {
+    file: Temporary,
+    format: SoundFormat,
+    failure: Option<String>,
+}
+
+impl Listener {
+    /// Returns once the device is ready. What it hears goes to a file beside
+    /// `path`, where there has to be room for the recording anyway.
+    fn start(source: SoundSource, path: &Path, control: &Control) -> Result<Self> {
+        let (index, extension, what) = match source {
+            SoundSource::System => {
+                (0, "system.tmp", t("Cannot record what the computer plays", "無法錄製電腦播放的聲音"))
+            }
+            SoundSource::Microphone => (1, "microphone.tmp", t("Cannot record the microphone", "無法錄製麥克風")),
+        };
+        let file = Temporary(path.with_extension(extension));
+        let control = control.clone();
+        let (ready, opened) = mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            let sound = match open_sound(source) {
+                Ok(sound) => sound,
+                Err(e) => {
+                    let _ = ready.send(Err(e));
+                    bail!("not opened");
+                }
+            };
+            let _ = ready.send(Ok(()));
+            listen(sound, source, file, &control.0.levels[index], &control)
+        });
+        opened.recv().context("the thread ended").flatten().context(what)?;
+        Ok(Self(thread))
+    }
+
+    fn finish(self) -> Result<Heard> {
+        self.0.join().unwrap_or_else(|_| bail!("the thread that records the sound failed"))
+    }
+}
+
+/// Wireless microphones take a moment before they send anything, and what is said
+/// meanwhile would be lost. Speakers may be silent for as long as they like.
+fn open_sound(source: SoundSource) -> Result<Sound> {
+    let mut sound = Sound::open(source)?;
+    if source == SoundSource::Microphone {
+        let (begun, mut samples) = (Instant::now(), Vec::new());
+        while samples.is_empty() && begun.elapsed() < Duration::from_secs(2) {
+            std::thread::sleep(Duration::from_millis(15));
+            sound.read(&mut samples)?;
+        }
+        log::debug!("the microphone took {} ms", begun.elapsed().as_millis());
+    }
+    Ok(sound)
+}
+
+fn listen(sound: Sound, source: SoundSource, file: Temporary, shown: &AtomicU8, control: &Control) -> Result<Heard> {
+    let format = sound.format();
+    let mut track = SoundTrack::new(BufWriter::new(File::create(&file.0)?), format);
+    let (mut sound, mut samples, mut tried) = (Some(sound), Vec::new(), Instant::now());
+    while control.running() {
+        samples.clear();
+        if let Some(Err(e)) = sound.as_mut().map(|sound| sound.read(&mut samples)) {
+            log::warn!("{source:?} sound: {e:#}");
+            sound = None;
+        }
+        if control.preparing() || control.paused() {
+            track.cut();
+        } else {
+            track.push(&samples, control.elapsed())?;
+        }
+        shown.store(1 + (level(&samples) * 100.0) as u8, Ordering::Relaxed);
+        // Headphones may be plugged out, and in again.
+        if sound.is_none() && tried.elapsed() > Duration::from_secs(1) {
+            sound = Sound::open(source).ok().filter(|sound| sound.format() == format);
+            tried = Instant::now();
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    track.finish(control.elapsed())?;
+    let lost = t("The recording is saved, but a sound device went away meanwhile", "錄影已儲存，但途中有音訊裝置中斷");
+    Ok(Heard { file, format, failure: sound.is_none().then(|| lost.to_owned()) })
 }
 
 fn feed_video(screen: &Screen, rect: Rect, options: &Record, input: &mut impl Write, control: &Control) -> Result<()> {
@@ -503,7 +673,7 @@ mod tests {
     #[test]
     fn a_missing_ffmpeg_is_explained() {
         let options = Record { ffmpeg_path: "/nonexistent/ffmpeg".into(), ..Record::default() };
-        let error = start_ffmpeg(Rect::new(0, 0, 10, 10), &options, Path::new("x.mp4")).unwrap_err();
+        let error = start_ffmpeg(Rect::new(0, 0, 10, 10), &options, Path::new("x.mp4"), true).unwrap_err();
         assert!(format!("{error:#}").contains("MP4 recording needs ffmpeg"));
     }
 }

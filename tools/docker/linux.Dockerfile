@@ -31,3 +31,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends xterm \
 # MP4 recording is tested with the ffmpeg version Debian 10 users have.
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
  && rm -rf /var/lib/apt/lists/*
+
+# Recordings with sound: a sound server whose devices play and hear test tones.
+RUN apt-get update && apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils \
+ && rm -rf /var/lib/apt/lists/*

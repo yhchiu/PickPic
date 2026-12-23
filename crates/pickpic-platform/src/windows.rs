@@ -1,6 +1,8 @@
 //! Windows 7 and later. Every function imported here exists on Windows 7;
 //! `tools/check_win7_imports.py` verifies that for the finished executable.
 
+mod sound;
+
 use crate::{Monitor, Session, WindowInfo};
 use anyhow::{anyhow, ensure, Context as _, Result};
 use pickpic_core::config::UserDirs;
@@ -11,7 +13,7 @@ use std::os::windows::ffi::OsStringExt;
 use std::os::windows::io::FromRawHandle;
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
-use windows_sys::core::BOOL;
+use windows_sys::core::{BOOL, GUID, HRESULT};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Globalization::GetUserDefaultLocaleName;
 use windows_sys::Win32::Graphics::Dwm::*;
@@ -26,6 +28,8 @@ use windows_sys::Win32::UI::Shell::{
     FOLDERID_LocalAppData, FOLDERID_Pictures, FOLDERID_RoamingAppData, SHGetKnownFolderPath,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+pub use sound::Sound;
 
 pub fn session() -> Session {
     Session::Windows
@@ -300,14 +304,25 @@ pub fn attach_console() {
     unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
 }
 
-// windows-sys links this from combase.dll, which Windows 7 does not have.
+// windows-sys links the first of these from combase.dll, which Windows 7 does not
+// have. That import wins as soon as the feature Win32_System_Com is enabled, even
+// over this declaration, so all functions of COM are declared here.
 #[link(name = "ole32")]
 extern "system" {
     fn CoTaskMemFree(memory: *const c_void);
+    fn CoInitializeEx(reserved: *const c_void, mode: u32) -> HRESULT;
+    fn CoUninitialize();
+    fn CoCreateInstance(
+        class: *const GUID,
+        outer: *mut c_void,
+        context: u32,
+        interface: *const GUID,
+        object: *mut *mut c_void,
+    ) -> HRESULT;
 }
 
 pub fn user_dirs() -> UserDirs {
-    let known = |id: &windows_sys::core::GUID| unsafe {
+    let known = |id: &GUID| unsafe {
         let mut text = null_mut();
         let result = SHGetKnownFolderPath(id, 0, null_mut(), &mut text);
         let path = (result >= 0 && !text.is_null()).then(|| {

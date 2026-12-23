@@ -12,12 +12,13 @@ work=$(mktemp -d)
 pids=()
 failed=0
 [ -z "$shots" ] || mkdir -p "$shots"
-export HOME=$work WINEDEBUG=-all WINEDLLOVERRIDES="mscoree=;mshtml="
+export HOME=$work PICKPIC_LOG=debug WINEDEBUG=-all WINEDLLOVERRIDES="mscoree=;mshtml="
 arch=win64
 file -b "$exe" | grep -q x86-64 || arch=win32
 # Creating a Wine installation takes a minute, so it is kept for later runs.
 # The program runs in portable mode and leaves nothing in it.
-cache=$(cd "$(dirname "$0")/.." && pwd)/target/cache
+tools=$(cd "$(dirname "$0")" && pwd)
+cache=$tools/../target/cache
 export WINEARCH=$arch WINEPREFIX=$cache/wine-$arch
 is_windows_7() { timeout 60 wine cmd /c ver 2>/dev/null | grep -q '6\.1\.7601'; }
 
@@ -57,6 +58,21 @@ export DISPLAY=:$(cat "$work/display")
 
 openbox 2>/dev/null &
 pids+=($!)
+
+# Wine passes these on as the sound devices: speakers that nobody hears, and a
+# microphone in a room with a tone of 1000 Hz.
+export XDG_RUNTIME_DIR=$work/run
+mkdir -m 700 "$XDG_RUNTIME_DIR"
+pulseaudio -n --daemonize=no --exit-idle-time=-1 -L module-native-protocol-unix \
+    -L "module-null-sink sink_name=speakers" -L "module-null-sink sink_name=room" 2>/dev/null &
+pids+=($!)
+until_true pactl info >/dev/null 2>&1
+{
+    pactl load-module module-sine sink=room frequency=1000
+    pactl load-module module-remap-source source_name=voice master=room.monitor
+    pactl set-default-source voice
+    pactl set-default-sink speakers
+} >/dev/null
 if [ ! -f "$WINEPREFIX/ready" ]; then
     rm -rf "$WINEPREFIX"
     mkdir -p "$cache"
@@ -97,8 +113,22 @@ format = "jpeg"
 copy_image = false
 copy_path = true
 programs = ["Copy"]
+[[workflows]]
+name = "Film"
+action = "record"
+[workflows.record]
+format = "mp4"
+fps = 5
+system_sound = true
+microphone = true
+[workflows.output]
+subfolder = "films"
+file_name = "film"
 TOML
 cd "$app"
+compiler=x86_64-w64-mingw32-gcc
+[ $arch = win64 ] || compiler=i686-w64-mingw32-gcc
+$compiler -O2 -o ffmpeg.exe "$tools/testdata/ffmpeg.c"
 # A window with a known colour, drawn by Windows code.
 convert -size 200x100 xc:'#20a040' "$work/green.png"
 
@@ -156,6 +186,37 @@ path_copied() { xclip -selection clipboard -o | grep -q 'a page\.bak$'; }
 check "later steps use its result" until_true path_copied
 sleep 0.5
 [ -z "$shots" ] || import -window root "$shots/workflow.png"
+
+# Nothing plays at first, when Windows has no sound to offer. Then a tone starts.
+check "recording starts by name" timeout 20 wine pickpic.exe workflow Film
+until_true xdotool search --name 'PickPic selection' >/dev/null
+sleep 1
+xdotool mousemove 300 200 sleep 0.2 mousedown 1 sleep 0.1 mousemove 400 260 sleep 0.1 mousemove 499 319 sleep 0.2 \
+    mouseup 1 sleep 0.4 key Return
+check "recording runs" until_true grep -q 'video recording started' data/pickpic.log
+sleep 1.5
+tone=$(pactl load-module module-sine sink=speakers frequency=440)
+sleep 1.5
+[ -z "$shots" ] || import -window root "$shots/recording.png"
+pactl unload-module "$tone"
+timeout 20 wine pickpic.exe pause
+sleep 1
+check "recording ends" timeout 20 wine pickpic.exe record
+check "recording is ready" until_true grep -q 'recording ready' data/pickpic.log
+check "recording is saved" test -s Screenshots/films/film.mp4
+check "nothing else is left behind" test "$(ls Screenshots/films)" = film.mp4
+heard() { # heard NUMBER: length in seconds and loudness in dB of 440, 1000 and 2000 Hz
+    local file
+    file=$(ls heard-*-"$1".raw) && IFS=- read -r _ rate channels _ <<< "$file" &&
+        python3 "$tools/tones.py" "$file" "$rate" "$channels" 440 1000 2000
+}
+read -r length played voice other <<< "$(heard 1)"
+echo "      speakers: $length s; 440 Hz: $played dB, 1000 Hz: $voice dB, 2000 Hz: $other dB"
+check "what the computer plays is recorded" test "${played:--99}" -gt -25 -a "${voice:-0}" -lt -50 -a "${other:-0}" -lt -50
+read -r length2 played voice other <<< "$(heard 2)"
+echo "      microphone: $length2 s; 440 Hz: $played dB, 1000 Hz: $voice dB, 2000 Hz: $other dB"
+check "the microphone is recorded" test "${voice:--99}" -gt -25 -a "${played:-0}" -lt -50
+check "both have the same length" test "$length" = "$length2"
 
 check "quits on request" timeout 20 wine pickpic.exe quit
 check "no process is left" until_true none_left

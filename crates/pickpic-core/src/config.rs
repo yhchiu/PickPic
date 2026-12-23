@@ -265,6 +265,9 @@ pub struct Record {
     pub format: RecordFormat,
     pub fps: u32,
     pub include_cursor: bool,
+    /// What the computer plays. GIF files have no sound.
+    pub system_sound: bool,
+    pub microphone: bool,
     /// Time to get ready after choosing the region.
     pub countdown_seconds: u32,
     /// Length after which the recording ends by itself; 0 for no limit.
@@ -279,6 +282,8 @@ impl Default for Record {
             format: RecordFormat::Gif,
             fps: 12,
             include_cursor: true,
+            system_sound: false,
+            microphone: false,
             countdown_seconds: 0,
             limit_seconds: 0,
             ffmpeg_path: String::new(),
