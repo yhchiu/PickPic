@@ -4,6 +4,7 @@
 pub mod annotate;
 pub mod clock;
 pub mod config;
+pub mod effects;
 pub mod figures;
 pub mod geom;
 pub mod history;

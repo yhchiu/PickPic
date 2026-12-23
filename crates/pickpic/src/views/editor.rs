@@ -86,8 +86,9 @@ impl Editor {
 
     fn toolbar(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.spacing_mut().item_spacing.x = 2.0;
             self.notes.toolbar(ui, cx);
+            ui.spacing_mut().item_spacing.x = 4.0;
             ui.separator();
             if ui.button(t("Copy", "複製")).clicked() {
                 self.copy(cx);

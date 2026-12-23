@@ -1,6 +1,7 @@
 //! The annotation document: shapes over an image, with undo and rendering. The
 //! editor preview and the exported file both come from [`Document::render`].
 
+use crate::effects;
 use crate::figures::{self, Shape, Stamp, Tone};
 use crate::numbering::Numbering;
 use crate::{text, Rect};
@@ -30,6 +31,12 @@ pub enum Kind {
     Step,
     Blur,
     Pixelate,
+    /// Covers what is below with the colours around it.
+    Erase,
+    /// Enlarges what is below its middle.
+    Magnify,
+    /// Leaves its area clear while everything else gets darker.
+    Spotlight,
     Shape(Shape),
     Stamp(Stamp),
     /// A text stamp: words in a frame.
@@ -39,7 +46,8 @@ pub enum Kind {
 impl Kind {
     /// Shapes defined by two opposite corners.
     pub fn is_box(self) -> bool {
-        self.is_figure() || matches!(self, Kind::Highlight | Kind::Blur | Kind::Pixelate)
+        use Kind::{Blur, Erase, Highlight, Magnify, Pixelate, Spotlight};
+        self.is_figure() || matches!(self, Highlight | Blur | Pixelate | Erase | Magnify | Spotlight)
     }
 
     /// Closed outlines, which can be filled and hold text.
@@ -73,6 +81,10 @@ pub struct Style {
     /// Blur radius or pixelation block size.
     pub strength: u32,
     pub numbering: Numbering,
+    /// How much a lens enlarges.
+    pub times: f32,
+    /// How dark it gets around spotlights, in percent.
+    pub dark: u32,
 }
 
 impl Default for Style {
@@ -85,6 +97,8 @@ impl Default for Style {
             stamp_size: 64.0,
             strength: 12,
             numbering: Numbering::Decimal,
+            times: 2.0,
+            dark: 55,
         }
     }
 }
@@ -184,7 +198,7 @@ impl Item {
                 let (x, y) = self.label_reach();
                 Bounds { min: pt(first.x - x, first.y - y), max: pt(first.x + x, first.y + y) }
             }
-            Kind::Highlight | Kind::Blur | Kind::Pixelate => Bounds::of(&self.points),
+            Kind::Highlight | Kind::Blur | Kind::Pixelate | Kind::Erase | Kind::Spotlight => Bounds::of(&self.points),
             Kind::Arrow => Bounds::of(&self.points).grow(self.style.width * 2.5),
             _ => Bounds::of(&self.points).grow(self.style.width / 2.0),
         }
@@ -272,16 +286,17 @@ impl Item {
     fn draw(&self, canvas: &mut RgbaImage) {
         let (w, h) = canvas.dimensions();
         match self.kind {
-            Kind::Blur | Kind::Pixelate => {
+            Kind::Blur | Kind::Pixelate | Kind::Erase => {
                 if let Some(area) = self.bounds().pixels(w, h) {
-                    if self.kind == Kind::Blur {
-                        blur(canvas, area, self.style.strength);
-                    } else {
-                        pixelate(canvas, area, self.style.strength);
+                    match self.kind {
+                        Kind::Blur => effects::blur(canvas, area, self.style.strength),
+                        Kind::Pixelate => effects::pixelate(canvas, area, self.style.strength),
+                        _ => effects::erase(canvas, area),
                     }
                 }
                 return;
             }
+            Kind::Magnify => effects::magnify(canvas, Bounds::of(&self.points), self.style.times),
             _ => {}
         }
         let Some(mut pixmap) = PixmapMut::from_bytes(canvas, w, h) else { return };
@@ -304,6 +319,12 @@ impl Item {
         let rect = tiny_skia::Rect::from_ltrb(bounds.min.x, bounds.min.y, bounds.max.x, bounds.max.y);
 
         match self.kind {
+            Kind::Magnify => {
+                let place = Transform::from_translate(bounds.min.x, bounds.min.y);
+                if let Some(rim) = rect.and_then(|r| figures::oval(r.width(), r.height())) {
+                    pixmap.stroke_path(&rim, &paint, &stroke, place, None);
+                }
+            }
             Kind::Rect | Kind::Ellipse | Kind::Shape(_) => {
                 let Some(path) = self.outline() else { return };
                 if let Some(fill) = self.style.fill {
@@ -420,7 +441,9 @@ impl Item {
                 let size = size * (self.step_radius() * 1.6 / width.max(1.0)).min(1.0);
                 draw_centered(&mut pixmap, &label, size, center, &solid(contrast(self.style.color)));
             }
-            Kind::Blur | Kind::Pixelate => unreachable!("handled above"),
+            Kind::Blur | Kind::Pixelate | Kind::Erase => unreachable!("handled above"),
+            // They work together, see [`Document::draw`].
+            Kind::Spotlight => {}
         }
     }
 }
@@ -473,70 +496,6 @@ fn distance_to_segment(p: Pt, a: Pt, b: Pt) -> f32 {
     (p.x - a.x - t * dx).hypot(p.y - a.y - t * dy)
 }
 
-fn pixelate(canvas: &mut RgbaImage, area: Rect, block: u32) {
-    let block = block.max(2);
-    for by in (0..area.h).step_by(block as usize) {
-        for bx in (0..area.w).step_by(block as usize) {
-            let (w, h) = (block.min(area.w - bx), block.min(area.h - by));
-            let (x0, y0) = (area.x as u32 + bx, area.y as u32 + by);
-            let mut sum = [0u32; 4];
-            for y in y0..y0 + h {
-                for x in x0..x0 + w {
-                    let p = canvas.get_pixel(x, y);
-                    (0..4).for_each(|c| sum[c] += p[c] as u32);
-                }
-            }
-            let mean = image::Rgba(sum.map(|s| (s / (w * h)) as u8));
-            for y in y0..y0 + h {
-                for x in x0..x0 + w {
-                    canvas.put_pixel(x, y, mean);
-                }
-            }
-        }
-    }
-}
-
-/// Three box blurs approximate a Gaussian. Only pixels inside the area are read,
-/// so nothing bleeds in from outside.
-fn blur(canvas: &mut RgbaImage, area: Rect, radius: u32) {
-    let mut part = image::imageops::crop_imm(canvas, area.x as u32, area.y as u32, area.w, area.h).to_image();
-    let (w, h, r) = (area.w as usize, area.h as usize, radius.max(1) as usize);
-    let mut line = vec![[0u8; 4]; w.max(h)];
-    let mut pass = |data: &mut [u8], start: usize, step: usize, len: usize| {
-        for (i, slot) in line[..len].iter_mut().enumerate() {
-            let at = start + i * step;
-            slot.copy_from_slice(&data[at..at + 4]);
-        }
-        let mut sum = [0u32; 4];
-        let mut count = 0u32;
-        for p in &line[..r.min(len)] {
-            (0..4).for_each(|c| sum[c] += p[c] as u32);
-            count += 1;
-        }
-        for i in 0..len {
-            if i + r < len {
-                (0..4).for_each(|c| sum[c] += line[i + r][c] as u32);
-                count += 1;
-            }
-            if i > r {
-                (0..4).for_each(|c| sum[c] -= line[i - r - 1][c] as u32);
-                count -= 1;
-            }
-            let at = start + i * step;
-            (0..4).for_each(|c| data[at + c] = ((sum[c] + count / 2) / count) as u8);
-        }
-    };
-    for _ in 0..3 {
-        for y in 0..h {
-            pass(&mut part, y * w * 4, 4, w);
-        }
-        for x in 0..w {
-            pass(&mut part, x * 4, w * 4, h);
-        }
-    }
-    image::imageops::replace(canvas, &part, area.x as i64, area.y as i64);
-}
-
 #[derive(Clone)]
 struct State {
     base: Arc<RgbaImage>,
@@ -547,7 +506,7 @@ pub struct Document {
     state: State,
     undo: Vec<State>,
     redo: Vec<State>,
-    /// `base` plus the first `n` items, so dragging the top item stays fast.
+    /// `base` plus the first `n` items, so that dragging the top one stays fast.
     below: Option<(usize, RgbaImage)>,
 }
 
@@ -647,7 +606,12 @@ impl Document {
 
     /// Topmost item at a position.
     pub fn hit(&self, p: Pt, tolerance: f32) -> Option<usize> {
-        self.state.items.iter().rposition(|item| item.hit(p, tolerance))
+        let topmost = |spotlight: bool| {
+            let mut items = self.state.items.iter();
+            items.rposition(|item| (item.kind == Kind::Spotlight) == spotlight && item.hit(p, tolerance))
+        };
+        // Spotlights are where other things are, so those come first.
+        topmost(false).or_else(|| topmost(true))
     }
 
     /// The number that continues the steps counted this way.
@@ -675,17 +639,46 @@ impl Document {
         self.below = None;
     }
 
+    /// Changes how dark it gets around the spotlights, which is the same for all.
+    pub fn darken(&mut self, percent: u32) {
+        self.checkpoint();
+        let spotlights = self.state.items.iter_mut().filter(|item| item.kind == Kind::Spotlight);
+        spotlights.for_each(|item| item.style.dark = percent);
+        self.below = None;
+    }
+
+    /// Draws some of the items. The first spotlight stands for all of them, and
+    /// what is above it is not darkened.
+    fn draw(&self, items: std::ops::Range<usize>, canvas: &mut RgbaImage) {
+        let spotlights = || self.state.items.iter().filter(|item| item.kind == Kind::Spotlight);
+        for index in items {
+            let item = &self.state.items[index];
+            if item.kind != Kind::Spotlight {
+                item.draw(canvas);
+            } else if spotlights().next().is_some_and(|first| std::ptr::eq(first, item)) {
+                effects::darken_around(canvas, spotlights().map(Item::bounds), item.style.dark);
+            }
+        }
+    }
+
     /// Draws everything. Alpha is premultiplied; use [`export`](Self::export)
     /// for files and the clipboard.
     pub fn render(&mut self) -> RgbaImage {
-        let split = self.state.items.len().saturating_sub(1);
+        let items = &self.state.items;
+        let last = items.len().saturating_sub(1);
+        let split = match items.last() {
+            Some(item) if item.kind == Kind::Spotlight => {
+                items.iter().position(|i| i.kind == item.kind).unwrap_or(last)
+            }
+            _ => last,
+        };
         if self.below.as_ref().is_none_or(|(n, _)| *n != split) {
             let mut canvas = (*self.state.base).clone();
-            self.state.items[..split].iter().for_each(|item| item.draw(&mut canvas));
+            self.draw(0..split, &mut canvas);
             self.below = Some((split, canvas));
         }
         let mut canvas = self.below.as_ref().expect("filled above").1.clone();
-        self.state.items[split..].iter().for_each(|item| item.draw(&mut canvas));
+        self.draw(split..self.state.items.len(), &mut canvas);
         canvas
     }
 
@@ -806,7 +799,7 @@ mod tests {
         let mut doc = doc();
         doc.add(Item::new(Kind::Pen, vec![pt(5.0, 5.0), pt(30.0, 9.0), pt(200.0, 300.0)], Style::default()));
         assert!(doc.render().pixels().any(|p| *p != WHITE));
-        for kind in [Kind::Blur, Kind::Pixelate] {
+        for kind in [Kind::Blur, Kind::Pixelate, Kind::Erase, Kind::Magnify, Kind::Spotlight] {
             doc.add(boxed(kind, (-50.0, -50.0), (500.0, 500.0)));
             doc.add(boxed(kind, (300.0, 300.0), (500.0, 500.0)));
             doc.render();
@@ -825,6 +818,33 @@ mod tests {
             assert_eq!(out.get_pixel(19, 40), checker.get_pixel(19, 40));
             assert_eq!(out.get_pixel(60, 40), checker.get_pixel(60, 40));
         }
+    }
+
+    #[test]
+    fn spotlights_work_together_below_what_comes_later() {
+        let mut doc = doc();
+        doc.add(boxed(Kind::Spotlight, (10.0, 10.0), (30.0, 30.0)));
+        let mut arrow = boxed(Kind::Rect, (60.0, 5.0), (75.0, 20.0));
+        arrow.style.fill = Some([230, 40, 40]);
+        doc.add(arrow);
+        doc.render();
+        let second = doc.add(boxed(Kind::Spotlight, (50.0, 50.0), (60.0, 60.0)));
+        let look = |doc: &mut Document| {
+            let out = doc.render();
+            [(20, 20), (55, 55), (75, 60), (67, 12), (40, 40)].map(|(x, y)| out.get_pixel(x, y).0[0])
+        };
+        let dark = look(&mut doc)[4];
+        assert!((110..120).contains(&dark), "{dark}");
+        assert_eq!(look(&mut doc), [255, 255, dark, 230, dark]);
+        doc.item_mut(second).unwrap().translate(20.0, 5.0);
+        assert_eq!(look(&mut doc), [255, dark, 255, 230, dark]);
+        doc.item_mut(0).unwrap().translate(20.0, 20.0);
+        assert_eq!(look(&mut doc), [dark, dark, 255, 230, 255]);
+        doc.darken(0);
+        assert_eq!(look(&mut doc), [255, 255, 255, 230, 255]);
+        // What is inside one can still be selected.
+        doc.add(boxed(Kind::Spotlight, (50.0, 0.0), (90.0, 40.0)));
+        assert_eq!((doc.hit(pt(67.0, 12.0), 2.0), doc.hit(pt(55.0, 30.0), 2.0)), (Some(1), Some(3)));
     }
 
     #[test]

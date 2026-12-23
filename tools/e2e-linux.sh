@@ -5,22 +5,24 @@
 #   tools/e2e-linux.sh BINARY [SCREENSHOT_DIR]
 # The parts run side by side, each with its own display and home directory:
 # "main" covers the whole program in English, "zh" the Chinese interface, the
-# light theme and MP4 recording, "flows" external programs and workflows, "sound"
-# recordings with sound.
+# light theme and MP4 recording, "edit" the tools of the editor, "flows" external
+# programs and workflows, "sound" recordings with sound.
 set -u
 if [ -z "${PICKPIC_E2E_PART:-}" ]; then
     logs=$(mktemp -d)
     trap 'rm -rf "$logs"' EXIT
     run() { PICKPIC_E2E_PART=$1 "$(dirname "$0")/with-xvfb.sh" dbus-run-session -- "$0" "$2" "${3:-}" > "$logs/$1" 2>&1; }
     run zh "$@" & zh=$!
+    run edit "$@" & edit=$!
     run flows "$@" & flows=$!
     run sound "$@" & sound=$!
     run main "$@"
     status=$?
     wait $zh || status=1
+    wait $edit || status=1
     wait $flows || status=1
     wait $sound || status=1
-    for part in main zh flows sound; do
+    for part in main zh edit flows sound; do
         echo "--- $part"
         cat "$logs/$part"
     done
@@ -350,6 +352,64 @@ TOML
     finish
 fi
 
+if [ "$PICKPIC_E2E_PART" = edit ]; then
+    count() { # count FILE COLOR, the number of pixels that have it
+        convert "$1" -fill black +opaque "$2" -fill white -opaque "$2" -format '%[fx:int(mean*w*h+0.5)]' info:
+    }
+    # Paper with a black square to remove and a blue one to enlarge.
+    convert -size 400x300 xc:'#F0E0D0' -fill '#101010' -draw 'rectangle 40,40 59,59' \
+        -fill '#0000FF' -draw 'rectangle 295,95 304,104' "$work/page.png"
+    "$bin" open "$work/page.png" & app=$!
+    pids+=("$app")
+    check "editor opens" until_true xdotool search --name Editor
+    editor=$(xdotool search --name Editor | head -1)
+    xdotool windowmove "$editor" 100 60 windowfocus "$editor"
+    sleep 0.6
+    # Where the picture is on the screen.
+    "$bin" capture -o "$work/screen.png"
+    IFS=x+ read -r _ _ _ _ ox oy <<< "$(convert "$work/screen.png" -fill black +opaque '#F0E0D0' -trim -format '%g' info: |
+        sed 's/^/0x0x/')"
+    echo "      the picture is at $ox, $oy"
+    on() { drag $((ox + $1)) $((oy + $2)) $((ox + $3)) $((oy + $4)); sleep 0.3; }
+    n=0
+    saved() { # saves and waits for the file
+        n=$((n + 1)) file=$pictures/shot-$n.png
+        xdotool windowfocus "$editor" key ctrl+s
+        until_true test -s "$file"
+        sleep 0.2
+    }
+    xdotool key d
+    on 30 30 70 70
+    look eraser
+    saved
+    check "smart eraser leaves only the paper" test "$(count "$file" '#101010')" = 0 -a "$(count "$file" '#F0E0D0')" = 119900
+    xdotool key g
+    on 270 70 330 130
+    look lens
+    saved
+    echo "      blue: 100 pixels before, $(count "$file" '#0000FF') after"
+    check "lens enlarges what is below it" test "$(count "$file" '#0000FF')" -ge 320
+    xdotool key ctrl+z sleep 0.1 key o
+    on 100 100 199 199
+    on 250 150 299 199
+    look spotlight
+    saved
+    paper=$(count "$file" '#F0E0D0')
+    echo "      clear: $paper pixels"
+    check "only the spotlights stay clear" test "$paper" -ge 12100 -a "$paper" -le 12600
+    for i in 1 2 3 4; do xdotool key ctrl+z sleep 0.1; done
+    xdotool key n sleep 0.2
+    for x in 50 100 150 200; do xdotool mousemove $((ox + x)) $((oy + 200)) click 1 sleep 0.4; done
+    xdotool mousemove 516 142 click 1 sleep 0.4
+    look steps
+    xdotool key ctrl+z sleep 0.1
+    xdotool key ctrl+z sleep 0.1 key ctrl+z sleep 0.1 key ctrl+z sleep 0.1 key ctrl+z sleep 0.1
+    saved
+    check "everything can be undone" test "$(compare -metric AE "$file" "$work/page.png" null: 2>&1)" = 0
+    send quit
+    finish
+fi
+
 if [ "$PICKPIC_E2E_PART" = flows ]; then
     cat > "$work/mark" <<'SH'
 #!/bin/sh
@@ -584,16 +644,16 @@ color_count() { # FILE COLOR
     convert "$1" -fuzz 3% -fill black +opaque "$2" -fill white -opaque "$2" -format '%[fx:int(mean*w*h)]' info: 2>/dev/null
 }
 # The galleries open below their buttons; the window is at 100,60.
-xdotool mousemove 244 110 click 1 sleep 0.5
+xdotool mousemove 224 109 click 1 sleep 0.5
 look shapes
-xdotool mousemove 501 191 click 1 sleep 0.3
+xdotool mousemove 483 189 click 1 sleep 0.3
 drag $((cx - 150)) $((cy - 90)) $((cx - 10)) $((cy + 40))
 sleep 0.3
 xdotool mousemove $((cx - 80)) $((cy - 30)) click --repeat 2 --delay 80 1 sleep 0.5 type 'Hi'
 sleep 0.3
-xdotool key Escape sleep 0.3 mousemove 510 110 click 1 sleep 0.5
+xdotool key Escape sleep 0.3 mousemove 448 109 click 1 sleep 0.5
 look stamps
-xdotool mousemove 809 233 click 1 sleep 0.3 mousemove $((cx + 90)) "$cy" click 1 sleep 0.3
+xdotool mousemove 749 231 click 1 sleep 0.3 mousemove $((cx + 90)) "$cy" click 1 sleep 0.3
 look figures
 xdotool windowfocus "$editor" key ctrl+s
 check "saves shapes and stamps" until_true test -s "$pictures/shot-6.png"

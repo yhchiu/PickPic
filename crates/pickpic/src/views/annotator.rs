@@ -21,7 +21,7 @@ pub enum Tool {
 impl Tool {
     /// Tool, shortcut and tooltip in toolbar order. `shape` and `stamp` are the
     /// ones used last.
-    fn all(shape: Kind, stamp: Kind) -> [(Tool, Key, &'static str); 14] {
+    fn all(shape: Kind, stamp: Kind) -> [(Tool, Key, &'static str); 17] {
         use Tool::{Crop, Draw, Select};
         [
             (Select, Key::V, t("Select and move", "選取與移動")),
@@ -37,6 +37,9 @@ impl Tool {
             (Draw(stamp), Key::M, t("Stamps", "圖章")),
             (Draw(Kind::Blur), Key::B, t("Blur", "模糊")),
             (Draw(Kind::Pixelate), Key::X, t("Pixelate", "馬賽克")),
+            (Draw(Kind::Erase), Key::D, t("Smart eraser", "智慧橡皮擦")),
+            (Draw(Kind::Magnify), Key::G, t("Magnifying glass", "放大鏡")),
+            (Draw(Kind::Spotlight), Key::O, t("Spotlight", "聚光燈")),
             (Crop, Key::C, t("Crop", "裁切")),
         ]
     }
@@ -237,20 +240,13 @@ impl Annotator {
     pub fn toolbar(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         self.draw_gallery(ui, cx);
         for (tool, key, name) in Tool::all(self.shape, self.stamp) {
-            let selected = self.tool == tool;
-            let (rect, response) = ui.allocate_exact_size(vec2(34.0, 32.0), Sense::click());
-            let visuals = ui.style().interact_selectable(&response, selected);
-            if selected || response.hovered() {
-                let fill = if selected { ACCENT } else { visuals.weak_bg_fill };
-                ui.painter().rect_filled(rect, 6.0, fill);
-            }
-            let color = if selected { ON_ACCENT } else { visuals.fg_stroke.color };
+            let (rect, response, color) = icon_button(ui, self.tool == tool, true);
             let shape = matches!(tool, Tool::Draw(Kind::Shape(_)));
             let stamp = matches!(tool, Tool::Draw(Kind::Stamp(_) | Kind::Label));
-            draw_tool(ui.painter(), rect.shrink(8.0), tool, color);
+            draw_tool(ui.painter(), rect, tool, color);
             if shape || stamp {
                 // A corner mark shows that there is more to choose from.
-                let corner = rect.right_bottom() - vec2(3.0, 3.0);
+                let corner = rect.right_bottom() + vec2(4.0, 4.0);
                 let points = vec![corner, corner - vec2(5.0, 0.0), corner - vec2(0.0, 5.0)];
                 ui.painter().add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
             }
@@ -264,11 +260,15 @@ impl Annotator {
             }
         }
         ui.separator();
-        if ui.add_enabled(self.doc.can_undo(), egui::Button::new(t("Undo", "復原"))).clicked() {
-            self.undo(false);
-        }
-        if ui.add_enabled(self.doc.can_redo(), egui::Button::new(t("Redo", "重做"))).clicked() {
-            self.undo(true);
+        for (redo, possible, hint) in [
+            (false, self.doc.can_undo(), t("Undo (Ctrl+Z)", "復原 (Ctrl+Z)")),
+            (true, self.doc.can_redo(), t("Redo (Ctrl+Y)", "重做 (Ctrl+Y)")),
+        ] {
+            let (rect, response, color) = icon_button(ui, false, possible);
+            draw_undo(ui.painter(), rect, redo, color);
+            if response.on_hover_text(hint).clicked() && possible {
+                self.undo(redo);
+            }
         }
     }
 
@@ -360,13 +360,34 @@ impl Annotator {
         if let Some(item) = self.selected.and_then(|i| self.doc.items().get(i)) {
             self.style = item.style.clone();
         }
-        if matches!(kind, Kind::Blur | Kind::Pixelate) {
-            let mut strength = self.style.strength;
-            ui.label(t("Strength", "強度"));
-            if ui.add(egui::Slider::new(&mut strength, 3..=60)).changed() {
-                self.restyle(|s| s.strength = strength);
+        match kind {
+            Kind::Blur | Kind::Pixelate => {
+                let mut strength = self.style.strength;
+                ui.label(t("Strength", "強度"));
+                if ui.add(egui::Slider::new(&mut strength, 3..=60)).changed() {
+                    self.restyle(|s| s.strength = strength);
+                }
+                return;
             }
-            return;
+            Kind::Erase => {
+                let hint = t(
+                    "Drag around what should disappear; the colors around it cover it.",
+                    "拖曳框住要抹掉的內容，會用周圍的顏色蓋過。",
+                );
+                ui.label(hint);
+                return;
+            }
+            Kind::Spotlight => {
+                let mut dark = self.style.dark;
+                ui.label(t("Darkness around it", "周圍變暗"));
+                if ui.add(egui::Slider::new(&mut dark, 10..=95).suffix(" %")).changed() {
+                    self.style.dark = dark;
+                    self.doc.darken(dark);
+                    self.revision += 1;
+                }
+                return;
+            }
+            _ => {}
         }
         if !matches!(kind, Kind::Stamp(stamp) if !stamp.has_ink()) {
             self.color_controls(ui);
@@ -385,6 +406,13 @@ impl Annotator {
             ui.label(t("Width", "粗細"));
             if ui.add(egui::Slider::new(&mut width, 1.0..=40.0).step_by(1.0)).changed() {
                 self.restyle(|s| s.width = width);
+            }
+        }
+        if kind == Kind::Magnify {
+            let mut times = self.style.times;
+            ui.label(t("Enlarge", "放大"));
+            if ui.add(egui::Slider::new(&mut times, 1.5..=8.0).step_by(0.5).suffix("×")).changed() {
+                self.restyle(|s| s.times = times);
             }
         }
         if kind == Kind::Step {
@@ -652,6 +680,37 @@ fn constrain(kind: Kind, from: Pt, to: Pt) -> Pt {
     pt(from.x + side.copysign(dx), from.y + side.copysign(dy))
 }
 
+/// A button for a symbol: where to draw that, and in which colour.
+fn icon_button(ui: &mut egui::Ui, selected: bool, enabled: bool) -> (egui::Rect, egui::Response, Color32) {
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (rect, response) = ui.allocate_exact_size(vec2(30.0, 30.0), sense);
+    let visuals = ui.style().interact_selectable(&response, selected);
+    if selected || (enabled && response.hovered()) {
+        ui.painter().rect_filled(rect, 6.0, if selected { ACCENT } else { visuals.weak_bg_fill });
+    }
+    let color = match (enabled, selected) {
+        (false, _) => ui.visuals().text_color().gamma_multiply(0.3),
+        (true, true) => ON_ACCENT,
+        (true, false) => visuals.fg_stroke.color,
+    };
+    (rect.shrink(7.0), response, color)
+}
+
+/// An arrow that turns back, or forward again.
+fn draw_undo(painter: &egui::Painter, r: egui::Rect, redo: bool, color: Color32) {
+    let line = Stroke::new(1.6, color);
+    let at = |x: f32, y: f32| r.min + vec2(if redo { 1.0 - x } else { x }, y) * r.size();
+    let turn = |i: i32| {
+        let angle = std::f32::consts::PI * (i as f32 / 8.0 - 0.5);
+        at(0.62 + 0.33 * angle.cos(), 0.6 + 0.3 * angle.sin())
+    };
+    let mut points = vec![at(0.05, 0.3), at(0.62, 0.3)];
+    points.extend((0..=8).map(turn));
+    points.push(at(0.25, 0.9));
+    painter.line(points, line);
+    painter.line(vec![at(0.32, 0.02), at(0.05, 0.3), at(0.32, 0.58)], line);
+}
+
 /// Tool symbols are drawn, not taken from a font that may lack them.
 fn draw_tool(painter: &egui::Painter, r: egui::Rect, tool: Tool, color: Color32) {
     let line = Stroke::new(1.6, color);
@@ -726,6 +785,25 @@ fn draw_tool(painter: &egui::Painter, r: egui::Rect, tool: Tool, color: Color32)
                     let shade = color.gamma_multiply(if (x + y) % 2 == 0 { 0.95 } else { 0.35 });
                     painter.rect_filled(egui::Rect::from_min_size(min, vec2(cell, cell)), 0.0, shade);
                 }
+            }
+            Kind::Erase => {
+                // A slanted block, half of it dipped in.
+                let corners = [(0.45, 0.05), (0.95, 0.4), (0.55, 0.9), (0.05, 0.55)];
+                path(&[corners[0], corners[1], corners[2], corners[3], corners[0]]);
+                let half = [(0.25, 0.3), (0.75, 0.65), (0.55, 0.9), (0.05, 0.55)];
+                let half = half.map(|p| at(p.0, p.1)).to_vec();
+                painter.add(egui::Shape::convex_polygon(half, color, Stroke::NONE));
+                path(&[(0.5, 1.0), (1.0, 1.0)]);
+            }
+            Kind::Magnify => {
+                painter.circle_stroke(at(0.42, 0.42), r.height() * 0.4, line);
+                path(&[(0.72, 0.72), (1.0, 1.0)]);
+                path(&[(0.22, 0.42), (0.62, 0.42)]);
+                path(&[(0.42, 0.22), (0.42, 0.62)]);
+            }
+            Kind::Spotlight => {
+                painter.rect_filled(r, 1.0, color.gamma_multiply(0.35));
+                painter.rect_filled(r.shrink2(vec2(3.0, 4.5)), 0.0, color);
             }
         },
     }
