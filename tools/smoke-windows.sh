@@ -51,7 +51,8 @@ pixel_is() { [ "$(convert "$1" -format "%[hex:p{$2}]" info: | cut -c1-6)" = "$3"
 exec 3>"$work/display"
 Xvfb -displayfd 3 -screen 0 1280x800x24 -nolisten tcp 2>/dev/null &
 pids+=($!)
-until_true test -s "$work/display"
+# Starting several of these at once takes longer.
+until_true test -s "$work/display" || until_true test -s "$work/display" || { echo "Xvfb did not start" >&2; exit 1; }
 export DISPLAY=:$(cat "$work/display")
 
 openbox 2>/dev/null &
@@ -153,6 +154,7 @@ check "workflow saves its own way" until_true test -s "Screenshots/docs/a page.j
 check "external program runs" until_true cmp "Screenshots/docs/a page.jpg" "Screenshots/docs/a page.bak"
 path_copied() { xclip -selection clipboard -o | grep -q 'a page\.bak$'; }
 check "later steps use its result" until_true path_copied
+sleep 0.5
 [ -z "$shots" ] || import -window root "$shots/workflow.png"
 
 check "quits on request" timeout 20 wine pickpic.exe quit

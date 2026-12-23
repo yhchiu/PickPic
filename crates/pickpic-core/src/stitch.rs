@@ -47,6 +47,9 @@ pub struct Frame {
     /// What was restless in the frame before. Kept apart so that an animation
     /// scrolling with the page does not leave an ever longer trail.
     inherited: Vec<bool>,
+    /// Cells that changed once while the view was at rest. That may still be the
+    /// program drawing its window bit by bit; the second time they are restless.
+    touched: Vec<bool>,
 }
 
 impl Frame {
@@ -62,7 +65,7 @@ impl Frame {
             }
         }
         let restless = vec![false; cells.len()];
-        Self { image, columns, cells, inherited: restless.clone(), restless }
+        Self { image, columns, cells, inherited: restless.clone(), touched: restless.clone(), restless }
     }
 
     fn height(&self) -> usize {
@@ -84,16 +87,30 @@ impl Frame {
         self.inherited.clone_from(&other.restless);
     }
 
+    /// Whether the view has not moved since `earlier`. What keeps changing
+    /// nonetheless is then known to be restless.
+    pub fn rests_after(&mut self, earlier: &Frame) -> bool {
+        let rests = earlier.motion_to(self) == Motion::Still;
+        if rests {
+            self.note_changes(earlier);
+        }
+        rests
+    }
+
     /// Adds what changed since `earlier`, a frame of the same resting view.
-    pub fn note_changes(&mut self, earlier: &Frame) {
-        for (i, restless) in self.restless.iter_mut().enumerate() {
-            *restless |= earlier.restless[i] || self.cells[i] != earlier.cells[i];
+    fn note_changes(&mut self, earlier: &Frame) {
+        for i in 0..self.cells.len() {
+            let (y, c) = (i / self.columns, i % self.columns);
+            // Something that appears or vanishes is being drawn.
+            let changed = self.cells[i] != earlier.cells[i] && self.distinctive(y, c) && earlier.distinctive(y, c);
+            self.restless[i] |= earlier.restless[i] || (changed && earlier.touched[i]);
+            self.touched[i] = changed || earlier.touched[i];
         }
     }
 
     /// How the view as a whole moved. Something small that moves by itself, such
     /// as a news ticker, does not count.
-    pub fn motion_to(&self, next: &Frame) -> Motion {
+    fn motion_to(&self, next: &Frame) -> Motion {
         self.motion(next, None, false)
     }
 
@@ -113,6 +130,8 @@ impl Frame {
             [&self.restless, &self.inherited, &next.restless, &next.inherited].iter().any(|cells| cells[i])
         };
         let mut still = 0usize;
+        // Cells whose content is gone, with nothing in its place.
+        let mut gone = 0usize;
         // How many cells of each row have moved.
         let mut moved = vec![0usize; height];
         let mut votes = vec![0usize; 2 * height];
@@ -133,12 +152,15 @@ impl Frame {
                     for before in found.into_iter().flatten() {
                         votes[*before as usize + height - y] += 1;
                     }
+                } else {
+                    gone += self.distinctive(y, c) as usize;
                 }
             }
         }
         let total: usize = moved.iter().sum();
         if total == 0 {
-            return Motion::Still;
+            // A window that turned blank is about to be drawn again.
+            return if gone > still { Motion::Lost } else { Motion::Still };
         }
         // `above[y]` is the number of moved cells in the rows before `y`.
         let mut above = vec![0; height + 1];
@@ -167,7 +189,7 @@ impl Frame {
         match best {
             Some((_, votes, _, shift)) if votes * 5 >= still => Motion::Moved(shift),
             Some((_, votes, share, shift)) if scrolled && votes >= 8 && share >= 0.9 => Motion::Moved(shift),
-            _ if still >= total => Motion::Still,
+            _ if still >= total.max(gone) => Motion::Still,
             _ => Motion::Lost,
         }
     }
@@ -385,6 +407,48 @@ mod tests {
     }
 
     #[test]
+    fn a_window_that_is_drawn_again_does_not_become_restless() {
+        // Without a compositor, what was below the selector is blank at first.
+        let page = page(400);
+        let blank = RgbaImage::from_pixel(W, VIEW, Rgba([250, 250, 250, 255]));
+        let shown = [&view(&page, 100), &blank, &view(&page, 100), &view(&page, 100)].map(|i| Frame::new(i.clone()));
+        let [mut last, rest @ ..] = shown;
+        let mut calm = Vec::new();
+        for mut now in rest {
+            calm.push(now.rests_after(&last));
+            last = now;
+        }
+        assert_eq!(calm, [false, false, true]);
+        assert_eq!(last.motion_after_scroll(&Frame::new(view(&page, 140)), None), Motion::Moved(40));
+    }
+
+    #[test]
+    fn a_view_that_is_drawn_bit_by_bit_does_not_become_restless() {
+        // Only the numbers of the rows change, and only one row at a time.
+        let page = table(900);
+        let (before, after) = (view(&page, 300), view(&page, 400));
+        let mut last = Frame::new(before.clone());
+        for drawn in (0..=VIEW).step_by(20) {
+            let mut image = before.clone();
+            imageops::replace(&mut image, &imageops::crop_imm(&after, 0, 0, W, drawn).to_image(), 0, 0);
+            let mut now = Frame::new(image);
+            now.rests_after(&last);
+            last = now;
+        }
+        assert_eq!(Frame::new(before).motion_after_scroll(&last, None), Motion::Moved(100));
+        assert_eq!(last.motion_after_scroll(&Frame::new(view(&page, 440)), None), Motion::Moved(40));
+    }
+
+    #[test]
+    fn a_blinking_cursor_does_not_keep_the_view_from_resting() {
+        let page = page(400);
+        let mut with_cursor = view(&page, 100);
+        paint(&mut with_cursor, 290..292, 20..32, 1);
+        let (with, without) = (|| Frame::new(with_cursor.clone()), || Frame::new(view(&page, 100)));
+        assert!(with().rests_after(&without()) && without().rests_after(&with()));
+    }
+
+    #[test]
     fn animation_alone_is_not_movement() {
         let page = page(400);
         let frame = |seed| {
@@ -407,9 +471,10 @@ mod tests {
             }
             Frame::new(image)
         };
-        let (first, mut second, third) = (frame(0), frame(6), frame(30));
+        let (first, mut again, mut second, third) = (frame(0), frame(3), frame(6), frame(30));
         assert_eq!(second.motion_to(&third), Motion::Moved(24));
-        second.note_changes(&first);
+        again.note_changes(&first);
+        second.note_changes(&again);
         assert_eq!(second.motion_to(&third), Motion::Still);
 
         let (mut heir, mut grandchild) = (frame(12), frame(18));

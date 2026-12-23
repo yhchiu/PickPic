@@ -238,12 +238,7 @@ impl View<'_> {
             let mut now = self.look()?;
             known(&mut now);
             left = left || before.is_some_and(|b| b.motion_after_scroll(&now, None) != Motion::Still);
-            if last.motion_to(&now) == Motion::Still {
-                calm += 1;
-                now.note_changes(&last);
-            } else {
-                calm = 0;
-            }
+            calm = if now.rests_after(&last) { calm + 1 } else { 0 };
             last = now;
             let waited = begun.elapsed();
             let done = if left { calm >= 2 && waited >= self.delay } else { waited >= PATIENCE.max(self.delay) };
@@ -322,15 +317,17 @@ fn scroll_now(rect: Rect, options: &Capture, pausable: bool, control: &Control) 
                 notches = (rect.h * 3 / 5 / rows_per_notch).clamp(1, 10);
             }
             Step::Still => {
-                ahead = 0;
                 idle += 1;
                 if idle < 2 {
+                    // A small step to make sure. A program that only was slow to
+                    // react must not get so far that the frames do not overlap.
+                    notches = 1;
                     continue;
                 } else if scrolled {
                     break Ending::Complete;
                 }
                 let Some(next) = places.next() else { break Ending::Immovable };
-                (aim, idle) = (next, 0);
+                (aim, idle, ahead) = (next, 0, 0);
                 screen.aim(aim)?;
             }
             Step::Behind | Step::NoMatch => {
