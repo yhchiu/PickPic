@@ -34,11 +34,12 @@ pub struct Editor {
 }
 
 impl Editor {
-    pub fn new(image: RgbaImage, meta: Meta) -> Self {
-        let middle = pt(image.width() as f32 / 2.0, image.height() as f32 / 2.0);
+    pub fn new(doc: Document, meta: Meta) -> Self {
+        let (w, h) = doc.size();
+        let middle = pt(w as f32 / 2.0, h as f32 / 2.0);
         Self {
             middle,
-            notes: Annotator::new(Document::new(image), Tool::Draw(Kind::Rect)),
+            notes: Annotator::new(doc, Tool::Draw(Kind::Rect), true),
             meta,
             area: None,
             area_from: Pt::default(),
@@ -72,11 +73,11 @@ impl Editor {
     }
 
     fn save(&mut self, cx: &mut Cx) {
-        self.finish(cx, AfterCapture { save_file: true, notify: true, ..AfterCapture::NOTHING });
+        self.finish(cx, AfterCapture::save_only());
     }
 
     fn copy(&mut self, cx: &mut Cx) {
-        self.finish(cx, AfterCapture { copy_image: true, notify: true, ..AfterCapture::NOTHING });
+        self.finish(cx, AfterCapture::copy_only());
     }
 
     fn shortcuts(&mut self, ui: &egui::Ui, cx: &mut Cx) {

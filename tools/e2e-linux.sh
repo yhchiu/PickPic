@@ -389,6 +389,95 @@ if [ "$PICKPIC_E2E_PART" = edit ]; then
     check "all of them are repeated" until_true size_is "$file" 600x300
     check "with nothing between them" empty 300 20
 
+    # Drawing before the capture is finished.
+    send region
+    until_true overlay_open
+    xdotool key a sleep 0.2
+    drag 500 200 799 399
+    sleep 0.5
+    look annotate
+    check "A keeps the selector open for drawing" overlay_open
+    xdotool key r sleep 0.2
+    drag 550 250 650 330
+    sleep 0.3
+    look annotate-drawn
+    xdotool key Return
+    next
+    check "the capture is saved with the drawing" until_true size_is "$file" 300x200
+    check "the drawing is in its place" pixel_is "$file" 50 90 E62828
+    check "the rest is untouched" pixel_is "$file" 100 90 20A040
+
+    # Moving the region leaves the drawing where it is. In the editor it can
+    # still be changed.
+    send region
+    until_true overlay_open
+    xdotool key a sleep 0.2
+    drag 500 200 799 399
+    sleep 0.5
+    xdotool key r sleep 0.2
+    drag 550 250 650 330
+    xdotool key Escape sleep 0.1 key Escape sleep 0.1
+    drag 700 300 720 310
+    sleep 0.4
+    look annotate-moved
+    xdotool mousemove 1125 442 click 1
+    check "the capture continues in the editor" until_true xdotool search --name Editor
+    editor=$(xdotool search --name Editor | head -1)
+    xdotool windowmove "$editor" 100 60 windowfocus "$editor" sleep 0.6 key ctrl+s
+    next
+    check "with the region at its new place" until_true pixel_is "$file" 30 80 E62828
+    check "and the right size" size_is "$file" 300x200
+    xdotool key v sleep 0.2 mousemove 525 367 click 1 sleep 0.3
+    look annotate-editor
+    xdotool key Delete sleep 0.2 key ctrl+s
+    next
+    until_true test -s "$file"
+    sleep 0.2
+    check "the drawing can still be removed there" test "$(count "$file" '#E62828')" = 0
+    xdotool windowfocus "$editor" key alt+F4
+    until_true sh -c '! xdotool search --name Editor'
+
+    # A click on the desktop takes the whole screen, with the toolbar inside.
+    send region
+    until_true overlay_open
+    xdotool key a sleep 0.2 mousemove 300 300 click 1 sleep 0.5 key t sleep 0.2 mousemove 200 200 click 1 sleep 0.4 \
+        type 'Mark em'
+    sleep 0.3
+    look annotate-full
+    # Its toolbar can be dragged away from the bottom.
+    xdotool key Escape sleep 0.2
+    drag 900 767 900 137
+    sleep 0.3
+    look annotate-dragged
+    xdotool key r sleep 0.2
+    drag 600 700 700 780
+    sleep 0.3
+    xdotool key Escape sleep 0.2 key ctrl+c
+    check "copying ends it as well" until_true overlay_closed
+    copied() { xclip -selection clipboard -o -t image/png > "$work/copied.png" && size_is "$work/copied.png" 1280x800; }
+    check "the whole screen is copied" until_true copied
+    echo "      text: $(count "$work/copied.png" '#E62828') pixels"
+    check "with the text" test "$(count "$work/copied.png" '#E62828')" -gt 300
+    check "and what was below the toolbar" pixel_is "$work/copied.png" 600 740 E62828
+    sleep 0.5
+    check "and not saved" test ! -e "$pictures/shot-$((n + 1)).png"
+
+    send pin-region
+    until_true overlay_open
+    xdotool key a sleep 0.2
+    drag 200 300 399 399
+    sleep 0.4
+    xdotool key e sleep 0.1
+    drag 230 320 330 380
+    sleep 0.3
+    xdotool key Return
+    check "a region can be pinned" until_true xdotool search --name 'PickPic pin'
+    sleep 0.4
+    look pinned
+    "$bin" capture 200,300,200x100 -o "$work/pinned.png"
+    check "with what was drawn on it" pixel_is "$work/pinned.png" 80 20 E62828
+    xdotool mousemove 300 350 key Escape sleep 0.2 windowclose "$(xdotool search --name 'PickPic pin' | head -1)"
+
     send open "$work/page.png"
     check "editor opens" until_true xdotool search --name Editor
     editor=$(xdotool search --name Editor | head -1)

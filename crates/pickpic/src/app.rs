@@ -9,9 +9,10 @@ use crate::tasks::{self, Job, Meta, Payload, Saved, Uploading};
 use crate::tray::Tray;
 use crate::views::editor::Editor;
 use crate::views::main::Main;
-use crate::views::overlay::{hex, Overlay, Selection};
+use crate::views::overlay::{hex, Choice, Overlay, Selection};
 use crate::views::small::{Bar, Edge, Pin, Toast};
 use anyhow::{ensure, Context as _, Result};
+use pickpic_core::annotate::Document;
 use pickpic_core::config::{Action, AfterCapture, Language, Paths, RecordFormat, Settings, Trigger, Workflow};
 use pickpic_core::history::{Entry, History};
 use pickpic_core::i18n::{self, t};
@@ -46,9 +47,9 @@ pub enum Command {
     Quit,
 
     Captured(Action, Result<Box<Desktop>>),
-    /// More than one only for [`Action::Region`].
-    Selected(Option<Vec<Rect>>),
+    Selected(Option<Choice>),
     RedrawOverlays(WindowId),
+    FocusOverlay(WindowId),
     Recorded(Result<Option<Recording>>),
     /// After the external programs, with the reason if one failed.
     /// The last is what went wrong, if anything did.
@@ -491,25 +492,28 @@ impl App {
             self.restore_main(target);
             return self.fail(target, t("The selection window cannot be opened", "無法開啟選取視窗"));
         }
-        self.focus_overlay();
+        let first = self.overlays[0];
+        selection.borrow_mut().focused = Some(first);
+        self.previous_focus = self.focus_overlay(first);
     }
 
-    /// Popups get no keyboard input on X11 unless they take it.
-    fn focus_overlay(&mut self) {
+    /// Popups get no keyboard input on X11 unless they take it. Returns the
+    /// window that had it before.
+    fn focus_overlay(&self, id: WindowId) -> Option<u64> {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        let Some(gui) = self.overlays.first().and_then(|id| self.windows.get(id)) else { return };
+        let gui = self.windows.get(&id)?;
         gui.window.focus_window();
         let handle = match gui.window.window_handle().map(|h| h.as_raw()) {
             // 32 bits wide on 32-bit systems.
             #[allow(clippy::unnecessary_cast)]
             Ok(RawWindowHandle::Xlib(h)) => h.window as u64,
             Ok(RawWindowHandle::Win32(h)) => h.hwnd.get() as usize as u64,
-            _ => return,
+            _ => return None,
         };
-        self.previous_focus = self.screen.as_ref().and_then(|s| s.take_focus(handle));
+        self.screen.as_ref()?.take_focus(handle)
     }
 
-    fn selected(&mut self, target: &ActiveEventLoop, regions: Option<Vec<Rect>>) {
+    fn selected(&mut self, target: &ActiveEventLoop, choice: Option<Choice>) {
         for id in std::mem::take(&mut self.overlays) {
             self.windows.remove(&id);
         }
@@ -517,8 +521,8 @@ impl App {
             screen.restore_focus(focus);
         }
         let Some(selection) = self.selection.take() else { return };
-        let selection = selection.borrow();
-        let regions = regions.unwrap_or_default();
+        let mut selection = selection.borrow_mut();
+        let Some(Choice { regions, tasks }) = choice else { return self.restore_main(target) };
         let Some(&rect) = regions.first() else { return self.restore_main(target) };
         let purpose = selection.purpose;
         if matches!(purpose, Action::Record | Action::Scrolling) {
@@ -540,6 +544,22 @@ impl App {
             }
             return;
         }
+        let pin = purpose == Action::PinRegion && tasks.is_none();
+        let tasks = tasks.unwrap_or_else(|| self.active_settings().after_capture);
+        let (x, y) = (rect.x + rect.w as i32 / 2, rect.y + rect.h as i32 / 2);
+        let meta = self.meta(selection.desktop.windows.iter().find(|w| w.rect.contains(x, y)));
+        if purpose == Action::Region {
+            self.last_region = regions.clone();
+        }
+        if let Some(mut notes) = selection.notes.take().filter(|notes| !notes.is_empty()) {
+            if tasks.open_editor && !pin && regions.len() == 1 {
+                // They can still be changed there.
+                let area = selection.desktop.area;
+                let part = notes.into_document().part(rect.translate(-area.x, -area.y));
+                return self.edit(target, part, meta);
+            }
+            selection.desktop.image = notes.export();
+        }
         let Some(image) = selection.desktop.gather(&regions) else { return };
         match purpose {
             Action::ScanQr => match pickpic_core::qr::decode(&image) {
@@ -555,14 +575,8 @@ impl App {
                     self.show_toast(target, toast);
                 }
             },
-            Action::PinRegion => self.pin(target, Arc::new(image), Some(rect)),
-            _ => {
-                self.last_region = regions;
-                let (x, y) = (rect.x + rect.w as i32 / 2, rect.y + rect.h as i32 / 2);
-                let meta = self.meta(selection.desktop.windows.iter().find(|w| w.rect.contains(x, y)));
-                let tasks = self.active_settings().after_capture;
-                self.finish(target, Arc::new(image), meta, tasks);
-            }
+            _ if pin => self.pin(target, Arc::new(image), Some(rect)),
+            _ => self.finish(target, Arc::new(image), meta, tasks),
         }
     }
 
@@ -660,7 +674,7 @@ impl App {
             if let Some(remark) = self.remark.take() {
                 self.show_toast(target, Toast::new(remark, format!("{} × {}", image.width(), image.height())));
             }
-            return self.edit(target, &image, meta);
+            return self.edit(target, Document::new((*image).clone()), meta);
         }
         if tasks.pin {
             self.pin(target, image.clone(), None);
@@ -781,18 +795,19 @@ impl App {
         }
     }
 
-    fn edit(&mut self, target: &ActiveEventLoop, image: &RgbaImage, meta: Meta) {
+    fn edit(&mut self, target: &ActiveEventLoop, doc: Document, meta: Meta) {
         let room = target.primary_monitor().map_or((1200.0, 800.0), |m| {
             let size = m.size().to_logical::<f64>(m.scale_factor());
             (size.width * 0.85, size.height * 0.8)
         });
-        let (w, h) = (image.width() as f64 + 40.0, image.height() as f64 + 130.0);
+        let (w, h) = doc.size();
+        let (w, h) = (w as f64 + 40.0, h as f64 + 130.0);
         let title = format!("PickPic — {}", t("Editor", "編輯器"));
         let attributes = self.attributes(&title, Style::Normal).with_inner_size(LogicalSize::new(
             w.clamp(1110.0_f64.min(room.0), room.0),
             h.clamp(520.0_f64.min(room.1), room.1),
         ));
-        self.open(target, attributes, Box::new(Editor::new(image.clone(), meta)));
+        self.open(target, attributes, Box::new(Editor::new(doc, meta)));
     }
 
     fn pin(&mut self, target: &ActiveEventLoop, image: Arc<RgbaImage>, at: Option<Rect>) {
@@ -806,7 +821,7 @@ impl App {
 
     fn open_file(&mut self, target: &ActiveEventLoop, path: &Path) {
         match read_image(path) {
-            Ok(image) => self.edit(target, &image, Meta::default()),
+            Ok(image) => self.edit(target, Document::new(image), Meta::default()),
             Err(e) => self.fail(target, format!("{e:#}")),
         }
     }
@@ -952,7 +967,10 @@ impl App {
                     }
                 }
             }
-            Command::Selected(regions) => self.selected(target, regions),
+            Command::Selected(choice) => self.selected(target, choice),
+            Command::FocusOverlay(id) => {
+                self.focus_overlay(id);
+            }
             Command::RedrawOverlays(except) => {
                 for id in self.overlays.iter().filter(|id| **id != except) {
                     if let Some(gui) = self.windows.get(id) {
@@ -997,7 +1015,7 @@ impl App {
                 }
             }
             Command::Finish(image, meta, tasks) => self.finish(target, image, meta, tasks),
-            Command::Edit(image, meta) => self.edit(target, &image, meta),
+            Command::Edit(image, meta) => self.edit(target, Document::new((*image).clone()), meta),
             Command::Open(path) => self.open_file(target, &path),
             Command::Insert(window, path) => self.insert(target, window, &path),
             Command::CopyFile(path) => match read_image(&path) {

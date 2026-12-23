@@ -159,6 +159,39 @@ clipboard_offers() { xclip -selection clipboard -o -t TARGETS | grep -qx image/p
 check "image is on the clipboard" until_true clipboard_offers
 [ -z "$shots" ] || import -window root "$shots/toast.png"
 
+# Drawing on the region before it is saved, and a second region with Ctrl.
+timeout 20 wine pickpic.exe region
+check "selector opens for drawing" until_true xdotool search --name 'PickPic selection'
+sleep 1
+xdotool key a sleep 0.3
+slow_drag() { xdotool mousemove "$1" "$2" sleep 0.2 mousedown 1 sleep 0.2 mousemove $((($1 + $3) / 2)) $((($2 + $4) / 2)) \
+    sleep 0.1 mousemove "$3" "$4" sleep 0.2 mouseup 1 sleep 0.5; }
+slow_drag 300 200 499 319
+xdotool key r sleep 0.3
+slow_drag 340 230 420 290
+xdotool key t sleep 0.3 mousemove 440 240 click 1 sleep 0.5 type 'ab'
+sleep 0.3
+[ -z "$shots" ] || import -window root "$shots/annotate.png"
+xdotool key Escape sleep 0.3 key Escape sleep 0.3 key Escape sleep 0.3 keydown ctrl sleep 0.2
+slow_drag 600 440 699 489
+xdotool keyup ctrl sleep 0.2
+[ -z "$shots" ] || import -window root "$shots/several.png"
+xdotool key Return
+check "two regions are saved as one picture" until_true size_is Screenshots/shot-2.png 400x290
+check "the drawing is on it" pixel_is Screenshots/shot-2.png 40,60 E62828
+check "the text is on it" test "$(convert Screenshots/shot-2.png -crop 60x50+130+30 -fill black +opaque '#E62828' \
+    -fill white -opaque '#E62828' -format '%[fx:int(mean*w*h)]' info:)" -gt 30
+check "nothing is between the regions" test "$(convert Screenshots/shot-2.png -format '%[fx:p{250,100}.a]' info:)" = 0
+
+# Pasted into the editor that is open since the start.
+convert -size 60x40 xc:'#C020A0' "$work/logo.png"
+xclip -selection clipboard -t image/png -i "$work/logo.png"
+editor=$(xdotool search --name '^PickPic . ' | head -1)
+xdotool windowactivate --sync "$editor" sleep 0.5 key ctrl+v sleep 1
+[ -z "$shots" ] || import -window root "$shots/pasted.png"
+xdotool key ctrl+s
+check "a picture can be pasted" until_true pixel_is Screenshots/shot-3.png 100,50 C020A0
+
 for i in $(seq 200); do printf 'line %d of a long document %d\r\n' "$i" $((i * 7919)); done > "$work/long.txt"
 wine notepad 'Z:'"$(echo "$work/long.txt" | tr / '\\')" 2>/dev/null &
 check "Notepad opens" until_true xdotool search --name 'long'
@@ -171,12 +204,12 @@ sleep 1
 xdotool mousemove 520 270 sleep 0.2 mousedown 1 sleep 0.1 mousemove 700 400 sleep 0.1 mousemove 1099 639 sleep 0.2 \
     mouseup 1 sleep 0.4 key Return
 long_wait() { for _ in $(seq 40); do "$@" && return; sleep 1; done; return 1; }
-check "scrolling capture is saved" long_wait test -s Screenshots/shot-2.png
+check "scrolling capture is saved" long_wait test -s Screenshots/shot-4.png
 sleep 1
-height=$(identify -format %h Screenshots/shot-2.png 2>/dev/null)
+height=$(identify -format %h Screenshots/shot-4.png 2>/dev/null)
 echo "      stitched height: ${height:-none}"
 check "scrolling capture has the whole document" test "${height:-0}" -gt 2400
-[ -z "$shots" ] || cp Screenshots/shot-2.png "$shots/scrolling.png"
+[ -z "$shots" ] || cp Screenshots/shot-4.png "$shots/scrolling.png"
 xdotool windowclose "$notepad"
 
 check "workflow starts by name" timeout 20 wine pickpic.exe workflow "Meine Doku"

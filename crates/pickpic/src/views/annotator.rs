@@ -54,6 +54,8 @@ enum Drag {
     Handle { index: usize, handle: usize },
 }
 
+/// How far beside an item a click still counts, in points.
+const TOLERANCE: f32 = 6.0;
 /// First of the pictures in the galleries.
 const SHAPES: u64 = 100;
 const STAMPS: u64 = 400;
@@ -82,10 +84,12 @@ pub struct Annotator {
     typing: Option<usize>,
     drag: Option<Drag>,
     revision: u64,
+    /// Whether to offer the tools that change the picture as a whole.
+    reshaping: bool,
 }
 
 impl Annotator {
-    pub fn new(doc: Document, tool: Tool) -> Self {
+    pub fn new(doc: Document, tool: Tool, reshaping: bool) -> Self {
         Self {
             doc,
             tool,
@@ -97,7 +101,59 @@ impl Annotator {
             typing: None,
             drag: None,
             revision: 0,
+            reshaping,
         }
+    }
+
+    pub fn into_document(mut self) -> Document {
+        self.finish_typing();
+        self.doc
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.doc.items().is_empty()
+    }
+
+    /// Whether the mouse would do something here, rather than nothing.
+    pub fn takes(&self, p: Pt, zoom: f32) -> bool {
+        let tolerance = TOLERANCE / zoom;
+        self.tool != Tool::Select || self.handle_at(p, tolerance).is_some() || self.doc.hit(p, tolerance).is_some()
+    }
+
+    /// Whether an item is selected.
+    pub fn has_selected(&self) -> bool {
+        self.selected.is_some()
+    }
+
+    /// Where text is being typed.
+    pub fn typing_at(&self) -> Option<Pt> {
+        Some(self.doc.items().get(self.typing?)?.bounds().min)
+    }
+
+    /// Leaves what is going on, one step at a time. Returns false if there is
+    /// nothing to leave.
+    pub fn step_back(&mut self) -> bool {
+        if self.typing.is_some() {
+            self.finish_typing();
+        } else if self.selected.is_some() {
+            self.selected = None;
+        } else if self.tool != Tool::Select {
+            self.choose(Tool::Select);
+        } else {
+            return false;
+        }
+        true
+    }
+
+    pub fn deselect(&mut self) {
+        self.finish_typing();
+        self.selected = None;
+    }
+
+    fn tools(&self) -> impl Iterator<Item = (Tool, Key, &'static str)> {
+        let reshaping = self.reshaping;
+        let all = Tool::all(self.shape, self.stamp).into_iter();
+        all.filter(move |(tool, ..)| reshaping || !matches!(tool, Tool::Crop | Tool::CutOut))
     }
 
     /// Size of the picture.
@@ -235,8 +291,8 @@ impl Annotator {
             }
         }
         if plain {
-            let tools = Tool::all(self.shape, self.stamp);
-            if let Some((tool, ..)) = tools.into_iter().find(|(_, key, _)| ui.input(|i| i.key_pressed(*key))) {
+            let chosen = self.tools().find(|(_, key, _)| ui.input(|i| i.key_pressed(*key)));
+            if let Some((tool, ..)) = chosen {
                 self.choose(tool);
             }
         }
@@ -247,7 +303,7 @@ impl Annotator {
 
     pub fn tool_buttons(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         self.draw_gallery(ui, cx);
-        for (tool, key, name) in Tool::all(self.shape, self.stamp) {
+        for (tool, key, name) in self.tools() {
             let (rect, response, color) = icon_button(ui, self.tool == tool, true);
             let shape = matches!(tool, Tool::Draw(Kind::Shape(_)));
             let stamp = matches!(tool, Tool::Draw(Kind::Stamp(_) | Kind::Label));
@@ -507,7 +563,7 @@ impl Annotator {
     /// Lets the mouse draw and change annotations. `to_image` finds the place in
     /// the picture, which is shown `zoom` times as large.
     pub fn pointer(&mut self, ui: &egui::Ui, response: &egui::Response, to_image: &dyn Fn(Pos2) -> Pt, zoom: f32) {
-        let tolerance = 6.0 / zoom;
+        let tolerance = TOLERANCE / zoom;
         let Some(pointer) = response.interact_pointer_pos().or(response.hover_pos()) else { return };
         let here = to_image(pointer);
         if response.drag_started_by(PointerButton::Primary) {

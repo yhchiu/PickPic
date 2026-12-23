@@ -53,7 +53,9 @@ pub fn after_capture(
 
 pub fn capture(ui: &mut egui::Ui, c: &mut Capture) {
     ui.checkbox(&mut c.include_cursor, t("Include the mouse pointer", "包含滑鼠游標"));
-    ui.checkbox(&mut c.quick_select, t("Finish when the mouse is released", "放開滑鼠即完成選取"));
+    let quick = t("Finish when the mouse is released, without drawing first", "放開滑鼠即完成選取，不先標註");
+    let hint = t("The A key switches this while selecting", "選取時按 A 可臨時切換");
+    ui.checkbox(&mut c.quick_select, quick).on_hover_text(hint);
     ui.checkbox(&mut c.detect_windows, t("Detect windows", "自動偵測視窗"));
     ui.checkbox(&mut c.show_magnifier, t("Show the magnifier", "顯示放大鏡"));
     ui.horizontal(|ui| {

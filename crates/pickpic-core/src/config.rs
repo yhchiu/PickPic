@@ -242,6 +242,14 @@ impl AfterCapture {
         notify: false,
         programs: Vec::new(),
     };
+
+    pub fn copy_only() -> Self {
+        Self { copy_image: true, notify: true, ..Self::NOTHING }
+    }
+
+    pub fn save_only() -> Self {
+        Self { save_file: true, notify: true, ..Self::NOTHING }
+    }
 }
 
 impl Default for AfterCapture {

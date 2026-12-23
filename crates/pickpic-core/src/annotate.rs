@@ -631,6 +631,15 @@ impl Document {
         self.below = None;
     }
 
+    /// Part of the picture as a document of its own, which cannot be undone to
+    /// the whole.
+    pub fn part(mut self, area: Rect) -> Self {
+        self.crop(area);
+        self.undo.clear();
+        self.redo.clear();
+        self
+    }
+
     /// Removes a strip that reaches across the whole height or else the whole
     /// width, and joins what is left. Annotations inside it go as well.
     pub fn cut_out(&mut self, strip: Rect) {
@@ -1003,6 +1012,8 @@ mod tests {
         assert_eq!(doc.items()[0].points[0], pt(10.0, 20.0));
         doc.undo();
         assert_eq!(doc.size(), (100, 80));
+        let part = doc.part(Rect::new(20, 10, 60, 500));
+        assert_eq!((part.size(), part.can_undo()), ((60, 70), false));
     }
 
     #[test]

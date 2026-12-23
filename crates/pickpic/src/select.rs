@@ -66,13 +66,17 @@ pub struct Selector {
     windows: Vec<Rect>,
     bounds: Rect,
     /// Done with the first region, without adjusting it.
-    quick: bool,
+    pub quick: bool,
     /// Whether more than one region can be chosen.
     pub multiple: bool,
     /// Whether that is happening. Then every further region joins the others.
     adding: bool,
     /// Regions besides the current one. Empty while hovering.
     others: Vec<Rect>,
+    /// Work has been put into the current region, so only a drag replaces it.
+    pub settled: bool,
+    /// The region before a new one is dragged.
+    before: Option<Rect>,
     phase: Phase,
     pub pointer: (i32, i32),
 }
@@ -88,6 +92,8 @@ impl Selector {
             multiple: false,
             adding: false,
             others: Vec::new(),
+            settled: false,
+            before: None,
             phase: Phase::Hover,
             pointer,
         }
@@ -101,6 +107,11 @@ impl Selector {
             Phase::Drag { from } => Rect::from_corners(from, self.pointer).intersect(&self.bounds),
             Phase::Adjust { rect, .. } => Some(rect),
         }
+    }
+
+    /// All that are highlighted.
+    pub fn regions(&self) -> Vec<Rect> {
+        self.others.iter().copied().chain(self.current()).collect()
     }
 
     pub fn others(&self) -> &[Rect] {
@@ -196,11 +207,20 @@ impl Selector {
             Phase::Adjust { rect, grab } if rect.contains(x, y) => {
                 *grab = Some(Grab::Move { dx: x - rect.x, dy: y - rect.y });
             }
-            _ => self.phase = Phase::Drag { from: (x, y) },
+            _ => {
+                self.before = if let Phase::Adjust { rect, .. } = self.phase { Some(rect) } else { None };
+                self.phase = Phase::Drag { from: (x, y) };
+            }
         }
     }
 
     pub fn released(&mut self) -> Outcome {
+        if let (Some(rect), Phase::Drag { from }) = (self.before.take(), self.phase) {
+            if self.settled && self.is_click(from) {
+                self.phase = Phase::Adjust { rect, grab: None };
+                return Outcome::Continue;
+            }
+        }
         match &mut self.phase {
             Phase::Drag { .. } => match self.current() {
                 Some(rect) if self.quick && !self.adding => Outcome::Done(vec![rect]),
@@ -250,7 +270,7 @@ impl Selector {
     }
 
     pub fn confirm(&self) -> Outcome {
-        let regions: Vec<Rect> = self.others.iter().copied().chain(self.current()).collect();
+        let regions = self.regions();
         if regions.is_empty() {
             Outcome::Continue
         } else {
@@ -334,6 +354,21 @@ mod tests {
         s.nudge(-10, 0, false);
         s.nudge(5, 5, true);
         assert_eq!(s.confirm(), Outcome::Done(vec![Rect::new(180, 210, 155, 125)]));
+    }
+
+    #[test]
+    fn a_stray_click_does_not_replace_a_settled_region() {
+        let mut s = selector(false);
+        drag(&mut s, (600, 600), (699, 699));
+        let chosen = s.current();
+        s.settled = true;
+        drag(&mut s, (150, 150), (151, 151));
+        assert_eq!(s.current(), chosen);
+        drag(&mut s, (150, 150), (189, 189));
+        assert_eq!(s.current(), Some(Rect::new(150, 150, 40, 40)));
+        s.settled = false;
+        drag(&mut s, (110, 110), (111, 111));
+        assert_eq!(s.current(), Some(WINDOW));
     }
 
     #[test]
