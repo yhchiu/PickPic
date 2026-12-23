@@ -7,7 +7,10 @@ use crate::numbering::Numbering;
 use crate::{text, Rect};
 use image::RgbaImage;
 use std::sync::Arc;
-use tiny_skia::{BlendMode, FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, PixmapMut, Stroke, Transform};
+use tiny_skia::{
+    BlendMode, FillRule, FilterQuality, LineCap, LineJoin, Paint, Path, PathBuilder, PixmapMut, PixmapPaint, PixmapRef,
+    Stroke, Transform,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Pt {
@@ -41,13 +44,15 @@ pub enum Kind {
     Stamp(Stamp),
     /// A text stamp: words in a frame.
     Label,
+    /// Another picture on top of this one.
+    Image,
 }
 
 impl Kind {
     /// Shapes defined by two opposite corners.
     pub fn is_box(self) -> bool {
-        use Kind::{Blur, Erase, Highlight, Magnify, Pixelate, Spotlight};
-        self.is_figure() || matches!(self, Highlight | Blur | Pixelate | Erase | Magnify | Spotlight)
+        use Kind::{Blur, Erase, Highlight, Image, Magnify, Pixelate, Spotlight};
+        self.is_figure() || matches!(self, Highlight | Blur | Pixelate | Erase | Magnify | Spotlight | Image)
     }
 
     /// Closed outlines, which can be filled and hold text.
@@ -110,6 +115,8 @@ pub struct Item {
     pub style: Style,
     pub text: String,
     pub number: u32,
+    /// What an [`Kind::Image`] shows, premultiplied.
+    pub picture: Option<Arc<RgbaImage>>,
 }
 
 /// Axis-aligned float box: left, top, right, bottom.
@@ -147,7 +154,21 @@ impl Bounds {
 
 impl Item {
     pub fn new(kind: Kind, points: Vec<Pt>, style: Style) -> Self {
-        Self { kind, points, style, text: String::new(), number: 0 }
+        Self { kind, points, style, text: String::new(), number: 0, picture: None }
+    }
+
+    /// A picture around `center`, moved and made smaller as needed to stay
+    /// `within` an area.
+    pub fn image(mut picture: RgbaImage, center: Pt, within: Rect) -> Self {
+        premultiply(&mut picture);
+        let (w, h) = (picture.width().max(1) as f32, picture.height().max(1) as f32);
+        let scale = (within.w as f32 / w).min(within.h as f32 / h).min(1.0);
+        let (w, h) = ((w * scale).round().max(1.0), (h * scale).round().max(1.0));
+        let place =
+            Rect::new((center.x - w / 2.0).round() as i32, (center.y - h / 2.0).round() as i32, w as u32, h as u32);
+        let place = place.clamp_into(&within);
+        let points = vec![pt(place.x as f32, place.y as f32), pt(place.right() as f32, place.bottom() as f32)];
+        Self { picture: Some(Arc::new(picture)), ..Self::new(Kind::Image, points, Style::default()) }
     }
 
     /// Outline of closed shapes. Drawing one from right to left or upwards
@@ -198,7 +219,9 @@ impl Item {
                 let (x, y) = self.label_reach();
                 Bounds { min: pt(first.x - x, first.y - y), max: pt(first.x + x, first.y + y) }
             }
-            Kind::Highlight | Kind::Blur | Kind::Pixelate | Kind::Erase | Kind::Spotlight => Bounds::of(&self.points),
+            Kind::Highlight | Kind::Blur | Kind::Pixelate | Kind::Erase | Kind::Spotlight | Kind::Image => {
+                Bounds::of(&self.points)
+            }
             Kind::Arrow => Bounds::of(&self.points).grow(self.style.width * 2.5),
             _ => Bounds::of(&self.points).grow(self.style.width / 2.0),
         }
@@ -254,13 +277,20 @@ impl Item {
         }
     }
 
-    pub fn drag_handle(&mut self, handle: usize, to: Pt) {
+    pub fn drag_handle(&mut self, handle: usize, mut to: Pt) {
         if let Kind::Stamp(_) = self.kind {
             // Stamps keep their centre and proportions.
             let center = self.points[0];
             let reach = (to.x - center.x).abs().max((to.y - center.y).abs());
             self.style.stamp_size = (reach * 2.0).clamp(8.0, 4000.0);
             return;
+        }
+        if let (Some(picture), Some(fixed)) = (&self.picture, self.handles().get(handle ^ 1)) {
+            // Pictures keep their proportions; the opposite corner stays.
+            let (w, h) = (picture.width() as f32, picture.height() as f32);
+            let (dx, dy) = (to.x - fixed.x, to.y - fixed.y);
+            let scale = (dx.abs() / w).max(dy.abs() / h).max(8.0 / w.max(h));
+            to = pt(fixed.x + (w * scale).copysign(dx), fixed.y + (h * scale).copysign(dy));
         }
         match handle {
             0 | 1 => self.points[handle] = to,
@@ -442,6 +472,25 @@ impl Item {
                 draw_centered(&mut pixmap, &label, size, center, &solid(contrast(self.style.color)));
             }
             Kind::Blur | Kind::Pixelate | Kind::Erase => unreachable!("handled above"),
+            Kind::Image => {
+                let Some(picture) = &self.picture else { return };
+                // Whole pixels keep it sharp.
+                let (x, y) = (bounds.min.x.round(), bounds.min.y.round());
+                let size = ((bounds.max.x - bounds.min.x).round(), (bounds.max.y - bounds.min.y).round());
+                let scale = (size.0 / picture.width() as f32, size.1 / picture.height() as f32);
+                let smaller = scale.0 < 1.0 && size.0 >= 1.0 && size.1 >= 1.0;
+                let small = smaller.then(|| image::imageops::thumbnail(&**picture, size.0 as u32, size.1 as u32));
+                let (shown, scale) = match &small {
+                    Some(small) => (small, (1.0, 1.0)),
+                    None => (&**picture, scale),
+                };
+                let quality = if scale == (1.0, 1.0) { FilterQuality::Nearest } else { FilterQuality::Bicubic };
+                let how = PixmapPaint { quality, ..PixmapPaint::default() };
+                let place = Transform::from_row(scale.0, 0.0, 0.0, scale.1, x, y);
+                if let Some(shown) = PixmapRef::from_bytes(shown, shown.width(), shown.height()) {
+                    pixmap.draw_pixmap(0, 0, shown, &how, place, None);
+                }
+            }
             // They work together, see [`Document::draw`].
             Kind::Spotlight => {}
         }
@@ -826,6 +875,35 @@ mod tests {
         assert_eq!(item.bounds().min, pt(18.0, 8.0));
         item.drag_handle(1, pt(60.0, 45.0));
         assert_eq!((item.style.stamp_size, item.bounds().max), (20.0, pt(60.0, 50.0)));
+    }
+
+    #[test]
+    fn pictures_are_placed_exactly_and_keep_their_proportions() {
+        let half = Rgba([0, 0, 200, 128]);
+        let picture = RgbaImage::from_fn(20, 10, |x, _| if x < 10 { Rgba([0, 90, 0, 255]) } else { half });
+        let all = Rect::new(0, 0, 100, 80);
+        let mut doc = doc();
+        let at = doc.add(Item::image(picture, pt(50.0, 40.0), all));
+        let out = doc.render();
+        assert_eq!([(39, 40), (40, 35), (49, 44), (60, 40)].map(|(x, y)| out.get_pixel(x, y).0[0]), [255, 0, 0, 255]);
+        let mixed = out.get_pixel(55, 40).0;
+        assert!(mixed[0].abs_diff(127) < 2 && mixed[2].abs_diff(227) < 2, "{mixed:?}");
+
+        for (handle, to, points) in [
+            (1, pt(80.0, 40.0), (pt(40.0, 35.0), pt(80.0, 55.0))),
+            (2, pt(20.0, 60.0), (pt(20.0, 35.0), pt(80.0, 65.0))),
+        ] {
+            let item = doc.item_mut(at).unwrap();
+            item.drag_handle(handle, to);
+            assert_eq!((item.points[0], item.points[1]), points);
+        }
+        assert_eq!(doc.render().get_pixel(45, 60).0, [0, 90, 0, 255]);
+
+        // One that is too large is made to fit.
+        let large = Item::image(RgbaImage::from_pixel(400, 100, half), pt(90.0, 40.0), all);
+        assert_eq!((large.points[0], large.points[1]), (pt(0.0, 28.0), pt(100.0, 53.0)));
+        doc.add(large);
+        assert_eq!(doc.render().get_pixel(99, 52).0[3], 255);
     }
 
     #[test]

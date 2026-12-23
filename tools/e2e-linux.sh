@@ -417,8 +417,32 @@ if [ "$PICKPIC_E2E_PART" = edit ]; then
     check "two strips are cut out" size_is "$file" 360x260
     check "what was in them is gone" test "$(count "$file" '#F0E0D0')" = 93600
     for i in 1 2; do xdotool key ctrl+z sleep 0.1; done
+    # Pasted into the middle, then made twice as large by its corner.
+    convert -size 60x40 xc:'#C020A0' "$work/logo.png"
+    xclip -selection clipboard -t image/png -i "$work/logo.png"
+    xdotool windowfocus "$editor" sleep 0.2 key ctrl+v sleep 0.8
+    look pasted
     saved
-    check "cutting out can be undone" test "$(compare -metric AE "$file" "$work/page.png" null: 2>&1)" = 0
+    echo "      pasted: $(count "$file" '#C020A0') pixels"
+    check "a picture can be pasted" test "$(count "$file" '#C020A0')" = 2400
+    check "it is in the middle" pixel_is "$file" 170 130 C020A0
+    on 230 170 290 200
+    saved
+    echo "      enlarged: $(count "$file" '#C020A0') pixels"
+    check "it can be enlarged" test "$(count "$file" '#C020A0')" -ge 9300
+    # What was copied here can be pasted here; the same picture covers itself.
+    before=$file
+    xdotool key ctrl+c
+    until_true clipboard_offers image/png
+    sleep 0.5
+    xdotool key ctrl+v sleep 0.5 key --repeat 5 Left sleep 0.3
+    saved
+    check "a copy can be pasted" test "$(convert "$file" -crop 395x300+0+0 +repage "$work/a.png"
+        convert "$before" -crop 395x300+5+0 +repage "$work/b.png"
+        compare -metric AE "$work/a.png" "$work/b.png" null: 2>&1)" = 0
+    for i in 1 2 3 4 5 6 7 8; do xdotool key ctrl+z sleep 0.1; done
+    saved
+    check "cutting out and pasting can be undone" test "$(compare -metric AE "$file" "$work/page.png" null: 2>&1)" = 0
     send quit
     finish
 fi

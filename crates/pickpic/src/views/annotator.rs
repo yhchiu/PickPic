@@ -7,7 +7,7 @@ use pickpic_core::annotate::{pt, Document, Item, Kind, Pt, Style};
 use pickpic_core::figures::{self, Shape, Stamp};
 use pickpic_core::i18n::t;
 use pickpic_core::numbering::Numbering;
-use pickpic_core::RgbaImage;
+use pickpic_core::{Rect, RgbaImage};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -145,6 +145,13 @@ impl Annotator {
         self.tool = Tool::Select;
     }
 
+    /// Puts a picture on top, around `center` but `within` an area.
+    pub fn insert(&mut self, picture: RgbaImage, center: Pt, within: Rect) {
+        self.choose(Tool::Select);
+        self.selected = Some(self.doc.add(Item::image(picture, center, within)));
+        self.revision += 1;
+    }
+
     fn finish_typing(&mut self) {
         if let Some(index) = self.typing.take() {
             if self.doc.items().get(index).is_some_and(Item::is_degenerate) {
@@ -238,8 +245,7 @@ impl Annotator {
 
     // ---- Controls ----
 
-    /// Buttons for the tools, and for undoing.
-    pub fn toolbar(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
+    pub fn tool_buttons(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         self.draw_gallery(ui, cx);
         for (tool, key, name) in Tool::all(self.shape, self.stamp) {
             let (rect, response, color) = icon_button(ui, self.tool == tool, true);
@@ -261,7 +267,9 @@ impl Annotator {
                 popup.show(|ui| if shape { self.shape_gallery(ui) } else { self.stamp_gallery(ui) });
             }
         }
-        ui.separator();
+    }
+
+    pub fn undo_buttons(&mut self, ui: &mut egui::Ui) {
         for (redo, possible, hint) in [
             (false, self.doc.can_undo(), t("Undo (Ctrl+Z)", "復原 (Ctrl+Z)")),
             (true, self.doc.can_redo(), t("Redo (Ctrl+Y)", "重做 (Ctrl+Y)")),
@@ -387,6 +395,10 @@ impl Annotator {
                     self.doc.darken(dark);
                     self.revision += 1;
                 }
+                return;
+            }
+            Kind::Image => {
+                ui.label(t("Drag a corner to change its size.", "拖曳角落可調整大小。"));
                 return;
             }
             _ => {}
@@ -682,8 +694,21 @@ fn constrain(kind: Kind, from: Pt, to: Pt) -> Pt {
     pt(from.x + side.copysign(dx), from.y + side.copysign(dy))
 }
 
+/// A picture that was just pasted.
+pub fn pasted(ui: &egui::Ui) -> Option<RgbaImage> {
+    let image = ui.input(|i| {
+        i.events.iter().find_map(|event| match event {
+            egui::Event::PasteImage(image) => Some(image.clone()),
+            _ => None,
+        })
+    })?;
+    let bytes = image.pixels().iter().flat_map(|color| color.to_srgba_unmultiplied()).collect();
+    let [w, h] = image.resolution();
+    RgbaImage::from_raw(w as u32, h as u32, bytes)
+}
+
 /// A button for a symbol: where to draw that, and in which colour.
-fn icon_button(ui: &mut egui::Ui, selected: bool, enabled: bool) -> (egui::Rect, egui::Response, Color32) {
+pub fn icon_button(ui: &mut egui::Ui, selected: bool, enabled: bool) -> (egui::Rect, egui::Response, Color32) {
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(vec2(30.0, 30.0), sense);
     let visuals = ui.style().interact_selectable(&response, selected);
@@ -714,7 +739,7 @@ fn draw_undo(painter: &egui::Painter, r: egui::Rect, redo: bool, color: Color32)
 }
 
 /// Tool symbols are drawn, not taken from a font that may lack them.
-fn draw_tool(painter: &egui::Painter, r: egui::Rect, tool: Tool, color: Color32) {
+pub fn draw_tool(painter: &egui::Painter, r: egui::Rect, tool: Tool, color: Color32) {
     let line = Stroke::new(1.6, color);
     let at = |x: f32, y: f32| pos2(egui::lerp(r.left()..=r.right(), x), egui::lerp(r.top()..=r.bottom(), y));
     let path = |points: &[(f32, f32)]| {
@@ -810,6 +835,11 @@ fn draw_tool(painter: &egui::Painter, r: egui::Rect, tool: Tool, color: Color32)
                 path(&[(0.72, 0.72), (1.0, 1.0)]);
                 path(&[(0.22, 0.42), (0.62, 0.42)]);
                 path(&[(0.42, 0.22), (0.42, 0.62)]);
+            }
+            Kind::Image => {
+                painter.rect_stroke(r.shrink2(vec2(-0.5, 1.5)), 1.5, line, StrokeKind::Middle);
+                path(&[(0.05, 0.8), (0.35, 0.45), (0.6, 0.75), (0.75, 0.6), (0.95, 0.8)]);
+                painter.circle_filled(at(0.72, 0.33), 1.6, color);
             }
             Kind::Spotlight => {
                 painter.rect_filled(r, 1.0, color.gamma_multiply(0.35));

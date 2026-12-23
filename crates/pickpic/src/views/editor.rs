@@ -1,6 +1,6 @@
 //! The annotation editor.
 
-use super::annotator::{Annotator, Tool};
+use super::annotator::{draw_tool, icon_button, Annotator, Tool};
 use super::FULL;
 use crate::app::Command;
 use crate::gui::{Cx, View, ACCENT, DANGER, ON_ACCENT};
@@ -27,13 +27,17 @@ pub struct Editor {
     zoom: Option<f32>,
     pan: egui::Vec2,
     panning: bool,
+    /// Place in the picture that is in the middle of the window.
+    middle: Pt,
     /// Revision of the picture on display.
     shown: Option<u64>,
 }
 
 impl Editor {
     pub fn new(image: RgbaImage, meta: Meta) -> Self {
+        let middle = pt(image.width() as f32 / 2.0, image.height() as f32 / 2.0);
         Self {
+            middle,
             notes: Annotator::new(Document::new(image), Tool::Draw(Kind::Rect)),
             meta,
             area: None,
@@ -53,6 +57,12 @@ impl Editor {
             Tool::CutOut => self.notes.reshape(|doc| doc.cut_out(area)),
             _ => {}
         }
+    }
+
+    /// Puts another picture into the middle of what is visible.
+    pub fn insert(&mut self, picture: RgbaImage) {
+        let (w, h) = self.notes.size();
+        self.notes.insert(picture, self.middle, Rect::new(0, 0, w, h));
     }
 
     /// Runs the given tasks on the edited image.
@@ -76,7 +86,13 @@ impl Editor {
         if ui.input(|i| i.events.iter().any(|e| matches!(e, Event::Copy))) {
             self.copy(cx);
         }
+        if let Some(picture) = super::annotator::pasted(ui) {
+            self.insert(picture);
+        }
         let pressed = |modifiers, key| ui.input_mut(|i| i.consume_key(modifiers, key));
+        if pressed(Modifiers::NONE, Key::I) {
+            choose_picture(cx);
+        }
         if pressed(Modifiers::COMMAND, Key::S) {
             self.save(cx);
         }
@@ -94,7 +110,14 @@ impl Editor {
     fn toolbar(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
-            self.notes.toolbar(ui, cx);
+            self.notes.tool_buttons(ui, cx);
+            let (rect, response, color) = icon_button(ui, false, true);
+            draw_tool(ui.painter(), rect, Tool::Draw(Kind::Image), color);
+            if response.on_hover_text(t("Insert a picture (I)", "插入圖片 (I)")).clicked() {
+                choose_picture(cx);
+            }
+            ui.separator();
+            self.notes.undo_buttons(ui);
             ui.spacing_mut().item_spacing.x = 4.0;
             ui.separator();
             if ui.button(t("Copy", "複製")).clicked() {
@@ -202,6 +225,8 @@ impl Editor {
         let origin = pos2((origin.x * ppp).round() / ppp, (origin.y * ppp).round() / ppp);
         let to_image = |p: Pos2| pt((p.x - origin.x) / zoom, (p.y - origin.y) / zoom);
         let to_ui = |p: Pt| pos2(origin.x + p.x * zoom, origin.y + p.y * zoom);
+        let middle = to_image(area.center());
+        self.middle = pt(middle.x.clamp(0.0, size.x), middle.y.clamp(0.0, size.y));
 
         if matches!(self.notes.tool(), Tool::Crop | Tool::CutOut) {
             self.choose_area(ui, &response, to_image);
@@ -263,6 +288,18 @@ impl Editor {
             self.area = area.intersect(&Rect::new(0, 0, w, h));
         }
     }
+}
+
+/// Asks for a picture to insert, without waiting for the answer.
+fn choose_picture(cx: &Cx) {
+    let (proxy, window) = (cx.shared.proxy.clone(), cx.window.id());
+    std::thread::spawn(move || {
+        let name = t("Pictures", "圖片");
+        let dialog = rfd::FileDialog::new().add_filter(name, &["png", "jpg", "jpeg", "webp", "bmp", "gif"]);
+        if let Some(path) = dialog.pick_file() {
+            let _ = proxy.send_event(Command::Insert(window, path));
+        }
+    });
 }
 
 impl View for Editor {

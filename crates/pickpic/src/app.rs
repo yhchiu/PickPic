@@ -57,6 +57,8 @@ pub enum Command {
     Finish(Arc<RgbaImage>, Meta, AfterCapture),
     Edit(Arc<RgbaImage>, Meta),
     Open(PathBuf),
+    /// Into the picture in this editor.
+    Insert(WindowId, PathBuf),
     CopyFile(PathBuf),
     SaveAs(Arc<RgbaImage>, Meta),
     Upload(Payload, Option<i64>),
@@ -806,6 +808,18 @@ impl App {
         }
     }
 
+    fn insert(&mut self, target: &ActiveEventLoop, window: WindowId, path: &Path) {
+        let picture = match read_image(path) {
+            Ok(picture) => picture,
+            Err(e) => return self.fail(target, format!("{e:#}")),
+        };
+        let Some(gui) = self.windows.get_mut(&window) else { return };
+        if let Some(editor) = gui.view.as_any().downcast_mut::<Editor>() {
+            editor.insert(picture);
+            gui.window.request_redraw();
+        }
+    }
+
     fn save_as(&self, image: Arc<RgbaImage>, meta: Meta) {
         let settings = self.shared.settings.with(meta.workflow.as_deref());
         let proxy = self.shared.proxy.clone();
@@ -982,6 +996,7 @@ impl App {
             Command::Finish(image, meta, tasks) => self.finish(target, image, meta, tasks),
             Command::Edit(image, meta) => self.edit(target, &image, meta),
             Command::Open(path) => self.open_file(target, &path),
+            Command::Insert(window, path) => self.insert(target, window, &path),
             Command::CopyFile(path) => match read_image(&path) {
                 Ok(image) => {
                     let tasks = AfterCapture { copy_image: true, notify: true, ..AfterCapture::NOTHING };
@@ -1076,8 +1091,8 @@ impl ApplicationHandler<Command> for App {
                 return;
             }
             WindowEvent::DroppedFile(path) => {
-                let path = path.clone();
-                return self.open_file(target, &path);
+                let (path, editor) = (path.clone(), gui.view.as_any().is::<Editor>());
+                return if editor { self.insert(target, id, &path) } else { self.open_file(target, &path) };
             }
             _ => {}
         }
