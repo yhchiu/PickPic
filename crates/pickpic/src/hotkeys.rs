@@ -1,13 +1,13 @@
 use crate::app::{Command, Proxy};
 use global_hotkey::hotkey::{Code, HotKey};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
-use pickpic_core::config::Action;
+use pickpic_core::config::Trigger;
 use pickpic_core::i18n::t;
 use std::collections::BTreeMap;
 
 pub struct Hotkeys {
     manager: Option<GlobalHotKeyManager>,
-    active: Vec<(HotKey, Action)>,
+    active: Vec<(HotKey, Trigger)>,
 }
 
 impl Hotkeys {
@@ -36,21 +36,21 @@ impl Hotkeys {
         id == escape().id()
     }
 
-    pub fn action(&self, id: u32) -> Option<Action> {
-        self.active.iter().find(|(key, _)| key.id() == id).map(|(_, action)| *action)
+    pub fn trigger(&self, id: u32) -> Option<Trigger> {
+        self.active.iter().find(|(key, _)| key.id() == id).map(|(_, trigger)| trigger.clone())
     }
 
     /// Replaces all registrations; returns what is wrong with each that failed.
-    pub fn apply(&mut self, wanted: &BTreeMap<Action, String>) -> BTreeMap<Action, String> {
+    pub fn apply(&mut self, wanted: Vec<(Trigger, &str)>) -> BTreeMap<Trigger, String> {
         let Some(manager) = &self.manager else {
             let reason = t("Global hotkeys are not available in this session", "此工作階段不支援全域快速鍵");
-            return wanted.keys().map(|a| (*a, reason.to_owned())).collect();
+            return wanted.into_iter().map(|(trigger, _)| (trigger, reason.to_owned())).collect();
         };
         for (key, _) in self.active.drain(..) {
             let _ = manager.unregister(key);
         }
         let mut errors = BTreeMap::new();
-        for (action, text) in wanted.iter().filter(|(_, text)| !text.trim().is_empty()) {
+        for (trigger, text) in wanted.into_iter().filter(|(_, text)| !text.trim().is_empty()) {
             let error = match text.trim().parse::<HotKey>() {
                 Err(_) => t("Not a valid key combination", "無效的按鍵組合").to_owned(),
                 Ok(key) if self.active.iter().any(|(k, _)| k.id() == key.id()) => {
@@ -58,7 +58,7 @@ impl Hotkeys {
                 }
                 Ok(key) => match manager.register(key) {
                     Ok(()) => {
-                        self.active.push((key, *action));
+                        self.active.push((key, trigger));
                         continue;
                     }
                     Err(e) => {
@@ -67,7 +67,7 @@ impl Hotkeys {
                     }
                 },
             };
-            errors.insert(*action, error);
+            errors.insert(trigger, error);
         }
         errors
     }

@@ -215,6 +215,30 @@ output_extension = "bmp"
 [[programs]]
 name = "Broken"
 path = "$work/broken"
+[[workflows]]
+name = "For the docs"
+action = "region"
+hotkey = "Ctrl+Shift+D"
+[workflows.after_capture]
+save_file = true
+copy_image = false
+open_editor = true
+[workflows.output]
+directory = "$HOME/docs"
+subfolder = ""
+file_name = "doc-%i"
+format = "jpeg"
+[[workflows]]
+name = "Clip"
+action = "record"
+[workflows.record]
+fps = 5
+[workflows.output]
+directory = "$HOME/clips"
+subfolder = ""
+file_name = "clip"
+[workflows.after_capture]
+copy_path = true
 TOML
     "$bin" --hidden & app=$!
     pids+=("$app")
@@ -225,6 +249,30 @@ TOML
     check "program gets its arguments" test "$(tail -1 "$HOME/arguments")" = "two words"
     check "later steps use the new file" until_true clipboard_is "$pictures/shot-1.bmp"
     look toast
+
+    # A workflow has its own folder, name, format and steps, also after editing.
+    xdotool key ctrl+shift+d
+    check "hotkey starts a workflow" until_true overlay_open
+    drag 540 200 739 299
+    check "workflow opens the editor" until_true xdotool search --name Editor
+    editor=$(xdotool search --name Editor | head -1)
+    xdotool windowfocus "$editor" sleep 0.5 key ctrl+s
+    check "edited image is saved the way of the workflow" until_true size_is "$HOME/docs/doc-2.jpg" 200x100
+    xdotool windowfocus "$editor" key alt+F4
+    until_true sh -c '! xdotool search --name Editor'
+    send workflow Clip
+    check "workflow starts by name" until_true overlay_open
+    drag 300 300 499 419
+    xdotool key Return
+    until_true recorder_windows_are 5
+    for i in 1 2 3 4 5 6 7 8; do xdotool mousemove $((320 + i * 15)) 350 sleep 0.2; done
+    # Any capture command ends the recording, which stays with its workflow.
+    send region
+    check "recording is saved the way of the workflow" until_true clipboard_is "$HOME/clips/clip.gif"
+    frames=$(identify "$HOME/clips/clip.gif" 2>/dev/null | wc -l)
+    echo "      recorded frames: $frames"
+    check "recording has the rate of the workflow" test "$frames" -ge 3 -a "$frames" -le 12
+    check "general settings are untouched" test "$(ls "$pictures" | tr '\n' ' ')" = "shot-1.bmp shot-1.png "
 
     send show
     until_true xdotool search --name '^PickPic$'
@@ -248,15 +296,17 @@ TOML
     send fullscreen
     log=$HOME/.local/share/pickpic/pickpic.log
     check "failing program is reported" until_true grep -q 'ERROR.*Broken.*no luck today' "$log"
-    check "capture is kept" test -s "$pictures/shot-2.bmp"
+    check "capture is kept" test -s "$pictures/shot-4.bmp"
     check "an upload was asked for" sh -c 'grep -q "^upload = true" "$0" && grep -q "^destination = .local" "$0"' "$settings"
     sleep 1
     look program-failure
+    send workflow Nothing
+    check "unknown workflow is reported" until_true grep -q 'ERROR.*workflow.*Nothing' "$log"
     check "nothing is uploaded after a failure" sh -c '! grep -qE "Uploading|Upload failed" "$0"' "$log"
     check "history has no link" sh -c '! grep -q "\"url\":\"" "$0"' "$HOME/.local/share/pickpic/history.jsonl"
     send quit
     until_true gone
-    sed -i '/no luck today/d' "$log"
+    sed -i '/no luck today/d; /ERROR.*Nothing$/d' "$log"
     finish
 fi
 

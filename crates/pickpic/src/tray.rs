@@ -4,19 +4,25 @@ use crate::app::{Command, Proxy};
 use pickpic_core::config::Action;
 use pickpic_core::i18n::t;
 
-/// Menu entries in order; `None` is a separator.
-fn entries() -> Vec<Option<(&'static str, String)>> {
-    let mut list: Vec<_> = Action::ALL.iter().map(|a| Some((a.id(), a.label().to_owned()))).collect();
+/// Menu entries in order, each with the message it stands for; `None` is a
+/// separator.
+fn entries(workflows: &[String]) -> Vec<Option<(String, String)>> {
+    let entry = |id: &str, label: &str| Some((id.to_owned(), label.to_owned()));
+    let mut list: Vec<_> = Action::ALL.iter().map(|a| entry(a.id(), a.label())).collect();
     list.push(None);
-    list.push(Some(("folder", t("Open screenshots folder", "開啟截圖資料夾").to_owned())));
-    list.push(Some(("show", t("Open PickPic", "開啟 PickPic").to_owned())));
+    if !workflows.is_empty() {
+        list.extend(workflows.iter().map(|name| entry(&format!("workflow\n{name}"), name)));
+        list.push(None);
+    }
+    list.push(entry("folder", t("Open screenshots folder", "開啟截圖資料夾")));
+    list.push(entry("show", t("Open PickPic", "開啟 PickPic")));
     list.push(None);
-    list.push(Some(("quit", t("Quit", "結束").to_owned())));
+    list.push(entry("quit", t("Quit", "結束")));
     list
 }
 
-fn choose(proxy: &Proxy, id: &str) {
-    if let Some(command) = Command::from_id(id) {
+fn choose(proxy: &Proxy, message: &str) {
+    if let Some(command) = Command::from_message(message) {
         let _ = proxy.send_event(command);
     }
 }
@@ -28,7 +34,10 @@ mod imp {
     use ksni::menu::StandardItem;
     use ksni::MenuItem;
 
-    struct Item(Proxy);
+    struct Item {
+        proxy: Proxy,
+        workflows: Vec<String>,
+    }
 
     impl ksni::Tray for Item {
         fn id(&self) -> String {
@@ -50,20 +59,21 @@ mod imp {
         }
 
         fn activate(&mut self, _x: i32, _y: i32) {
-            choose(&self.0, "show");
+            choose(&self.proxy, "show");
         }
 
         fn menu(&self) -> Vec<MenuItem<Self>> {
-            let item = |entry| match entry {
+            let item = |entry: Option<(String, String)>| match entry {
                 None => MenuItem::Separator,
-                Some((id, label)) => StandardItem {
-                    label,
-                    activate: Box::new(move |tray: &mut Self| choose(&tray.0, id)),
+                Some((message, label)) => StandardItem {
+                    // An underscore would mark the next letter as a shortcut.
+                    label: label.replace('_', "__"),
+                    activate: Box::new(move |tray: &mut Self| choose(&tray.proxy, &message)),
                     ..StandardItem::default()
                 }
                 .into(),
             };
-            entries().into_iter().map(item).collect()
+            entries(&self.workflows).into_iter().map(item).collect()
         }
     }
 
@@ -72,13 +82,13 @@ mod imp {
     impl Tray {
         /// `None` when the desktop has no tray, such as GNOME without an
         /// extension.
-        pub fn new(proxy: Proxy) -> Option<Self> {
-            Item(proxy).spawn().map(Tray).map_err(|e| log::info!("no tray: {e}")).ok()
+        pub fn new(proxy: Proxy, workflows: Vec<String>) -> Option<Self> {
+            Item { proxy, workflows }.spawn().map(Tray).map_err(|e| log::info!("no tray: {e}")).ok()
         }
 
-        /// Shows the menu in the current language.
-        pub fn refresh(&mut self) {
-            self.0.update(|_| ());
+        /// Shows the menu in the current language and with these workflows.
+        pub fn refresh(&mut self, workflows: Vec<String>) {
+            self.0.update(|item| item.workflows = workflows);
         }
     }
 }
@@ -91,12 +101,15 @@ mod imp {
 
     pub struct Tray(TrayIcon);
 
-    fn menu() -> Box<Menu> {
+    fn menu(workflows: &[String]) -> Box<Menu> {
         let menu = Menu::new();
-        for entry in entries() {
+        for entry in entries(workflows) {
             let added = match entry {
                 None => menu.append(&PredefinedMenuItem::separator()),
-                Some((id, label)) => menu.append(&MenuItem::with_id(id, label, true, None)),
+                // An ampersand would mark the next letter as a shortcut.
+                Some((message, label)) => {
+                    menu.append(&MenuItem::with_id(message, label.replace('&', "&&"), true, None))
+                }
             };
             if let Err(e) = added {
                 log::warn!("incomplete tray menu: {e}");
@@ -106,7 +119,7 @@ mod imp {
     }
 
     impl Tray {
-        pub fn new(proxy: Proxy) -> Option<Self> {
+        pub fn new(proxy: Proxy, workflows: Vec<String>) -> Option<Self> {
             let on_click = proxy.clone();
             let on_menu = move |event: MenuEvent| choose(&proxy, event.id.as_ref());
             MenuEvent::set_event_handler(Some(std::sync::Arc::new(on_menu)));
@@ -119,7 +132,7 @@ mod imp {
             }));
             let icon = tray_icon::Icon::from_rgba(crate::icon::draw(32).into_raw(), 32, 32).ok()?;
             TrayIconBuilder::new()
-                .with_menu(menu())
+                .with_menu(menu(&workflows))
                 .with_menu_on_left_click(false)
                 .with_tooltip("PickPic")
                 .with_icon(icon)
@@ -129,8 +142,8 @@ mod imp {
                 .ok()
         }
 
-        pub fn refresh(&mut self) {
-            self.0.set_menu(Some(menu()));
+        pub fn refresh(&mut self, workflows: Vec<String>) {
+            self.0.set_menu(Some(menu(&workflows)));
         }
     }
 }

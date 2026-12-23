@@ -2,7 +2,7 @@
 
 use crate::app::{Command, Proxy};
 use anyhow::{anyhow, Context as _, Result};
-use pickpic_core::config::{AfterCapture, Paths, Settings};
+use pickpic_core::config::{AfterCapture, Paths, Settings, Workflow};
 use pickpic_core::i18n::t;
 use pickpic_core::upload::{Uploaded, Uploader};
 use pickpic_core::{naming, output, program, Rect, RgbaImage};
@@ -14,6 +14,8 @@ use std::sync::Arc;
 pub struct Meta {
     pub title: String,
     pub process: String,
+    /// As it was at the start; `None` for the general settings.
+    pub workflow: Option<Arc<Workflow>>,
 }
 
 pub struct Job {
@@ -33,6 +35,7 @@ pub struct Saved {
 
 pub struct Uploading {
     pub result: Result<Uploaded>,
+    pub open_url: bool,
     /// History entry the link belongs to.
     pub entry: Option<i64>,
 }
@@ -74,12 +77,12 @@ pub fn save(job: Job, settings: &Settings, paths: &Paths, proxy: Proxy) {
 
 /// Hands a finished recording to the external programs; answers with
 /// [`Command::RecordingReady`].
-pub fn process_recording(path: PathBuf, rect: Rect, settings: &Settings, proxy: Proxy) {
+pub fn process_recording(path: PathBuf, rect: Rect, meta: Meta, settings: &Settings, proxy: Proxy) {
     let settings = settings.clone();
     std::thread::spawn(move || {
         let (path, result) = run_programs(path, &settings.after_capture, &settings);
         let failure = result.err().map(|e| format!("{e:#}"));
-        let _ = proxy.send_event(Command::RecordingReady(path, rect, failure));
+        let _ = proxy.send_event(Command::RecordingReady(path, rect, meta, failure));
     });
 }
 
@@ -131,7 +134,8 @@ pub fn upload(payload: Payload, entry: Option<i64>, uploader: Uploader, settings
             };
             uploader.upload(&name, &bytes)
         };
-        let _ = proxy.send_event(Command::Uploaded(Uploading { result: run(), entry }));
+        let _ =
+            proxy.send_event(Command::Uploaded(Uploading { result: run(), open_url: settings.upload.open_url, entry }));
     });
 }
 

@@ -11,6 +11,7 @@ PickPic — screen capture, annotation and sharing
 Usage:
   pickpic [--hidden]          Start, or show the window of the running instance
   pickpic ACTION              Run an action, starting PickPic if necessary
+  pickpic workflow NAME       Run a workflow by its name
   pickpic open FILE           Edit an image
   pickpic upload FILE         Upload a file to the chosen destination
   pickpic show|folder|quit    Control the running instance
@@ -64,6 +65,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli> {
             let path = std::path::absolute(Path::new(&file))?;
             Cli::Message(format!("{first}\n{}", path.to_str().context("the path is not valid Unicode")?))
         }
+        "workflow" => Cli::Message(format!("workflow\n{}", args.next().context("workflow needs a name")?)),
         "capture" => return parse_capture(args),
         "show" | "folder" | "quit" => Cli::Message(first),
         id if Action::from_id(id).is_some() => Cli::Message(first),
@@ -121,6 +123,9 @@ mod tests {
         assert_eq!(run("").unwrap(), Cli::Start { hidden: false });
         assert_eq!(run("--hidden").unwrap(), Cli::Start { hidden: true });
         assert_eq!(run("scan-qr").unwrap(), Cli::Message("scan-qr".into()));
+        let named = parse(["workflow".to_owned(), "My docs".to_owned()]);
+        assert_eq!(named.unwrap(), Cli::Message("workflow\nMy docs".into()));
+        assert!(run("workflow").is_err());
         assert!(run("bogus").is_err() && run("region extra").is_err() && run("open").is_err());
         let Cli::Message(message) = run("open some/file.png").unwrap() else { panic!() };
         let path = message.strip_prefix("open\n").unwrap();

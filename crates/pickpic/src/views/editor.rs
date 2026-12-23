@@ -310,7 +310,8 @@ impl Editor {
             let done = egui::Button::new(egui::RichText::new(t("Done", "完成")).color(crate::gui::ON_ACCENT).strong());
             let hint = t("Run the usual after-capture tasks and close", "執行平常的擷取後動作並關閉");
             if ui.add(done.fill(ACCENT)).on_hover_text(hint).clicked() {
-                let tasks = AfterCapture { open_editor: false, ..cx.shared.settings.after_capture.clone() };
+                let settings = cx.shared.settings.with(self.meta.workflow.as_deref());
+                let tasks = AfterCapture { open_editor: false, ..settings.after_capture };
                 self.finish(cx, tasks);
                 cx.close = true;
             }

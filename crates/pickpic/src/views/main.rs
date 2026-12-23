@@ -5,7 +5,7 @@ use crate::app::{Command, Shared};
 use crate::gui::{Cx, View, ACCENT, DANGER, ON_ACCENT};
 use crate::tasks::{self, Payload};
 use egui::{pos2, vec2, Color32, RichText, Sense, Stroke, StrokeKind};
-use pickpic_core::config::{Action, General, Language, RecordFormat, Settings, Theme};
+use pickpic_core::config::{Action, General, Language, RecordFormat, Settings, Theme, Trigger};
 use pickpic_core::history::Entry;
 use pickpic_core::i18n::t;
 use pickpic_core::output::{Chroma, Format};
@@ -149,7 +149,7 @@ impl Main {
                 if !supported {
                     response.on_hover_text(t("Not available under Wayland", "Wayland 下無法使用"));
                 } else if response.on_hover_text(action.label()).clicked() {
-                    cx.shared.send(Command::Run(action));
+                    cx.shared.send(Command::Run(Trigger::Action(action)));
                 }
                 if i % columns == columns - 1 {
                     ui.end_row();
@@ -500,7 +500,7 @@ impl Main {
                     if ui.add_sized([200.0, 26.0], field).lost_focus() {
                         shared.proxy.send_event(Command::ApplyHotkeys).ok();
                     }
-                    if let Some(error) = shared.hotkey_errors.get(&action) {
+                    if let Some(error) = shared.hotkey_errors.get(&Trigger::Action(action)) {
                         ui.colored_label(DANGER, error);
                     }
                     ui.end_row();

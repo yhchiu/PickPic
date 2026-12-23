@@ -173,7 +173,13 @@ pub struct Output {
     pub format: Format,
     #[serde(flatten)]
     pub compression: Compression,
+    /// Shared by everything; that of a workflow is ignored.
+    #[serde(skip_serializing_if = "is_zero")]
     pub counter: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 impl Default for Output {
@@ -259,6 +265,52 @@ impl Default for Record {
     }
 }
 
+/// A named way to capture, with a hotkey and settings of its own. The parts
+/// that are absent follow the general settings.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Workflow {
+    /// Unique, since hotkeys, the tray and the command line refer to it.
+    pub name: String,
+    pub action: Action,
+    pub hotkey: String,
+    /// Upload destination.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub destination: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after_capture: Option<AfterCapture>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capture: Option<Capture>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<Output>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub record: Option<Record>,
+}
+
+impl Default for Workflow {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            action: Action::Region,
+            hotkey: String::new(),
+            destination: None,
+            after_capture: None,
+            capture: None,
+            output: None,
+            record: None,
+        }
+    }
+}
+
+/// What a hotkey, button or command starts.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Trigger {
+    /// With the general settings.
+    Action(Action),
+    /// By name.
+    Workflow(String),
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -270,6 +322,7 @@ pub struct Settings {
     pub record: Record,
     pub hotkeys: BTreeMap<Action, String>,
     pub programs: Vec<Program>,
+    pub workflows: Vec<Workflow>,
 }
 
 impl Default for Settings {
@@ -289,11 +342,53 @@ impl Default for Settings {
             record: Record::default(),
             hotkeys: hotkeys.into_iter().map(|(a, k)| (a, k.to_owned())).collect(),
             programs: Vec::new(),
+            workflows: Vec::new(),
         }
     }
 }
 
 impl Settings {
+    /// The settings that apply to a workflow.
+    pub fn with(&self, workflow: Option<&Workflow>) -> Self {
+        let mut settings = self.clone();
+        let Some(workflow) = workflow.cloned() else { return settings };
+        if let Some(destination) = workflow.destination {
+            settings.upload.destination = destination;
+        }
+        if let Some(after_capture) = workflow.after_capture {
+            settings.after_capture = after_capture;
+        }
+        if let Some(capture) = workflow.capture {
+            settings.capture = capture;
+        }
+        if let Some(output) = workflow.output {
+            settings.output = Output { counter: self.output.counter, ..output };
+        }
+        if let Some(record) = workflow.record {
+            settings.record = record;
+            if settings.record.ffmpeg_path.trim().is_empty() {
+                settings.record.ffmpeg_path.clone_from(&self.record.ffmpeg_path);
+            }
+        }
+        settings
+    }
+
+    pub fn workflow(&self, name: &str) -> Option<&Workflow> {
+        self.workflows.iter().find(|w| w.name == name)
+    }
+
+    /// Everything that can have a hotkey, with the one it has.
+    pub fn triggers(&self) -> Vec<(Trigger, &str)> {
+        let actions = self.hotkeys.iter().map(|(action, key)| (Trigger::Action(*action), key.as_str()));
+        let workflows = self.workflows.iter().map(|w| (Trigger::Workflow(w.name.clone()), w.hotkey.as_str()));
+        actions.chain(workflows).collect()
+    }
+
+    fn all_tasks(&mut self) -> impl Iterator<Item = &mut AfterCapture> {
+        let own = self.workflows.iter_mut().filter_map(|w| w.after_capture.as_mut());
+        std::iter::once(&mut self.after_capture).chain(own)
+    }
+
     /// Reads the settings. A file that cannot be parsed is moved aside rather
     /// than overwritten, and defaults are used.
     pub fn load(path: &Path) -> Self {
@@ -329,14 +424,14 @@ impl Settings {
     /// Keeps the tasks that refer to the program intact.
     pub fn rename_program(&mut self, index: usize, name: String) {
         let old = std::mem::replace(&mut self.programs[index].name, name.clone());
-        for used in self.after_capture.programs.iter_mut().filter(|used| **used == old) {
+        for used in self.all_tasks().flat_map(|tasks| &mut tasks.programs).filter(|used| **used == old) {
             used.clone_from(&name);
         }
     }
 
     pub fn remove_program(&mut self, index: usize) {
         let removed = self.programs.remove(index);
-        self.after_capture.programs.retain(|name| *name != removed.name);
+        self.all_tasks().for_each(|tasks| tasks.programs.retain(|name| *name != removed.name));
     }
 
     /// The first of "base 1", "base 2" and so on that is not taken.
@@ -349,10 +444,17 @@ impl Settings {
     }
 
     fn clamped(mut self) -> Self {
-        self.output.compression = self.output.compression.clamped();
-        self.record.fps = self.record.fps.clamp(1, 60);
-        self.capture.delay_seconds = self.capture.delay_seconds.min(60);
-        self.capture.scroll_delay_ms = self.capture.scroll_delay_ms.clamp(50, 5000);
+        let own = &mut self.workflows;
+        for output in std::iter::once(&mut self.output).chain(own.iter_mut().filter_map(|w| w.output.as_mut())) {
+            output.compression = output.compression.clone().clamped();
+        }
+        for record in std::iter::once(&mut self.record).chain(own.iter_mut().filter_map(|w| w.record.as_mut())) {
+            record.fps = record.fps.clamp(1, 60);
+        }
+        for capture in std::iter::once(&mut self.capture).chain(own.iter_mut().filter_map(|w| w.capture.as_mut())) {
+            capture.delay_seconds = capture.delay_seconds.min(60);
+            capture.scroll_delay_ms = capture.scroll_delay_ms.clamp(50, 5000);
+        }
         self
     }
 }
@@ -504,6 +606,45 @@ mod tests {
         assert_eq!(names(&settings).unwrap(), ["z"]);
         settings.programs.clear();
         assert!(names(&settings).is_err());
+    }
+
+    #[test]
+    fn workflows_replace_only_the_parts_they_have() {
+        let mut settings = Settings::default();
+        settings.output.counter = 41;
+        settings.record.ffmpeg_path = "/opt/ffmpeg".into();
+        settings.upload.imgur_client_id = "id".into();
+        let workflow = Workflow {
+            name: "docs".into(),
+            destination: Some("Imgur".into()),
+            output: Some(Output { file_name: "doc-%i".into(), format: Format::Jpeg, counter: 3, ..Output::default() }),
+            record: Some(Record { fps: 30, ..Record::default() }),
+            ..Workflow::default()
+        };
+        let own = settings.with(Some(&workflow));
+        assert_eq!((own.output.file_name.as_str(), own.output.counter), ("doc-%i", 41));
+        assert_eq!((own.record.fps, own.record.ffmpeg_path.as_str()), (30, "/opt/ffmpeg"));
+        assert_eq!((own.upload.destination.as_str(), own.upload.imgur_client_id.as_str()), ("Imgur", "id"));
+        assert_eq!((&own.capture, &own.after_capture), (&settings.capture, &settings.after_capture));
+        assert_eq!(settings.with(None), settings);
+    }
+
+    #[test]
+    fn workflows_are_saved_and_checked_like_the_general_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        let text = "[[workflows]]\nname = \"a\"\naction = \"last-region\"\nhotkey = \"F9\"\n\
+            [workflows.record]\nfps = 900\n[workflows.after_capture]\nprograms = [\"p\"]\n[[programs]]\nname = \"p\"\n";
+        std::fs::write(&path, text).unwrap();
+        let mut settings = Settings::load(&path);
+        let workflow = settings.workflow("a").unwrap();
+        assert_eq!((workflow.action, workflow.record.as_ref().unwrap().fps), (Action::LastRegion, 60));
+        assert!(workflow.output.is_none());
+        assert_eq!(settings.triggers().last().unwrap(), &(Trigger::Workflow("a".into()), "F9"));
+        settings.rename_program(0, "q".into());
+        assert_eq!(settings.workflows[0].after_capture.as_ref().unwrap().programs, ["q"]);
+        settings.save(&path).unwrap();
+        assert_eq!(Settings::load(&path), settings);
     }
 
     #[test]

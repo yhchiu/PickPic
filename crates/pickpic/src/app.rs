@@ -12,7 +12,7 @@ use crate::views::main::Main;
 use crate::views::overlay::{hex, Overlay, Selection};
 use crate::views::small::{Bar, Edge, Pin, Toast};
 use anyhow::{ensure, Context as _, Result};
-use pickpic_core::config::{Action, AfterCapture, Language, Paths, RecordFormat, Settings};
+use pickpic_core::config::{Action, AfterCapture, Language, Paths, RecordFormat, Settings, Trigger, Workflow};
 use pickpic_core::history::{Entry, History};
 use pickpic_core::i18n::{self, t};
 use pickpic_core::output::{self, Format};
@@ -37,9 +37,9 @@ pub type Proxy = EventLoopProxy<Command>;
 /// instances all send these.
 pub enum Command {
     /// From the main window, which gets out of the way first.
-    Run(Action),
+    Run(Trigger),
     /// From anywhere else.
-    RunAsIs(Action),
+    RunAsIs(Trigger),
     Hotkey(u32),
     Show,
     OpenFolder,
@@ -50,7 +50,7 @@ pub enum Command {
     RedrawOverlays(WindowId),
     Recorded(Result<Option<(PathBuf, Rect)>>),
     /// After the external programs, with the reason if one failed.
-    RecordingReady(PathBuf, Rect, Option<String>),
+    RecordingReady(PathBuf, Rect, Meta, Option<String>),
     Scrolled(Result<Option<(RgbaImage, Ending)>>),
 
     Finish(Arc<RgbaImage>, Meta, AfterCapture),
@@ -74,22 +74,22 @@ pub enum Command {
 }
 
 impl Command {
-    /// Names shared by the tray menu and the command line.
-    pub fn from_id(id: &str) -> Option<Self> {
+    fn from_id(id: &str) -> Option<Self> {
         match id {
             "show" => Some(Command::Show),
             "folder" => Some(Command::OpenFolder),
             "quit" => Some(Command::Quit),
-            _ => Action::from_id(id).map(Command::RunAsIs),
+            _ => Action::from_id(id).map(|action| Command::RunAsIs(Trigger::Action(action))),
         }
     }
 
-    /// A message from the command line of this or another process: a name, and
-    /// for some a path on the second line.
+    /// A message from the tray menu or the command line of this or another
+    /// process: a name, and for some a path or another name on the second line.
     pub fn from_message(message: &str) -> Option<Self> {
         match message.split_once('\n') {
             None => Self::from_id(message),
             Some(("open", path)) => Some(Command::Open(path.into())),
+            Some(("workflow", name)) => Some(Command::RunAsIs(Trigger::Workflow(name.into()))),
             Some(("upload", path)) => Some(Command::Upload(Payload::File(path.into()), None)),
             Some(_) => None,
         }
@@ -102,7 +102,7 @@ pub struct Shared {
     pub paths: Paths,
     pub history: History,
     pub uploaders: Vec<(PathBuf, Uploader)>,
-    pub hotkey_errors: BTreeMap<Action, String>,
+    pub hotkey_errors: BTreeMap<Trigger, String>,
     pub clipboard: Clipboard,
     pub proxy: Proxy,
     pub session: Session,
@@ -115,8 +115,7 @@ impl Shared {
         let _ = self.proxy.send_event(command);
     }
 
-    fn uploader(&self) -> Result<Uploader> {
-        let upload = &self.settings.upload;
+    fn uploader(&self, upload: &pickpic_core::config::Upload) -> Result<Uploader> {
         let name = upload.destination.as_str();
         ensure!(!name.is_empty(), t("No upload destination is chosen", "尚未選擇上傳目的地").to_owned());
         if name == "Imgur" {
@@ -152,6 +151,8 @@ pub struct App {
     remark: Option<&'static str>,
     selection: Option<Rc<RefCell<Selection>>>,
     pending: Option<(Instant, Action)>,
+    /// That of the capture in progress, of which there is one at a time.
+    workflow: Option<Arc<Workflow>>,
     capturing: bool,
     main_hidden: bool,
     last_region: Option<Rect>,
@@ -189,6 +190,7 @@ impl App {
             remark: None,
             selection: None,
             pending: None,
+            workflow: None,
             capturing: false,
             main_hidden: false,
             last_region: None,
@@ -349,7 +351,12 @@ impl App {
 
     // ---- Capturing ----
 
-    fn run(&mut self, target: &ActiveEventLoop, action: Action, hide: bool) {
+    /// The settings for the capture in progress.
+    fn active_settings(&self) -> Settings {
+        self.shared.settings.with(self.workflow.as_deref())
+    }
+
+    fn run(&mut self, target: &ActiveEventLoop, trigger: Trigger, hide: bool) {
         if let Some(job) = &self.job {
             // The same hotkey that started a recording ends it.
             job.stop();
@@ -358,7 +365,22 @@ impl App {
         if self.selection.is_some() || self.capturing || self.pending.is_some() {
             return;
         }
-        let mut delay = Duration::from_secs(self.shared.settings.capture.delay_seconds as u64);
+        let action = match trigger {
+            Trigger::Action(action) => {
+                self.workflow = None;
+                action
+            }
+            Trigger::Workflow(name) => {
+                let Some(workflow) = self.shared.settings.workflow(&name).cloned() else {
+                    let text = t("There is no workflow with this name:", "找不到這個工作流程：");
+                    return self.fail(target, format!("{text} {name}"));
+                };
+                let action = workflow.action;
+                self.workflow = Some(Arc::new(workflow));
+                action
+            }
+        };
+        let mut delay = Duration::from_secs(self.active_settings().capture.delay_seconds as u64);
         if let Some(toast) = self.toast.take() {
             self.windows.remove(&toast);
             // What was below it has to be painted again.
@@ -377,7 +399,7 @@ impl App {
 
     fn begin(&mut self, _target: &ActiveEventLoop, action: Action) {
         self.capturing = true;
-        let cursor = self.shared.settings.capture.include_cursor && action != Action::ColorPicker;
+        let cursor = self.active_settings().capture.include_cursor && action != Action::ColorPicker;
         let proxy = self.shared.proxy.clone();
         // On Wayland this may wait for the user to answer a dialog.
         std::thread::spawn(move || {
@@ -387,10 +409,7 @@ impl App {
     }
 
     fn captured(&mut self, target: &ActiveEventLoop, action: Action, desktop: Desktop) {
-        let window_meta = |w: &Option<pickpic_platform::WindowInfo>| {
-            w.as_ref().map(|w| Meta { title: w.title.clone(), process: w.process.clone() }).unwrap_or_default()
-        };
-        let meta = window_meta(&desktop.active);
+        let meta = self.meta(desktop.active.as_ref());
         let direct = match action {
             Action::Fullscreen => Some(desktop.area),
             Action::Monitor => desktop.current_monitor().map(|m| m.rect),
@@ -406,14 +425,23 @@ impl App {
         };
         if let Some(image) = direct.and_then(|rect| desktop.crop(rect)) {
             self.restore_main(target);
-            let tasks = self.shared.settings.after_capture.clone();
+            let tasks = self.active_settings().after_capture;
             return self.finish(target, Arc::new(image), meta, tasks);
         }
         self.open_overlays(target, action, desktop);
     }
 
+    /// For the capture in progress, taken of this window.
+    fn meta(&self, window: Option<&pickpic_platform::WindowInfo>) -> Meta {
+        Meta {
+            title: window.map(|w| w.title.clone()).unwrap_or_default(),
+            process: window.map(|w| w.process.clone()).unwrap_or_default(),
+            workflow: self.workflow.clone(),
+        }
+    }
+
     fn open_overlays(&mut self, target: &ActiveEventLoop, action: Action, desktop: Desktop) {
-        let options = &self.shared.settings.capture;
+        let options = self.active_settings().capture;
         // Recording and scrolling start at once, so allow adjusting first.
         let quick = options.quick_select && !matches!(action, Action::Record | Action::Scrolling);
         let monitors: Vec<Rect> = desktop.monitors.iter().map(|m| m.rect).collect();
@@ -513,10 +541,8 @@ impl App {
             _ => {
                 self.last_region = Some(rect);
                 let (x, y) = (rect.x + rect.w as i32 / 2, rect.y + rect.h as i32 / 2);
-                let window = selection.desktop.windows.iter().find(|w| w.rect.contains(x, y));
-                let meta =
-                    window.map(|w| Meta { title: w.title.clone(), process: w.process.clone() }).unwrap_or_default();
-                let tasks = self.shared.settings.after_capture.clone();
+                let meta = self.meta(selection.desktop.windows.iter().find(|w| w.rect.contains(x, y)));
+                let tasks = self.active_settings().after_capture;
                 self.finish(target, Arc::new(image), meta, tasks);
             }
         }
@@ -569,12 +595,12 @@ impl App {
                     return Err(e);
                 }
             };
-            recorder::record(rect, self.shared.settings.record.clone(), file, control.clone(), proxy);
+            recorder::record(rect, self.active_settings().record, file, control.clone(), proxy);
         } else {
             if let Some(hotkeys) = &mut self.hotkeys {
                 hotkeys.watch_escape(true);
             }
-            recorder::scroll(rect, self.shared.settings.capture.clone(), place.is_some(), control.clone(), proxy);
+            recorder::scroll(rect, self.active_settings().capture, place.is_some(), control.clone(), proxy);
         }
         self.job = Some(control);
         Ok(())
@@ -583,8 +609,8 @@ impl App {
     fn create_recording(&mut self, rect: Rect) -> Result<(std::fs::File, PathBuf)> {
         self.shared.settings.output.counter += 1;
         self.save_settings();
-        let settings = &self.shared.settings;
-        let ctx = tasks::context(settings, &Meta::default(), rect.w, rect.h);
+        let settings = self.active_settings();
+        let ctx = tasks::context(&settings, &Meta::default(), rect.w, rect.h);
         let extension = if settings.record.format == RecordFormat::Gif { "gif" } else { "mp4" };
         let dir = self.shared.paths.output_dir(&settings.output, &ctx);
         output::create_unique(&dir, &naming::file_stem(&settings.output.file_name, &ctx), extension)
@@ -628,8 +654,8 @@ impl App {
             self.shared.settings.output.counter += 1;
             self.save_settings();
         }
-        let job = Job { image, meta, tasks };
-        tasks::save(job, &self.shared.settings, &self.shared.paths, self.shared.proxy.clone());
+        let settings = self.shared.settings.with(meta.workflow.as_deref());
+        tasks::save(Job { image, meta, tasks }, &settings, &self.shared.paths, self.shared.proxy.clone());
     }
 
     fn saved(&mut self, target: &ActiveEventLoop, saved: Saved) {
@@ -667,17 +693,18 @@ impl App {
             self.show_toast(target, toast);
         }
         if tasks.upload {
+            let settings = self.shared.settings.with(meta.workflow.as_deref());
             let payload = path.map_or(Payload::Image(image, meta), Payload::File);
-            self.upload(target, payload, entry);
+            self.upload(target, payload, entry, &settings);
         }
     }
 
-    fn upload(&mut self, target: &ActiveEventLoop, payload: Payload, entry: Option<i64>) {
-        match self.shared.uploader() {
+    fn upload(&mut self, target: &ActiveEventLoop, payload: Payload, entry: Option<i64>, settings: &Settings) {
+        match self.shared.uploader(&settings.upload) {
             Ok(uploader) => {
                 let toast = Toast::new(t("Uploading…", "上傳中…"), uploader.name.clone());
                 self.show_toast(target, toast);
-                tasks::upload(payload, entry, uploader, &self.shared.settings, self.shared.proxy.clone());
+                tasks::upload(payload, entry, uploader, settings, self.shared.proxy.clone());
             }
             Err(e) => self.fail(target, format!("{e:#}")),
         }
@@ -694,7 +721,7 @@ impl App {
                 log::error!("cannot update the history: {e:#}");
             }
         }
-        if self.shared.settings.upload.open_url {
+        if uploading.open_url {
             tasks::open_external(&uploaded.url);
         }
         let mut toast = Toast::new(t("Uploaded, link copied", "上傳完成，已複製連結"), &uploaded.url);
@@ -710,17 +737,24 @@ impl App {
         added
     }
 
-    fn recording_ready(&mut self, target: &ActiveEventLoop, path: PathBuf, rect: Rect, failure: Option<String>) {
+    fn recording_ready(
+        &mut self,
+        target: &ActiveEventLoop,
+        path: PathBuf,
+        rect: Rect,
+        meta: Meta,
+        failure: Option<String>,
+    ) {
         let entry = Entry { path: Some(path.clone()), width: rect.w, height: rect.h, ..Entry::default() };
         let entry = self.remember(entry);
-        let tasks = self.shared.settings.after_capture.clone();
-        if tasks.copy_path {
+        let settings = self.shared.settings.with(meta.workflow.as_deref());
+        if settings.after_capture.copy_path {
             self.shared.clipboard.set_text(path.display().to_string());
         }
         if let Some(failure) = failure {
             self.fail(target, failure);
-        } else if tasks.upload {
-            self.upload(target, Payload::File(path), entry);
+        } else if settings.after_capture.upload {
+            self.upload(target, Payload::File(path), entry, &settings);
         } else {
             let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
             let toast = Toast { target: Some(path), ..Toast::new(t("Recording saved", "錄影已儲存"), name) };
@@ -759,7 +793,7 @@ impl App {
     }
 
     fn save_as(&self, image: Arc<RgbaImage>, meta: Meta) {
-        let settings = self.shared.settings.clone();
+        let settings = self.shared.settings.with(meta.workflow.as_deref());
         let proxy = self.shared.proxy.clone();
         let ctx = tasks::context(&settings, &meta, image.width(), image.height());
         let dir = settings.output.directory.clone().unwrap_or_else(|| self.shared.paths.pictures.clone());
@@ -797,18 +831,24 @@ impl App {
         if old.theme != new.theme {
             self.windows.values().for_each(|gui| gui.set_theme(new.theme));
         }
-        if old.language != new.language {
+        let translate = old.language != new.language;
+        if translate {
             apply_language(new.language);
+        }
+        let workflows = workflow_names(&self.shared.settings);
+        if translate || workflows != workflow_names(before) {
             if let Some(tray) = &mut self.tray {
-                tray.refresh();
+                tray.refresh(workflows);
             }
+        }
+        if translate {
             self.windows.values().for_each(|gui| gui.window.request_redraw());
         }
     }
 
     fn apply_hotkeys(&mut self) {
         if let Some(hotkeys) = &mut self.hotkeys {
-            self.shared.hotkey_errors = hotkeys.apply(&self.shared.settings.hotkeys);
+            self.shared.hotkey_errors = hotkeys.apply(self.shared.settings.triggers());
         }
         self.redraw_main();
     }
@@ -818,13 +858,12 @@ impl App {
         if self.shared.hotkey_errors.is_empty() || self.shared.session == Session::Wayland {
             return;
         }
-        let keys: Vec<&str> = self
-            .shared
-            .hotkey_errors
-            .keys()
-            .filter_map(|a| self.shared.settings.hotkeys.get(a))
-            .map(String::as_str)
-            .collect();
+        let mut keys = Vec::new();
+        for (trigger, key) in self.shared.settings.triggers() {
+            if self.shared.hotkey_errors.contains_key(&trigger) {
+                keys.push(key);
+            }
+        }
         let hint = t("Taken by another program or the desktop:", "已被其他程式或桌面環境占用：");
         let toast =
             Toast::new(t("Some hotkeys do not work", "部分快速鍵無法使用"), format!("{hint} {}", keys.join(", ")));
@@ -847,16 +886,16 @@ impl App {
 
     fn handle(&mut self, target: &ActiveEventLoop, command: Command) {
         match command {
-            Command::Run(action) => self.run(target, action, true),
-            Command::RunAsIs(action) => self.run(target, action, false),
+            Command::Run(trigger) => self.run(target, trigger, true),
+            Command::RunAsIs(trigger) => self.run(target, trigger, false),
             Command::Hotkey(id) if self.hotkeys.as_ref().is_some_and(|h| h.is_escape(id)) => {
                 if let Some(job) = &self.job {
                     job.stop();
                 }
             }
             Command::Hotkey(id) => {
-                if let Some(action) = self.hotkeys.as_ref().and_then(|h| h.action(id)) {
-                    self.run(target, action, false);
+                if let Some(trigger) = self.hotkeys.as_ref().and_then(|h| h.trigger(id)) {
+                    self.run(target, trigger, false);
                 }
             }
             Command::Show => self.show_main(target),
@@ -894,13 +933,16 @@ impl App {
                 self.end_job(target);
                 match result {
                     Ok(Some((path, rect))) => {
-                        tasks::process_recording(path, rect, &self.shared.settings, self.shared.proxy.clone());
+                        let settings = self.active_settings();
+                        tasks::process_recording(path, rect, self.meta(None), &settings, self.shared.proxy.clone());
                     }
                     Ok(None) => {}
                     Err(e) => self.fail(target, format!("{e:#}")),
                 }
             }
-            Command::RecordingReady(path, rect, failure) => self.recording_ready(target, path, rect, failure),
+            Command::RecordingReady(path, rect, meta, failure) => {
+                self.recording_ready(target, path, rect, meta, failure);
+            }
             Command::Scrolled(result) => {
                 self.end_job(target);
                 match result {
@@ -916,8 +958,8 @@ impl App {
                             )),
                             Ending::Immovable => Some(t("Nothing here reacts to scrolling", "這個區域無法捲動")),
                         };
-                        let tasks = self.shared.settings.after_capture.clone();
-                        self.finish(target, Arc::new(image), Meta::default(), tasks);
+                        let tasks = self.active_settings().after_capture;
+                        self.finish(target, Arc::new(image), self.meta(None), tasks);
                     }
                     Ok(None) => {}
                     Err(e) => self.fail(target, format!("{e:#}")),
@@ -934,7 +976,10 @@ impl App {
                 Err(e) => self.fail(target, format!("{e:#}")),
             },
             Command::SaveAs(image, meta) => self.save_as(image, meta),
-            Command::Upload(payload, entry) => self.upload(target, payload, entry),
+            Command::Upload(payload, entry) => {
+                let settings = self.shared.settings.clone();
+                self.upload(target, payload, entry, &settings);
+            }
             Command::Saved(saved) => self.saved(target, saved),
             Command::Uploaded(uploading) => self.uploaded(target, uploading),
             Command::Failed(message) => self.fail(target, message),
@@ -961,6 +1006,10 @@ impl App {
     }
 }
 
+fn workflow_names(settings: &Settings) -> Vec<String> {
+    settings.workflows.iter().map(|w| w.name.clone()).collect()
+}
+
 fn read_image(path: &Path) -> Result<RgbaImage> {
     let bytes = std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
     output::decode(&bytes).with_context(|| path.display().to_string())
@@ -982,7 +1031,7 @@ impl ApplicationHandler<Command> for App {
             return;
         }
         self.screen = Screen::open().map_err(|e| log::error!("{e:#}")).ok();
-        self.tray = Tray::new(self.shared.proxy.clone());
+        self.tray = Tray::new(self.shared.proxy.clone(), workflow_names(&self.shared.settings));
         self.shared.tray = self.tray.is_some();
         self.hotkeys = Some(Hotkeys::new(self.shared.proxy.clone()));
         self.apply_hotkeys();
