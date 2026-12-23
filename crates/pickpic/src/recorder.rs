@@ -2,6 +2,7 @@
 
 use crate::app::{Command, Proxy};
 use anyhow::{bail, ensure, Context as _, Result};
+use pickpic_core::clock::Clock;
 use pickpic_core::config::{Capture, Record, RecordFormat};
 use pickpic_core::record::GifRecorder;
 use pickpic_core::stitch::{Frame, Motion, Step, Stitcher};
@@ -12,7 +13,7 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 const PREPARING: u8 = 0;
@@ -26,21 +27,62 @@ pub struct Control(Arc<Progress>);
 
 #[derive(Default)]
 struct Progress {
+    /// Otherwise it is a scrolling capture.
+    recording: bool,
     state: AtomicU8,
-    paused: AtomicBool,
+    /// Runs from the first picture on, except during pauses.
+    clock: Mutex<Clock>,
+    /// The pointer has left the region of a scrolling capture.
+    away: AtomicBool,
     rows: AtomicU32,
 }
 
 impl Control {
+    pub fn new(recording: bool) -> Self {
+        Self(Arc::new(Progress { recording, ..Progress::default() }))
+    }
+
+    pub fn records(&self) -> bool {
+        self.0.recording
+    }
+
+    fn clock(&self) -> MutexGuard<'_, Clock> {
+        self.0.clock.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The length of the recording so far.
+    pub fn elapsed(&self) -> Duration {
+        self.clock().elapsed(Instant::now())
+    }
+
+    /// Only recordings can be paused, and only while they run.
+    pub fn toggle_pause(&self) {
+        let mut clock = self.clock();
+        if !self.0.recording || self.0.state.load(Ordering::Relaxed) != RUNNING {
+            return;
+        }
+        let now = Instant::now();
+        if clock.is_running() {
+            clock.hold(now);
+        } else {
+            clock.run(now);
+        }
+    }
+
     /// Has no effect on a job that is already being discarded.
     pub fn stop(&self) {
         let stop = |now| (now < STOP).then_some(STOP);
+        let mut clock = self.clock();
         let _ = self.0.state.try_update(Ordering::Relaxed, Ordering::Relaxed, stop);
+        clock.hold(Instant::now());
     }
 
     /// The job took its first picture.
     fn begin(&self) {
-        let _ = self.0.state.compare_exchange(PREPARING, RUNNING, Ordering::Relaxed, Ordering::Relaxed);
+        let mut clock = self.clock();
+        if self.0.state.compare_exchange(PREPARING, RUNNING, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+            clock.run(Instant::now());
+        }
     }
 
     pub fn preparing(&self) -> bool {
@@ -60,9 +102,14 @@ impl Control {
         self.0.state.load(Ordering::Relaxed) == DISCARD
     }
 
-    /// Whether a scrolling capture waits for the pointer to come back.
+    /// Whether the job waits: a recording for the user, a scrolling capture for
+    /// the pointer to come back.
     pub fn paused(&self) -> bool {
-        self.0.paused.load(Ordering::Relaxed)
+        if self.0.recording {
+            !self.preparing() && !self.clock().is_running()
+        } else {
+            self.0.away.load(Ordering::Relaxed)
+        }
     }
 
     /// Height of the scrolling capture so far.
@@ -94,17 +141,20 @@ fn record_gif(rect: Rect, options: &Record, file: File, control: &Control) -> Re
     let screen = Screen::open()?;
     let mut recorder = GifRecorder::new(BufWriter::new(file), rect.w, rect.h)?;
     let tick = Duration::from_secs(1) / options.fps.max(1);
-    let start = Instant::now();
     control.begin();
     while control.running() {
-        let began = Instant::now();
+        if control.paused() {
+            std::thread::sleep(LOOK);
+            continue;
+        }
+        let (began, at) = (Instant::now(), control.elapsed());
         let frame = screen.capture(rect, options.include_cursor)?;
-        recorder.push(frame, (began - start).as_millis() as u64)?;
+        recorder.push(frame, at.as_millis() as u64)?;
         // When encoding cannot keep up, frames are taken less often; their
         // timestamps keep the playback speed right.
         std::thread::sleep(tick.saturating_sub(began.elapsed()));
     }
-    recorder.finish(start.elapsed().as_millis() as u64)
+    recorder.finish(control.elapsed().as_millis() as u64)
 }
 
 /// Looks beside the executable first, then on `PATH`.
@@ -163,19 +213,23 @@ fn feed_video(screen: &Screen, rect: Rect, options: &Record, input: &mut impl Wr
     // Larger than the pipe in all but tiny regions, so this returns once ffmpeg
     // is reading.
     input.write_all(screen.capture(rect, options.include_cursor)?.as_raw())?;
-    let (start, mut written) = (Instant::now(), 1u32);
+    let mut written = 1u32;
     control.begin();
     log::debug!("video recording started");
     while control.running() {
+        if control.paused() {
+            std::thread::sleep(LOOK);
+            continue;
+        }
         let frame = screen.capture(rect, options.include_cursor)?;
         // Repeat the frame as often as needed to stay in step with the clock.
-        let due = (start.elapsed().as_secs_f64() * options.fps as f64) as u32 + 1;
+        let due = (control.elapsed().as_secs_f64() * options.fps as f64) as u32 + 1;
         while written < due {
             input.write_all(frame.as_raw())?;
             written += 1;
         }
-        let next = start + Duration::from_secs_f64(written as f64 / options.fps as f64);
-        std::thread::sleep(next.saturating_duration_since(Instant::now()));
+        let next = Duration::from_secs_f64(written as f64 / options.fps as f64);
+        std::thread::sleep(next.saturating_sub(control.elapsed()));
     }
     Ok(())
 }
@@ -296,7 +350,7 @@ fn scroll_now(rect: Rect, options: &Capture, pausable: bool, control: &Control) 
             break Ending::TooTall;
         }
         let away = !view.has_pointer();
-        control.0.paused.store(away && pausable, Ordering::Relaxed);
+        control.0.away.store(away && pausable, Ordering::Relaxed);
         if away && pausable {
             std::thread::sleep(LOOK);
             continue;
@@ -365,6 +419,27 @@ mod tests {
         control.discard();
         control.stop();
         assert!(control.discarded());
+    }
+
+    #[test]
+    fn only_a_running_recording_can_be_paused() {
+        let control = Control::new(true);
+        control.toggle_pause();
+        assert!(control.preparing() && !control.paused());
+        control.begin();
+        assert!(!control.paused());
+        control.toggle_pause();
+        let length = control.elapsed();
+        assert!(control.paused() && control.running());
+        control.stop();
+        control.toggle_pause();
+        std::thread::sleep(Duration::from_millis(5));
+        assert_eq!(control.elapsed(), length, "nothing is added after the pause");
+
+        let scrolling = Control::new(false);
+        scrolling.begin();
+        scrolling.toggle_pause();
+        assert!(!scrolling.paused());
     }
 
     #[test]

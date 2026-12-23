@@ -142,15 +142,13 @@ impl View for Pin {
 /// Controls shown while a recording or scrolling capture runs.
 pub struct Bar {
     control: Control,
-    started: Option<Instant>,
-    recording: bool,
 }
 
 impl Bar {
     pub const SIZE: (f64, f64) = (380.0, 44.0);
 
-    pub fn new(control: Control, recording: bool) -> Self {
-        Self { control, started: None, recording }
+    pub fn new(control: Control) -> Self {
+        Self { control }
     }
 }
 
@@ -166,18 +164,31 @@ impl View for Bar {
         ui.scope_builder(egui::UiBuilder::new().max_rect(area.shrink2(vec2(12.0, 8.0))), |ui| {
             ui.horizontal_centered(|ui| {
                 let (dot, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
-                ui.painter().circle_filled(dot.center(), 5.0, if self.recording { DANGER } else { ACCENT });
+                let recording = self.control.records();
                 let running = self.control.running();
+                let paused = running && self.control.paused();
+                let color = if recording { DANGER } else { ACCENT };
+                if recording && paused {
+                    for x in [-3.0, 3.0] {
+                        let bar = egui::Rect::from_center_size(dot.center() + vec2(x, 0.0), vec2(3.0, 11.0));
+                        ui.painter().rect_filled(bar, 1.0, color);
+                    }
+                } else {
+                    ui.painter().circle_filled(dot.center(), 5.0, color);
+                }
                 if !running {
                     // Finishing a video can take a while; the timer standing still
                     // without a word would look like a hang.
                     ui.label(t("Saving…", "正在儲存…"));
                 } else if self.control.preparing() {
                     ui.label(t("Getting ready…", "準備中…"));
-                } else if self.recording {
-                    let seconds = self.started.get_or_insert_with(Instant::now).elapsed().as_secs();
+                } else if recording {
+                    let seconds = self.control.elapsed().as_secs();
                     ui.monospace(format!("{:02}:{:02}", seconds / 60, seconds % 60));
-                } else if self.control.paused() {
+                    if paused {
+                        ui.label(t("Paused", "已暫停"));
+                    }
+                } else if paused {
                     ui.label(t("Paused · move back to go on", "已暫停，滑鼠移回即繼續"));
                 } else {
                     ui.label(format!("{} {} px", t("Scrolling ·", "捲動擷取中 ·"), self.control.rows()));
@@ -186,9 +197,13 @@ impl View for Bar {
                     if ui.button(t("Discard", "捨棄")).clicked() {
                         self.control.discard();
                     }
-                    let finish = if self.recording { t("Stop", "停止") } else { t("Finish", "完成") };
+                    let finish = if recording { t("Stop", "停止") } else { t("Finish", "完成") };
                     if running && ui.button(finish).clicked() {
                         self.control.stop();
+                    }
+                    let pause = if paused { t("Resume", "繼續") } else { t("Pause", "暫停") };
+                    if recording && running && !self.control.preparing() && ui.button(pause).clicked() {
+                        self.control.toggle_pause();
                     }
                 });
             });

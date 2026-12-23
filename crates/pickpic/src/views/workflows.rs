@@ -94,7 +94,7 @@ fn general_part(ui: &mut egui::Ui, shared: &Shared, workflow: &mut Workflow, nam
         egui::ComboBox::from_id_salt("action").width(200.0).height(400.0).selected_text(chosen.label()).show_ui(
             ui,
             |ui| {
-                for action in Action::ALL {
+                for action in Action::starting() {
                     ui.selectable_value(chosen, action, action.label());
                 }
             },

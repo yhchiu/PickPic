@@ -14,6 +14,7 @@ Usage:
   pickpic workflow NAME       Run a workflow by its name
   pickpic open FILE           Edit an image
   pickpic upload FILE         Upload a file to the chosen destination
+  pickpic pause               Pause or resume the recording in progress
   pickpic show|folder|quit    Control the running instance
   pickpic capture [AREA] -o FILE [--cursor] [--delay SECONDS] [--quality 1-100]
                               Capture straight to a file, without any window.
@@ -123,6 +124,7 @@ mod tests {
         assert_eq!(run("").unwrap(), Cli::Start { hidden: false });
         assert_eq!(run("--hidden").unwrap(), Cli::Start { hidden: true });
         assert_eq!(run("scan-qr").unwrap(), Cli::Message("scan-qr".into()));
+        assert_eq!(run("pause").unwrap(), Cli::Message("pause".into()));
         let named = parse(["workflow".to_owned(), "My docs".to_owned()]);
         assert_eq!(named.unwrap(), Cli::Message("workflow\nMy docs".into()));
         assert!(run("workflow").is_err());

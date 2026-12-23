@@ -147,14 +147,32 @@ TOML
         sleep 0.2
     done
     look recording
+    # What moves during a pause must not be in the video, nor the time it takes.
+    send pause
+    sleep 0.3
+    look recording-paused
+    convert -size 260x180 xc:'#C02020' "$work/red.png"
+    display -geometry +870+570 "$work/red.png" & red=$!
+    covered() { "$bin" capture 900,600,200x120 -o "$work/covered.png" && pixel_is "$work/covered.png" 100 60 C02020; }
+    check "something else is on the screen during the pause" until_true covered
+    sleep 2
+    kill "$red"
+    until_true sh -c '! xdotool search --name red.png'
+    sleep 0.5
+    send pause
+    sleep 0.5
     send record
     check "recording ends" until_true recorder_windows_are 0
     check "MP4 is saved" test -s "$pictures/shot-1.mp4"
+    red=$(ffmpeg -v error -i "$pictures/shot-1.mp4" -vf scale=8:8 -f rawvideo -pix_fmt rgb24 - |
+        od -An -v -t u1 -w192 | awk '$1 > 150 && $2 < 90' | wc -l)
+    echo "      frames from the pause: $red"
+    check "the pause is not in the video" test "$red" = 0
     info=$(ffprobe -v error -select_streams v -count_frames -of csv=p=0 \
         -show_entries stream=codec_name,width,height,pix_fmt,nb_read_frames "$pictures/shot-1.mp4")
     echo "      ffprobe: $info"
     check "MP4 is playable H.264 with even sides" grep -Eq '^h264,200,120,yuv420p,' <<< "$info"
-    check "MP4 has about 15 frames per second" test "${info##*,}" -ge 25
+    check "MP4 has about 15 frames per second" test "${info##*,}" -ge 25 -a "${info##*,}" -le 65
     look toast
     send quit
     gone() { ! kill -0 "$app"; }

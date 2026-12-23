@@ -135,7 +135,7 @@ impl Main {
         let gap = 10.0;
         let width = (ui.available_width() - gap * (columns - 1) as f32) / columns as f32;
         egui::Grid::new("actions").spacing(vec2(gap, gap)).show(ui, |ui| {
-            for (i, action) in Action::ALL.into_iter().enumerate() {
+            for (i, action) in Action::starting().enumerate() {
                 let supported = supported(action, cx.shared.session);
                 let key = cx.shared.settings.hotkeys.get(&action).cloned().unwrap_or_default();
                 let sense = if supported { Sense::click() } else { Sense::hover() };
@@ -358,7 +358,7 @@ impl Main {
                     ui.monospace(command);
                 });
             };
-            for action in Action::ALL {
+            for action in Action::starting() {
                 line(ui, action.label(), format!("pickpic {}", action.id()));
             }
             for workflow in &shared.settings.workflows {
@@ -594,7 +594,8 @@ fn load_thumbnail(shared: &Shared, entry: &Entry) {
 
 /// Wayland keeps programs from looking at the windows of others.
 pub fn supported(action: Action, session: Session) -> bool {
-    session != Session::Wayland || !matches!(action, Action::Scrolling | Action::Record | Action::Window)
+    session != Session::Wayland
+        || !matches!(action, Action::Scrolling | Action::Record | Action::Pause | Action::Window)
 }
 
 /// Fits on a tile.
@@ -671,5 +672,7 @@ fn draw_action(painter: &egui::Painter, r: egui::Rect, action: Action, color: Co
             painter.circle_stroke(at(0.5, 0.3), r.height() * 0.28, line);
             path(&[(0.5, 0.58), (0.5, 1.0)]);
         }
+        // Has no tile.
+        Action::Pause => {}
     }
 }

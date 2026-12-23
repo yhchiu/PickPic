@@ -49,10 +49,12 @@ pub enum Action {
     ColorPicker,
     ScanQr,
     PinRegion,
+    /// Pauses or resumes the recording in progress.
+    Pause,
 }
 
 impl Action {
-    pub const ALL: [Action; 10] = [
+    pub const ALL: [Action; 11] = [
         Action::Region,
         Action::Fullscreen,
         Action::Monitor,
@@ -63,7 +65,13 @@ impl Action {
         Action::ColorPicker,
         Action::ScanQr,
         Action::PinRegion,
+        Action::Pause,
     ];
+
+    /// Those that start something, and can be the action of a workflow.
+    pub fn starting() -> impl Iterator<Item = Action> {
+        Self::ALL.into_iter().filter(|action| *action != Action::Pause)
+    }
 
     /// Stable identifier used on the command line and in the settings file.
     pub fn id(self) -> &'static str {
@@ -78,6 +86,7 @@ impl Action {
             Action::ColorPicker => "color-picker",
             Action::ScanQr => "scan-qr",
             Action::PinRegion => "pin-region",
+            Action::Pause => "pause",
         }
     }
 
@@ -97,6 +106,7 @@ impl Action {
             Action::ColorPicker => t("Color picker", "螢幕取色"),
             Action::ScanQr => t("Scan QR code", "掃描 QR Code"),
             Action::PinRegion => t("Pin region to screen", "將區域釘選在螢幕上"),
+            Action::Pause => t("Pause or resume the recording", "暫停或繼續錄影"),
         }
     }
 }

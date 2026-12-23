@@ -361,9 +361,17 @@ impl App {
     }
 
     fn run(&mut self, target: &ActiveEventLoop, trigger: Trigger, hide: bool) {
+        let pause = trigger == Trigger::Action(Action::Pause);
         if let Some(job) = &self.job {
             // The same hotkey that started a recording ends it.
-            job.stop();
+            if pause {
+                job.toggle_pause();
+            } else {
+                job.stop();
+            }
+            return;
+        }
+        if pause {
             return;
         }
         if self.selection.is_some() || self.capturing || self.pending.is_some() {
@@ -553,8 +561,8 @@ impl App {
     }
 
     fn start_job(&mut self, target: &ActiveEventLoop, purpose: Action, rect: Rect) -> Result<()> {
-        let control = Control::default();
         let recording = purpose == Action::Record;
+        let control = Control::new(recording);
         let proxy = self.shared.proxy.clone();
         // Open the windows first so they are not part of the first frame.
         let scale = target.primary_monitor().map_or(1.0, |m| m.scale_factor());
@@ -577,7 +585,7 @@ impl App {
             app.job_windows.extend(id);
         };
         if let Some(place) = place {
-            popup(self, place, Box::new(Bar::new(control.clone(), recording)));
+            popup(self, place, Box::new(Bar::new(control.clone())));
         }
         let e = 3;
         let (w, h) = (rect.w + 2 * e as u32, rect.h);
