@@ -67,6 +67,12 @@ impl Desktop {
         Some(pickpic_core::output::crop(&self.image, x, y, r.w, r.h))
     }
 
+    /// Copies out several parts at once, see [`pickpic_core::output::gather`].
+    pub fn gather(&self, parts: &[Rect]) -> Option<RgbaImage> {
+        let parts: Vec<Rect> = parts.iter().map(|part| part.translate(-self.area.x, -self.area.y)).collect();
+        pickpic_core::output::gather(&self.image, &parts)
+    }
+
     pub fn monitor_at(&self, x: i32, y: i32) -> Option<&Monitor> {
         self.monitors.iter().find(|m| m.rect.contains(x, y))
     }
@@ -111,6 +117,8 @@ mod tests {
         let part = desktop.crop(Rect::new(-2, 1, 100, 3)).unwrap();
         assert_eq!((part.dimensions(), part.get_pixel(0, 0)[0]), ((12, 3), 8));
         assert!(desktop.crop(Rect::new(50, 50, 5, 5)).is_none());
+        let parts = desktop.gather(&[Rect::new(-9, 1, 2, 2), Rect::new(3, 5, 1, 1)]).unwrap();
+        assert_eq!((parts.dimensions(), parts.get_pixel(12, 4)[0]), ((13, 5), 13));
         assert_eq!(desktop.current_monitor().unwrap().rect.x, -10);
         desktop.cursor = None;
         assert!(desktop.current_monitor().unwrap().primary);

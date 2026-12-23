@@ -46,7 +46,8 @@ pub enum Command {
     Quit,
 
     Captured(Action, Result<Box<Desktop>>),
-    Selected(Option<Rect>),
+    /// More than one only for [`Action::Region`].
+    Selected(Option<Vec<Rect>>),
     RedrawOverlays(WindowId),
     Recorded(Result<Option<Recording>>),
     /// After the external programs, with the reason if one failed.
@@ -158,7 +159,8 @@ pub struct App {
     workflow: Option<Arc<Workflow>>,
     capturing: bool,
     main_hidden: bool,
-    last_region: Option<Rect>,
+    /// Usually a single rectangle.
+    last_region: Vec<Rect>,
     previous_focus: Option<u64>,
     screen: Option<Screen>,
     hotkeys: Option<Hotkeys>,
@@ -196,7 +198,7 @@ impl App {
             workflow: None,
             capturing: false,
             main_hidden: false,
-            last_region: None,
+            last_region: Vec::new(),
             previous_focus: None,
             screen: None,
             hotkeys: None,
@@ -426,19 +428,19 @@ impl App {
     fn captured(&mut self, target: &ActiveEventLoop, action: Action, desktop: Desktop) {
         let meta = self.meta(desktop.active.as_ref());
         let direct = match action {
-            Action::Fullscreen => Some(desktop.area),
-            Action::Monitor => desktop.current_monitor().map(|m| m.rect),
+            Action::Fullscreen => vec![desktop.area],
+            Action::Monitor => desktop.current_monitor().map(|m| m.rect).into_iter().collect(),
             Action::Window => match &desktop.active {
-                Some(window) => Some(window.rect),
+                Some(window) => vec![window.rect],
                 None => {
                     self.restore_main(target);
                     return self.fail(target, t("There is no active window to capture", "找不到作用中的視窗"));
                 }
             },
-            Action::LastRegion => self.last_region,
-            _ => None,
+            Action::LastRegion => self.last_region.clone(),
+            _ => Vec::new(),
         };
-        if let Some(image) = direct.and_then(|rect| desktop.crop(rect)) {
+        if let Some(image) = desktop.gather(&direct) {
             self.restore_main(target);
             let tasks = self.active_settings().after_capture;
             return self.finish(target, Arc::new(image), meta, tasks);
@@ -507,7 +509,7 @@ impl App {
         self.previous_focus = self.screen.as_ref().and_then(|s| s.take_focus(handle));
     }
 
-    fn selected(&mut self, target: &ActiveEventLoop, rect: Option<Rect>) {
+    fn selected(&mut self, target: &ActiveEventLoop, regions: Option<Vec<Rect>>) {
         for id in std::mem::take(&mut self.overlays) {
             self.windows.remove(&id);
         }
@@ -516,7 +518,8 @@ impl App {
         }
         let Some(selection) = self.selection.take() else { return };
         let selection = selection.borrow();
-        let Some(rect) = rect else { return self.restore_main(target) };
+        let regions = regions.unwrap_or_default();
+        let Some(&rect) = regions.first() else { return self.restore_main(target) };
         let purpose = selection.purpose;
         if matches!(purpose, Action::Record | Action::Scrolling) {
             let started = self.start_job(target, purpose, rect);
@@ -537,7 +540,7 @@ impl App {
             }
             return;
         }
-        let Some(image) = selection.desktop.crop(rect) else { return };
+        let Some(image) = selection.desktop.gather(&regions) else { return };
         match purpose {
             Action::ScanQr => match pickpic_core::qr::decode(&image) {
                 found if found.is_empty() => {
@@ -554,7 +557,7 @@ impl App {
             },
             Action::PinRegion => self.pin(target, Arc::new(image), Some(rect)),
             _ => {
-                self.last_region = Some(rect);
+                self.last_region = regions;
                 let (x, y) = (rect.x + rect.w as i32 / 2, rect.y + rect.h as i32 / 2);
                 let meta = self.meta(selection.desktop.windows.iter().find(|w| w.rect.contains(x, y)));
                 let tasks = self.active_settings().after_capture;
@@ -949,7 +952,7 @@ impl App {
                     }
                 }
             }
-            Command::Selected(rect) => self.selected(target, rect),
+            Command::Selected(regions) => self.selected(target, regions),
             Command::RedrawOverlays(except) => {
                 for id in self.overlays.iter().filter(|id| **id != except) {
                     if let Some(gui) = self.windows.get(id) {

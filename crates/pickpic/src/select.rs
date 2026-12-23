@@ -17,11 +17,11 @@ enum Phase {
     Adjust { rect: Rect, grab: Option<Grab> },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
     Continue,
     Cancel,
-    Done(Rect),
+    Done(Vec<Rect>),
 }
 
 /// Where controls for a region fit without covering it: around it or, failing
@@ -48,13 +48,31 @@ const CLICK: i32 = 4;
 /// How close to an edge counts as grabbing it.
 const REACH: i32 = 8;
 
+fn edges_of(rect: Rect, x: i32, y: i32) -> Option<(i8, i8)> {
+    let near = |p: i32, low: i32, high: i32| match () {
+        _ if (p - low).abs() <= REACH => -1,
+        _ if (p - high).abs() <= REACH => 1,
+        _ => 0,
+    };
+    let within = x >= rect.x - REACH && x <= rect.right() + REACH && y >= rect.y - REACH && y <= rect.bottom() + REACH;
+    let edges = (near(x, rect.x, rect.right()), near(y, rect.y, rect.bottom()));
+    (within && edges != (0, 0)).then_some(edges)
+}
+
 pub struct Selector {
     /// Monitors, used when a click hits no window.
     monitors: Vec<Rect>,
     /// Snap targets, topmost first.
     windows: Vec<Rect>,
     bounds: Rect,
+    /// Done with the first region, without adjusting it.
     quick: bool,
+    /// Whether more than one region can be chosen.
+    pub multiple: bool,
+    /// Whether that is happening. Then every further region joins the others.
+    adding: bool,
+    /// Regions besides the current one. Empty while hovering.
+    others: Vec<Rect>,
     phase: Phase,
     pub pointer: (i32, i32),
 }
@@ -62,7 +80,17 @@ pub struct Selector {
 impl Selector {
     pub fn new(monitors: Vec<Rect>, windows: Vec<Rect>, quick: bool, pointer: (i32, i32)) -> Self {
         let bounds = monitors.iter().fold(Rect::default(), |all, m| all.union(m));
-        Self { monitors, windows, bounds, quick, phase: Phase::Hover, pointer }
+        Self {
+            monitors,
+            windows,
+            bounds,
+            quick,
+            multiple: false,
+            adding: false,
+            others: Vec::new(),
+            phase: Phase::Hover,
+            pointer,
+        }
     }
 
     /// What is currently highlighted.
@@ -73,6 +101,14 @@ impl Selector {
             Phase::Drag { from } => Rect::from_corners(from, self.pointer).intersect(&self.bounds),
             Phase::Adjust { rect, .. } => Some(rect),
         }
+    }
+
+    pub fn others(&self) -> &[Rect] {
+        &self.others
+    }
+
+    pub fn is_adding(&self) -> bool {
+        self.adding
     }
 
     pub fn is_adjusting(&self) -> bool {
@@ -90,21 +126,15 @@ impl Selector {
     fn target(&self) -> Option<Rect> {
         let (x, y) = self.pointer;
         let window = self.windows.iter().find(|w| w.contains(x, y));
-        window.or_else(|| self.monitors.iter().find(|m| m.contains(x, y)))?.intersect(&self.bounds)
+        // A click beside the regions chosen so far should not add everything.
+        let monitors = if self.others.is_empty() { &self.monitors[..] } else { &[] };
+        window.or_else(|| monitors.iter().find(|m| m.contains(x, y)))?.intersect(&self.bounds)
     }
 
     /// Edges of the selection under the pointer, as in [`Grab::Resize`].
     pub fn edges_at(&self, x: i32, y: i32) -> Option<(i8, i8)> {
         let Phase::Adjust { rect, .. } = self.phase else { return None };
-        let near = |p: i32, low: i32, high: i32| match () {
-            _ if (p - low).abs() <= REACH => -1,
-            _ if (p - high).abs() <= REACH => 1,
-            _ => 0,
-        };
-        let within =
-            x >= rect.x - REACH && x <= rect.right() + REACH && y >= rect.y - REACH && y <= rect.bottom() + REACH;
-        let edges = (near(x, rect.x, rect.right()), near(y, rect.y, rect.bottom()));
-        (within && edges != (0, 0)).then_some(edges)
+        edges_of(rect, x, y)
     }
 
     pub fn moved(&mut self, x: i32, y: i32) {
@@ -136,8 +166,27 @@ impl Selector {
         }
     }
 
-    pub fn pressed(&mut self) {
+    /// With `add`, which is the Ctrl key, a further region starts here.
+    pub fn pressed(&mut self, add: bool) {
         let (x, y) = self.pointer;
+        let add = add && self.multiple;
+        self.adding |= add;
+        if self.adding {
+            let other = self.others.iter().position(|r| r.contains(x, y));
+            if let Phase::Adjust { rect, .. } = &mut self.phase {
+                let outside = !rect.contains(x, y) && edges_of(*rect, x, y).is_none();
+                match other {
+                    // Back to one of the others.
+                    Some(other) if outside && !add => std::mem::swap(rect, &mut self.others[other]),
+                    _ if outside || add => {
+                        self.others.push(*rect);
+                        self.phase = Phase::Drag { from: (x, y) };
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+        }
         let edges = self.edges_at(x, y);
         match &mut self.phase {
             Phase::Adjust { grab, .. } if edges.is_some() => {
@@ -154,13 +203,15 @@ impl Selector {
     pub fn released(&mut self) -> Outcome {
         match &mut self.phase {
             Phase::Drag { .. } => match self.current() {
-                Some(rect) if self.quick => Outcome::Done(rect),
+                Some(rect) if self.quick && !self.adding => Outcome::Done(vec![rect]),
                 Some(rect) => {
+                    // The same window again.
+                    self.others.retain(|other| *other != rect);
                     self.phase = Phase::Adjust { rect, grab: None };
                     Outcome::Continue
                 }
                 None => {
-                    self.phase = Phase::Hover;
+                    self.drop_current();
                     Outcome::Continue
                 }
             },
@@ -177,12 +228,34 @@ impl Selector {
         if self.phase == Phase::Hover {
             return Outcome::Cancel;
         }
-        self.phase = Phase::Hover;
+        self.drop_current();
         Outcome::Continue
     }
 
+    /// Goes back to the region before, if there is one.
+    fn drop_current(&mut self) {
+        self.phase = match self.others.pop() {
+            Some(rect) => Phase::Adjust { rect, grab: None },
+            None => Phase::Hover,
+        };
+        self.adding &= self.phase != Phase::Hover;
+    }
+
+    /// A double click, which finishes on the current region.
+    pub fn double_clicked(&self) -> Outcome {
+        match self.phase {
+            Phase::Adjust { rect, .. } if rect.contains(self.pointer.0, self.pointer.1) => self.confirm(),
+            _ => Outcome::Continue,
+        }
+    }
+
     pub fn confirm(&self) -> Outcome {
-        self.current().map_or(Outcome::Continue, Outcome::Done)
+        let regions: Vec<Rect> = self.others.iter().copied().chain(self.current()).collect();
+        if regions.is_empty() {
+            Outcome::Continue
+        } else {
+            Outcome::Done(regions)
+        }
     }
 
     /// Arrow keys: moves the selection, or its bottom right corner.
@@ -212,8 +285,12 @@ mod tests {
     }
 
     fn drag(s: &mut Selector, from: (i32, i32), to: (i32, i32)) -> Outcome {
+        drag_with(s, false, from, to)
+    }
+
+    fn drag_with(s: &mut Selector, ctrl: bool, from: (i32, i32), to: (i32, i32)) -> Outcome {
         s.moved(from.0, from.1);
-        s.pressed();
+        s.pressed(ctrl);
         s.moved(to.0, to.1);
         s.released()
     }
@@ -235,14 +312,14 @@ mod tests {
     #[test]
     fn quick_drag_finishes_on_release_even_across_monitors() {
         let outcome = drag(&mut selector(true), (20, 30), (-9, 5));
-        assert_eq!(outcome, Outcome::Done(Rect::new(-9, 5, 30, 26)));
+        assert_eq!(outcome, Outcome::Done(vec![Rect::new(-9, 5, 30, 26)]));
     }
 
     #[test]
     fn click_takes_the_topmost_window_or_the_monitor() {
-        assert_eq!(drag(&mut selector(true), (150, 150), (151, 152)), Outcome::Done(WINDOW));
-        assert_eq!(drag(&mut selector(true), (900, 700), (900, 700)), Outcome::Done(MAIN));
-        assert_eq!(drag(&mut selector(true), (-5, 5), (-5, 5)), Outcome::Done(LEFT));
+        assert_eq!(drag(&mut selector(true), (150, 150), (151, 152)), Outcome::Done(vec![WINDOW]));
+        assert_eq!(drag(&mut selector(true), (900, 700), (900, 700)), Outcome::Done(vec![MAIN]));
+        assert_eq!(drag(&mut selector(true), (-5, 5), (-5, 5)), Outcome::Done(vec![LEFT]));
     }
 
     #[test]
@@ -256,7 +333,7 @@ mod tests {
         assert_eq!(s.current(), Some(Rect::new(190, 210, 150, 120)));
         s.nudge(-10, 0, false);
         s.nudge(5, 5, true);
-        assert_eq!(s.confirm(), Outcome::Done(Rect::new(180, 210, 155, 125)));
+        assert_eq!(s.confirm(), Outcome::Done(vec![Rect::new(180, 210, 155, 125)]));
     }
 
     #[test]
@@ -264,7 +341,7 @@ mod tests {
         let mut s = selector(false);
         drag(&mut s, (200, 200), (299, 299));
         s.moved(200, 250);
-        s.pressed();
+        s.pressed(false);
         s.moved(400, 250);
         s.moved(420, 250);
         s.released();
@@ -277,6 +354,49 @@ mod tests {
         drag(&mut s, (200, 200), (299, 299));
         drag(&mut s, (250, 250), (5000, 5000));
         assert_eq!(s.current(), Some(Rect::new(900, 700, 100, 100)));
+    }
+
+    #[test]
+    fn ctrl_adds_regions() {
+        let mut s = selector(true);
+        s.multiple = true;
+        let (a, b, c) = (Rect::new(600, 600, 50, 50), Rect::new(700, 100, 30, 40), Rect::new(10, 700, 20, 20));
+        assert_eq!(drag_with(&mut s, true, (600, 600), (649, 649)), Outcome::Continue);
+        // Once that has begun, forgetting the key does no harm.
+        assert_eq!(drag(&mut s, (700, 100), (729, 139)), Outcome::Continue);
+        assert_eq!(s.confirm(), Outcome::Done(vec![a, b]));
+        // The first one can still be moved.
+        drag(&mut s, (620, 620), (630, 620));
+        assert_eq!(s.current(), Some(a.translate(10, 0)));
+        assert_eq!(s.others(), [b]);
+        // With the key even a place inside it starts another.
+        drag_with(&mut s, true, (640, 620), (660, 660));
+        assert_eq!(s.others().len(), 2);
+        s.back();
+        drag(&mut s, (10, 700), (29, 719));
+        assert_eq!(s.confirm(), Outcome::Done(vec![b, a.translate(10, 0), c]));
+        // A window counts once, however often it is clicked.
+        drag(&mut s, (150, 150), (150, 150));
+        drag_with(&mut s, true, (150, 150), (150, 150));
+        assert_eq!((s.current(), s.others().len()), (Some(WINDOW), 3));
+        // A click on nothing changes nothing.
+        drag(&mut s, (900, 20), (900, 20));
+        assert_eq!((s.current(), s.others().len(), s.double_clicked()), (Some(WINDOW), 3, Outcome::Continue));
+        for left in [2, 1, 0] {
+            assert_eq!(s.back(), Outcome::Continue);
+            assert_eq!(s.others().len(), left);
+        }
+        assert_eq!((s.back(), s.is_adding()), (Outcome::Continue, false));
+        assert_eq!(s.back(), Outcome::Cancel);
+    }
+
+    #[test]
+    fn only_one_region_where_more_make_no_sense() {
+        assert_eq!(drag_with(&mut selector(true), true, (150, 150), (151, 152)), Outcome::Done(vec![WINDOW]));
+        let mut s = selector(false);
+        drag_with(&mut s, true, (200, 200), (299, 299));
+        drag_with(&mut s, true, (500, 500), (599, 599));
+        assert_eq!(s.confirm(), Outcome::Done(vec![Rect::new(500, 500, 100, 100)]));
     }
 
     #[test]

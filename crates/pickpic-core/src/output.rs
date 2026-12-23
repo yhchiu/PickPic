@@ -1,5 +1,6 @@
 //! Encoding images and writing them to disk.
 
+use crate::Rect;
 use anyhow::{Context as _, Result};
 use image::codecs::png;
 use image::{ExtendedColorType, ImageEncoder, RgbaImage};
@@ -195,6 +196,23 @@ pub fn crop(image: &RgbaImage, x: u32, y: u32, w: u32, h: u32) -> RgbaImage {
     image::imageops::crop_imm(image, x, y, w, h).to_image()
 }
 
+/// Several parts of a picture, with nothing in between: the smallest image that
+/// holds all of them where they were. `None` if no part is inside the picture.
+pub fn gather(image: &RgbaImage, parts: &[Rect]) -> Option<RgbaImage> {
+    let whole = Rect::new(0, 0, image.width(), image.height());
+    let parts: Vec<Rect> = parts.iter().filter_map(|part| part.intersect(&whole)).collect();
+    let area = parts.iter().fold(Rect::default(), |all, part| all.union(part));
+    if parts.is_empty() || area.is_empty() {
+        return None;
+    }
+    let mut out = RgbaImage::new(area.w, area.h);
+    for part in parts {
+        let view = image::imageops::crop_imm(image, part.x as u32, part.y as u32, part.w, part.h);
+        image::imageops::replace(&mut out, &*view, (part.x - area.x) as i64, (part.y - area.y) as i64);
+    }
+    Some(out)
+}
+
 /// Drops alpha, compositing over white the way a page would show it.
 fn to_rgb(image: &RgbaImage) -> Vec<u8> {
     let mut out = Vec::with_capacity(image.as_raw().len() / 4 * 3);
@@ -255,6 +273,17 @@ mod tests {
             let bytes = encode(&image, format, &Compression::default()).unwrap();
             assert_eq!(image::load_from_memory(&bytes).unwrap().to_rgba8(), image, "{format:?}");
         }
+    }
+
+    #[test]
+    fn several_parts_keep_their_places() {
+        let parts = [Rect::new(2, 1, 3, 2), Rect::new(10, 4, 50, 50), Rect::new(90, 90, 4, 4)];
+        let out = gather(&sample(), &parts).unwrap();
+        assert_eq!(out.dimensions(), (15, 8));
+        assert_eq!(out.get_pixel(0, 0), sample().get_pixel(2, 1));
+        assert_eq!(out.get_pixel(14, 7), sample().get_pixel(16, 8));
+        assert_eq!((out.get_pixel(3, 0)[3], out.get_pixel(0, 7)[3]), (0, 0), "nothing in between");
+        assert!(gather(&sample(), &[]).is_none() && gather(&sample(), &parts[2..]).is_none());
     }
 
     #[test]

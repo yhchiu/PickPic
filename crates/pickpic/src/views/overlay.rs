@@ -27,7 +27,8 @@ impl Selection {
         let monitors = desktop.monitors.iter().map(|m| m.rect).collect();
         let windows = if snap { desktop.windows.iter().map(|w| w.rect).collect() } else { Vec::new() };
         let pointer = desktop.cursor.unwrap_or((desktop.area.x, desktop.area.y));
-        let selector = Selector::new(monitors, windows, quick, pointer);
+        let mut selector = Selector::new(monitors, windows, quick, pointer);
+        selector.multiple = purpose == Action::Region;
         Self { purpose, desktop, selector, magnifier, finished: false }
     }
 
@@ -69,11 +70,9 @@ impl Overlay {
     fn input(&self, ui: &egui::Ui, s: &mut Selection, scale: Pos2) -> Outcome {
         let to_screen =
             |p: Pos2| (self.area.x + (p.x * scale.x).floor() as i32, self.area.y + (p.y * scale.y).floor() as i32);
-        ui.input(|i| {
-            if i.pointer.button_double_clicked(PointerButton::Primary) && s.selector.is_adjusting() {
-                return s.selector.confirm();
-            }
-            feed(&i.events, s, to_screen)
+        ui.input(|i| match feed(&i.events, s, to_screen) {
+            Outcome::Continue if i.pointer.button_double_clicked(PointerButton::Primary) => s.selector.double_clicked(),
+            outcome => outcome,
         })
     }
 }
@@ -90,15 +89,15 @@ fn feed(events: &[Event], s: &mut Selection, to_screen: impl Fn(Pos2) -> (i32, i
                 s.selector.moved(x, y);
                 Outcome::Continue
             }
-            Event::PointerButton { pos, button: PointerButton::Primary, pressed, .. } => {
+            Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers } => {
                 let (x, y) = to_screen(pos);
                 if (x, y) != s.selector.pointer {
                     s.selector.moved(x, y);
                 }
                 match pressed {
-                    true if picking => Outcome::Done(Rect::new(x, y, 1, 1)),
+                    true if picking => Outcome::Done(vec![Rect::new(x, y, 1, 1)]),
                     true => {
-                        s.selector.pressed();
+                        s.selector.pressed(modifiers.command);
                         Outcome::Continue
                     }
                     false => s.selector.released(),
@@ -156,7 +155,7 @@ impl View for Overlay {
             let result = match outcome {
                 Outcome::Continue => None,
                 Outcome::Cancel => Some(None),
-                Outcome::Done(rect) => Some(Some(rect)),
+                Outcome::Done(regions) => Some(Some(regions)),
             };
             if let Some(result) = result {
                 s.finished = true;
@@ -180,7 +179,9 @@ impl View for Overlay {
         let (px, py) = s.selector.pointer;
         let here = self.area.contains(px, py);
 
-        if let Some(rect) = s.selector.current().filter(|_| !picking) {
+        let current = s.selector.current().filter(|_| !picking);
+        let others = s.selector.others().iter().map(|rect| (*rect, false));
+        for (rect, current) in others.chain(current.map(|rect| (rect, true))) {
             if let Some(part) = rect.intersect(&self.area) {
                 let uv = |x: i32, y: i32| {
                     pos2((x - self.area.x) as f32 / self.area.w as f32, (y - self.area.y) as f32 / self.area.h as f32)
@@ -192,7 +193,7 @@ impl View for Overlay {
             let outline = egui::Rect::from_min_max(to_ui(rect.x, rect.y), to_ui(rect.right(), rect.bottom()));
             painter.rect_stroke(outline, 0.0, Stroke::new(3.0, Color32::from_black_alpha(110)), StrokeKind::Outside);
             painter.rect_stroke(outline, 0.0, Stroke::new(1.5, ACCENT), StrokeKind::Outside);
-            if s.selector.is_adjusting() {
+            if current && s.selector.is_adjusting() {
                 let (c, h) = (outline.center(), outline);
                 for p in [
                     h.left_top(),
@@ -226,6 +227,10 @@ impl View for Overlay {
         if here && !s.selector.is_dragging() {
             let hint = match (picking, s.selector.is_adjusting()) {
                 (true, _) => t("Click to copy the color · Esc to cancel", "點一下複製顏色 · Esc 取消"),
+                (_, true) if s.selector.is_adding() => t(
+                    "Drag to add another region · Enter to finish · Esc removes the last one",
+                    "再拖曳可加選區域 · Enter 完成 · Esc 移除最後一個",
+                ),
                 (_, true) => t(
                     "Enter or double-click to finish · arrows to nudge · Esc to reselect",
                     "Enter 或雙擊完成 · 方向鍵微調 · Esc 重新選取",
@@ -233,6 +238,10 @@ impl View for Overlay {
                 _ if s.purpose == Action::Scrolling => t(
                     "Click the window to capture or drag over the part that scrolls · Esc ends it early",
                     "點一下要擷取的視窗，或拖曳選取會捲動的部分 · 捲動中按 Esc 可提前完成",
+                ),
+                _ if s.selector.multiple => t(
+                    "Drag to select · click for a window · Ctrl for several · M toggles the magnifier · Esc to cancel",
+                    "拖曳選取區域 · 點一下選取視窗 · 按住 Ctrl 可選多個 · M 切換放大鏡 · Esc 取消",
                 ),
                 _ => t(
                     "Drag to select · click for a window · M toggles the magnifier · Esc to cancel",
@@ -347,12 +356,15 @@ mod tests {
             button(209.0, 69.0, false),
         ];
         let outcome = feed(&events, &mut selection(Action::Region), at);
-        assert_eq!(outcome, Outcome::Done(Rect::new(10, 20, 100, 50)));
+        assert_eq!(outcome, Outcome::Done(vec![Rect::new(10, 20, 100, 50)]));
     }
 
     #[test]
     fn picking_uses_the_place_of_the_click() {
         let events = [button(150.0, 30.0, true), Event::PointerMoved(pos2(300.0, 200.0))];
-        assert_eq!(feed(&events, &mut selection(Action::ColorPicker), at), Outcome::Done(Rect::new(50, 30, 1, 1)));
+        assert_eq!(
+            feed(&events, &mut selection(Action::ColorPicker), at),
+            Outcome::Done(vec![Rect::new(50, 30, 1, 1)])
+        );
     }
 }

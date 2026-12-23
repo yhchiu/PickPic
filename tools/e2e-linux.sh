@@ -5,8 +5,9 @@
 #   tools/e2e-linux.sh BINARY [SCREENSHOT_DIR]
 # The parts run side by side, each with its own display and home directory:
 # "main" covers the whole program in English, "zh" the Chinese interface, the
-# light theme and MP4 recording, "edit" the tools of the editor, "flows" external
-# programs and workflows, "sound" recordings with sound.
+# light theme and MP4 recording, "edit" the tools of the editor and what can be done
+# while selecting, "flows" external programs and workflows, "sound" recordings with
+# sound.
 set -u
 if [ -z "${PICKPIC_E2E_PART:-}" ]; then
     logs=$(mktemp -d)
@@ -359,8 +360,36 @@ if [ "$PICKPIC_E2E_PART" = edit ]; then
     # Paper with a black square to remove and a blue one to enlarge.
     convert -size 400x300 xc:'#F0E0D0' -fill '#101010' -draw 'rectangle 40,40 59,59' \
         -fill '#0000FF' -draw 'rectangle 295,95 304,104' "$work/page.png"
-    "$bin" open "$work/page.png" & app=$!
+    "$bin" --hidden & app=$!
     pids+=("$app")
+    until_true test -S "$XDG_RUNTIME_DIR/pickpic.sock"
+    sleep 0.5
+    n=0
+    next() { n=$((n + 1)) file=$pictures/shot-$n.png; }
+
+    send region
+    until_true overlay_open
+    xdotool keydown ctrl
+    drag 100 100 199 149
+    xdotool keyup ctrl
+    sleep 0.3
+    check "Ctrl keeps the selector open" overlay_open
+    drag 600 300 699 399
+    sleep 0.3
+    look several
+    xdotool key Return
+    next
+    check "several regions are saved" until_true size_is "$file" 600x300
+    check "the first is in its place" pixel_is "$file" 99 49 20A040
+    check "the second is in its place" pixel_is "$file" 599 299 2040C0
+    empty() { [ "$(convert "$file" -format "%[fx:p{$1,$2}.a]" info:)" = 0 ]; }
+    check "there is nothing between them" empty 300 20
+    send last-region
+    next
+    check "all of them are repeated" until_true size_is "$file" 600x300
+    check "with nothing between them" empty 300 20
+
+    send open "$work/page.png"
     check "editor opens" until_true xdotool search --name Editor
     editor=$(xdotool search --name Editor | head -1)
     xdotool windowmove "$editor" 100 60 windowfocus "$editor"
@@ -371,9 +400,8 @@ if [ "$PICKPIC_E2E_PART" = edit ]; then
         sed 's/^/0x0x/')"
     echo "      the picture is at $ox, $oy"
     on() { drag $((ox + $1)) $((oy + $2)) $((ox + $3)) $((oy + $4)); sleep 0.3; }
-    n=0
     saved() { # saves and waits for the file
-        n=$((n + 1)) file=$pictures/shot-$n.png
+        next
         xdotool windowfocus "$editor" key ctrl+s
         until_true test -s "$file"
         sleep 0.2
