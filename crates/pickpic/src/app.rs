@@ -216,7 +216,9 @@ impl App {
         let attributes = winit::platform::windows::WindowAttributesExtWindows::with_taskbar_icon(
             attributes,
             crate::icon::for_window(),
-        );
+        )
+        // Otherwise winit shows it with a default place and size first.
+        .with_visible(false);
         let gui = target
             .create_window(attributes)
             .context("cannot create a window")
@@ -224,6 +226,8 @@ impl App {
         match gui {
             Ok(mut gui) => {
                 let id = gui.window.id();
+                #[cfg(windows)]
+                gui.window.set_visible(true);
                 // Paint before the first expose event so no blank frame shows.
                 if let Err(e) = gui.redraw(&mut self.shared) {
                     log::debug!("early frame: {e:#}");
