@@ -3,6 +3,7 @@
 //! One network marks where there is text, a second one reads each line. Both run
 //! on the processor, without anything having to be installed.
 
+mod chinese;
 mod layout;
 
 pub use layout::{compose, on_one_line, Fragment};
@@ -121,7 +122,9 @@ impl Reader {
             let workers: Vec<_> = (0..workers).map(|_| scope.spawn(work)).collect();
             workers.into_iter().try_for_each(|worker| worker.join().expect("a reader panicked"))
         })?;
-        Ok(found.into_inner().unwrap())
+        let mut found = found.into_inner().unwrap();
+        chinese::keep_traditional(&mut found);
+        Ok(found)
     }
 
     /// Boxes around pieces of text: left, top, right and bottom.
