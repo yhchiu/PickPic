@@ -6,6 +6,7 @@ use egui::{pos2, vec2, Color32, CursorIcon, Key, Modifiers, PointerButton, Pos2,
 use pickpic_core::annotate::{pt, Document, Item, Kind, Pt, Style};
 use pickpic_core::figures::{self, Shape, Stamp};
 use pickpic_core::i18n::t;
+use pickpic_core::numbering::Numbering;
 use pickpic_core::RgbaImage;
 use std::sync::Arc;
 
@@ -386,12 +387,27 @@ impl Annotator {
                 self.restyle(|s| s.width = width);
             }
         }
+        if kind == Kind::Step {
+            self.numbering_controls(ui);
+        }
         let written = |i: usize| self.typing.is_some() || !self.doc.items()[i].text.is_empty();
         if kind.is_placed() || (kind.is_figure() && self.selected.is_some_and(written)) {
             let mut size = self.style.font_size;
             ui.label(t("Text size", "字級"));
             if ui.add(egui::Slider::new(&mut size, 8.0..=160.0).step_by(1.0)).changed() {
                 self.restyle(|s| s.font_size = size);
+            }
+        }
+    }
+
+    fn numbering_controls(&mut self, ui: &mut egui::Ui) {
+        for numbering in Numbering::ALL {
+            if ui.selectable_label(self.style.numbering == numbering, numbering.format(1)).clicked() {
+                self.style.numbering = numbering;
+                if let Some(index) = self.selected {
+                    self.doc.renumber(index, numbering);
+                    self.revision += 1;
+                }
             }
         }
     }
@@ -561,7 +577,7 @@ impl Annotator {
             Tool::Draw(kind) if !was_typing && (kind.is_placed() || matches!(kind, Kind::Stamp(_))) => {
                 let mut item = Item::new(kind, vec![here], self.style.clone());
                 if kind == Kind::Step {
-                    item.number = self.doc.next_step();
+                    item.number = self.doc.next_step(self.style.numbering);
                 }
                 if kind == Kind::Label {
                     item.text = self.label.to_owned();

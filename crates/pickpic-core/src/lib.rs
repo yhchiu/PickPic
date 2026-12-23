@@ -9,6 +9,7 @@ pub mod geom;
 pub mod history;
 pub mod i18n;
 pub mod naming;
+pub mod numbering;
 pub mod output;
 pub mod program;
 pub mod qr;

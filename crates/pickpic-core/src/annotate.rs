@@ -2,6 +2,7 @@
 //! editor preview and the exported file both come from [`Document::render`].
 
 use crate::figures::{self, Shape, Stamp, Tone};
+use crate::numbering::Numbering;
 use crate::{text, Rect};
 use image::RgbaImage;
 use std::sync::Arc;
@@ -71,11 +72,20 @@ pub struct Style {
     pub stamp_size: f32,
     /// Blur radius or pixelation block size.
     pub strength: u32,
+    pub numbering: Numbering,
 }
 
 impl Default for Style {
     fn default() -> Self {
-        Self { color: [230, 40, 40], fill: None, width: 4.0, font_size: 28.0, stamp_size: 64.0, strength: 12 }
+        Self {
+            color: [230, 40, 40],
+            fill: None,
+            width: 4.0,
+            font_size: 28.0,
+            stamp_size: 64.0,
+            strength: 12,
+            numbering: Numbering::Decimal,
+        }
     }
 }
 
@@ -151,6 +161,10 @@ impl Item {
     fn label_reach(&self) -> (f32, f32) {
         let (w, _) = text::measure(&self.text, self.style.font_size);
         (w / 2.0 + self.style.font_size * 0.6, self.style.font_size * 0.85)
+    }
+
+    fn is_step(&self, numbering: Numbering) -> bool {
+        self.kind == Kind::Step && self.style.numbering == numbering
     }
 
     fn step_radius(&self) -> f32 {
@@ -399,8 +413,11 @@ impl Item {
                 let [center] = self.points[..] else { return };
                 let Some(circle) = PathBuilder::from_circle(center.x, center.y, self.step_radius()) else { return };
                 pixmap.fill_path(&circle, &paint, FillRule::Winding, id, None);
-                let label = self.number.to_string();
-                let size = self.style.font_size * if label.len() > 2 { 0.6 } else { 0.85 };
+                let label = self.style.numbering.format(self.number);
+                let size = self.style.font_size * 0.85;
+                // Long ones shrink to stay within the circle.
+                let (width, _) = text::measure(&label, size);
+                let size = size * (self.step_radius() * 1.6 / width.max(1.0)).min(1.0);
                 draw_centered(&mut pixmap, &label, size, center, &solid(contrast(self.style.color)));
             }
             Kind::Blur | Kind::Pixelate => unreachable!("handled above"),
@@ -633,8 +650,29 @@ impl Document {
         self.state.items.iter().rposition(|item| item.hit(p, tolerance))
     }
 
-    pub fn next_step(&self) -> u32 {
-        self.state.items.iter().filter(|i| i.kind == Kind::Step).map(|i| i.number).max().unwrap_or(0) + 1
+    /// The number that continues the steps counted this way.
+    pub fn next_step(&self, numbering: Numbering) -> u32 {
+        let steps = self.state.items.iter().filter(|i| i.is_step(numbering));
+        steps.map(|i| i.number).max().unwrap_or(0) + 1
+    }
+
+    /// Counts a step another way, and with it those that belong together. If
+    /// there already are steps counted that way, only this one joins them.
+    pub fn renumber(&mut self, index: usize, numbering: Numbering) {
+        let Some(old) = self.state.items.get(index).map(|i| i.style.numbering) else { return };
+        if old == numbering {
+            return;
+        }
+        self.checkpoint();
+        let next = self.next_step(numbering);
+        if next > 1 {
+            let item = &mut self.state.items[index];
+            (item.number, item.style.numbering) = (next, numbering);
+        } else {
+            let steps = self.state.items.iter_mut().filter(|i| i.is_step(old));
+            steps.for_each(|item| item.style.numbering = numbering);
+        }
+        self.below = None;
     }
 
     /// Draws everything. Alpha is premultiplied; use [`export`](Self::export)
@@ -854,12 +892,53 @@ mod tests {
     #[test]
     fn step_numbers_increase() {
         let mut doc = doc();
-        assert_eq!(doc.next_step(), 1);
-        let mut item = Item::new(Kind::Step, vec![pt(50.0, 40.0)], Style::default());
-        item.number = doc.next_step();
-        doc.add(item);
-        assert_eq!(doc.next_step(), 2);
+        assert_eq!(doc.next_step(Numbering::Decimal), 1);
+        step(&mut doc, Numbering::Decimal);
+        assert_eq!(doc.next_step(Numbering::Decimal), 2);
         assert_ne!(doc.render().get_pixel(35, 40), &WHITE);
+    }
+
+    fn step(doc: &mut Document, numbering: Numbering) -> usize {
+        let style = Style { numbering, ..Style::default() };
+        let item = Item { number: doc.next_step(numbering), ..Item::new(Kind::Step, vec![pt(50.0, 40.0)], style) };
+        doc.add(item)
+    }
+
+    #[test]
+    fn steps_that_belong_together_change_together() {
+        let labels = |doc: &Document| -> Vec<String> {
+            doc.items().iter().map(|i| i.style.numbering.format(i.number)).collect()
+        };
+        let mut doc = doc();
+        for _ in 0..3 {
+            step(&mut doc, Numbering::Decimal);
+        }
+        doc.renumber(1, Numbering::Upper);
+        assert_eq!(labels(&doc), ["A", "B", "C"]);
+        doc.undo();
+        assert_eq!(labels(&doc), ["1", "2", "3"]);
+        // Another way of counting starts from the beginning.
+        step(&mut doc, Numbering::LowerRoman);
+        step(&mut doc, Numbering::LowerRoman);
+        assert_eq!(labels(&doc), ["1", "2", "3", "i", "ii"]);
+        doc.renumber(2, Numbering::LowerRoman);
+        assert_eq!(labels(&doc), ["1", "2", "iii", "i", "ii"]);
+    }
+
+    #[test]
+    fn long_step_numbers_stay_inside_the_circle() {
+        let mut item = Item::new(Kind::Step, vec![pt(50.0, 40.0)], Style::default());
+        item.style.numbering = Numbering::UpperRoman;
+        item.number = 88;
+        // Light enough for black digits, which show against the white around it.
+        item.style.color = [255, 221, 51];
+        let radius = item.step_radius();
+        let mut doc = doc();
+        doc.add(item);
+        let out = doc.render();
+        let dark = out.enumerate_pixels().filter(|(.., p)| p[0] < 128);
+        let far = dark.map(|(x, y, _)| (x as f32 - 50.0).hypot(y as f32 - 40.0)).fold(0.0, f32::max);
+        assert!(far > 5.0 && far < radius, "reaches {far} of {radius}");
     }
 
     #[test]
