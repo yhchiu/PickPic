@@ -1,6 +1,8 @@
 # 與 ShareX 的功能對照
 
-依使用頻率排列。「待辦」連到各自的說明。
+比對對象是 ShareX v22.5.0（2026-11-26）的原始碼與說明文件，最近一次盤點為 2026-12-23。
+
+## 已完成
 
 | ShareX 功能 | 狀態 |
 |---|---|
@@ -11,9 +13,21 @@
 | 擷取後動作、檔名樣式、歷史紀錄 | 完成 |
 | Imgur、自訂上傳器 | 完成 |
 | 螢幕取色、QR 掃描、釘選 | 完成 |
-| 在真正的 Windows 7 上驗證 | [待辦 01](issues/01-verify-on-windows-7.md) |
-| 文字辨識（OCR） | [待辦 02](issues/02-ocr.md) |
-| Wayland 錄影 | [待辦 03](issues/03-wayland-recording.md) |
-| FTP、SFTP、S3 等上傳目的地 | [待辦 04](issues/04-more-destinations.md) |
-| 浮水印與圖片效果、自訂圖章 | [待辦 05](issues/05-image-effects.md) |
-| 自動擷取、螢幕尺規、檔案雜湊、產生 QR | [待辦 06](issues/06-small-tools.md) |
+
+## 待辦，依建議順序
+
+| 順序 | 項目 | 說明 |
+|---|---|---|
+| 1 | 工作流程與外部程式 | [07](issues/07-workflows.md) |
+| 2 | 錄影的聲音與暫停 | [08](issues/08-recording-sound-and-pause.md) |
+| 3 | 選取時直接標註、編輯器其餘工具 | [09](issues/09-annotate-and-edit.md) |
+| 4 | 文字辨識（OCR） | [02](issues/02-ocr.md) |
+| 4 | FTP、SFTP、S3 等上傳目的地 | [04](issues/04-more-destinations.md) |
+| 5 | 產生 QR、自動擷取、尺規、檔案雜湊 | [06](issues/06-small-tools.md) |
+| 5 | 浮水印與圖片效果、自訂圖章 | [05](issues/05-image-effects.md) |
+| — | 在真正的 Windows 7 上驗證 | [01](issues/01-verify-on-windows-7.md) |
+| — | Wayland 錄影 | [03](issues/03-wayland-recording.md) |
+
+## 不做
+
+相片編輯器、像素編輯器、網路監看、螢幕測試、影片播放器、無邊框視窗：偏離螢幕擷取，維護成本高。
