@@ -286,6 +286,10 @@ TOML
     start record
     sleep 1.5
     send pause
+    # The program answers before it has paused, and a tone starts at once.
+    asked=$(date +%s%3N)
+    until grep -q "recording paused" "$log" || [ $(($(date +%s%3N) - asked)) -gt 5000 ]; do sleep 0.002; done
+    echo "      paused after $(($(date +%s%3N) - asked)) ms"
     tone=$(play 2000)
     sleep 1.5
     pactl unload-module "$tone"

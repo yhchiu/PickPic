@@ -72,8 +72,10 @@ impl Control {
         let now = Instant::now();
         if clock.is_running() {
             clock.hold(now);
+            log::debug!("recording paused");
         } else {
             clock.run(now);
+            log::debug!("recording resumed");
         }
     }
 
