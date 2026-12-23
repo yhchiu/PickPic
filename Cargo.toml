@@ -67,3 +67,13 @@ opt-level = 2
 opt-level = 2
 [profile.dev.package.simd-adler32]
 opt-level = 2
+[profile.dev.package.rten]
+opt-level = 3
+[profile.dev.package.rten-gemm]
+opt-level = 3
+[profile.dev.package.rten-simd]
+opt-level = 3
+[profile.dev.package.rten-tensor]
+opt-level = 3
+[profile.dev.package.rten-vecmath]
+opt-level = 3

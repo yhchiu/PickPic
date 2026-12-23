@@ -14,6 +14,7 @@ Usage:
   pickpic workflow NAME       Run a workflow by its name
   pickpic open FILE           Edit an image
   pickpic upload FILE         Upload a file to the chosen destination
+  pickpic read-text FILE      Print the text in an image
   pickpic pause               Pause or resume the recording in progress
   pickpic show|folder|quit    Control the running instance
   pickpic capture [AREA] -o FILE [--cursor] [--delay SECONDS] [--quality 1-100]
@@ -44,6 +45,7 @@ pub enum Cli {
     },
     /// Text understood by [`crate::app::Command::from_message`].
     Message(String),
+    ReadText(PathBuf),
     Capture {
         area: Area,
         output: PathBuf,
@@ -67,6 +69,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli> {
             Cli::Message(format!("{first}\n{}", path.to_str().context("the path is not valid Unicode")?))
         }
         "workflow" => Cli::Message(format!("workflow\n{}", args.next().context("workflow needs a name")?)),
+        "read-text" => Cli::ReadText(args.next().context("read-text needs a file")?.into()),
         "capture" => return parse_capture(args),
         "show" | "folder" | "quit" => Cli::Message(first),
         id if Action::from_id(id).is_some() => Cli::Message(first),

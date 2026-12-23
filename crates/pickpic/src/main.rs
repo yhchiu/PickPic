@@ -9,6 +9,7 @@ mod hotkeys;
 mod icon;
 mod logging;
 mod raster;
+mod reading;
 mod recorder;
 mod select;
 mod tasks;
@@ -48,6 +49,7 @@ fn main() -> ExitCode {
             std::thread::sleep(std::time::Duration::from_secs_f64(delay));
             capture(area, &output, cursor, quality)
         }
+        Cli::ReadText(file) => reading::print(&file),
         Cli::Start { hidden } => start(None, hidden),
         Cli::Message(message) => start(Some(message), true),
     };
