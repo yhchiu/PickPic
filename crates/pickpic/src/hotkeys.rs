@@ -40,37 +40,52 @@ impl Hotkeys {
         self.active.iter().find(|(key, _)| key.id() == id).map(|(_, trigger)| trigger.clone())
     }
 
-    /// Replaces all registrations; returns what is wrong with each that failed.
+    /// Makes the registrations match; returns what is wrong with each that
+    /// failed. Those that stay are left alone: replacing one takes a tenth of a
+    /// second on X11, and a key pressed meanwhile would be lost.
     pub fn apply(&mut self, wanted: Vec<(Trigger, &str)>) -> BTreeMap<Trigger, String> {
         let Some(manager) = &self.manager else {
             let reason = t("Global hotkeys are not available in this session", "此工作階段不支援全域快速鍵");
             return wanted.into_iter().map(|(trigger, _)| (trigger, reason.to_owned())).collect();
         };
-        for (key, _) in self.active.drain(..) {
+        let (keys, mut errors) = read(wanted);
+        let is_wanted = |key: &HotKey| keys.iter().any(|(k, _)| k.id() == key.id());
+        let (kept, gone): (Vec<_>, Vec<_>) = self.active.drain(..).map(|(key, _)| key).partition(is_wanted);
+        for key in gone {
             let _ = manager.unregister(key);
         }
-        let mut errors = BTreeMap::new();
-        for (trigger, text) in wanted.into_iter().filter(|(_, text)| !text.trim().is_empty()) {
-            let error = match text.trim().parse::<HotKey>() {
-                Err(_) => t("Not a valid key combination", "無效的按鍵組合").to_owned(),
-                Ok(key) if self.active.iter().any(|(k, _)| k.id() == key.id()) => {
-                    t("Already used above", "與上方的快速鍵重複").to_owned()
+        for (key, trigger) in keys {
+            if !kept.iter().any(|k| k.id() == key.id()) {
+                if let Err(e) = manager.register(key) {
+                    log::warn!("hotkey {key} was refused: {e}");
+                    let reason = t("Taken by another program or the desktop", "已被其他程式或桌面環境占用");
+                    errors.insert(trigger, reason.to_owned());
+                    continue;
                 }
-                Ok(key) => match manager.register(key) {
-                    Ok(()) => {
-                        self.active.push((key, trigger));
-                        continue;
-                    }
-                    Err(e) => {
-                        log::warn!("hotkey {text} was refused: {e}");
-                        t("Taken by another program or the desktop", "已被其他程式或桌面環境占用").to_owned()
-                    }
-                },
-            };
-            errors.insert(trigger, error);
+                log::debug!("registered hotkey {key}");
+            }
+            self.active.push((key, trigger));
         }
         errors
     }
+}
+
+/// The usable keys, each only once, and what is wrong with the others.
+fn read(wanted: Vec<(Trigger, &str)>) -> (Vec<(HotKey, Trigger)>, BTreeMap<Trigger, String>) {
+    let mut keys: Vec<(HotKey, Trigger)> = Vec::new();
+    let mut errors = BTreeMap::new();
+    for (trigger, text) in wanted.into_iter().filter(|(_, text)| !text.trim().is_empty()) {
+        match text.trim().parse::<HotKey>() {
+            Err(_) => {
+                errors.insert(trigger, t("Not a valid key combination", "無效的按鍵組合").to_owned());
+            }
+            Ok(key) if keys.iter().any(|(k, _)| k.id() == key.id()) => {
+                errors.insert(trigger, t("Already used by another entry", "與其他快速鍵重複").to_owned());
+            }
+            Ok(key) => keys.push((key, trigger)),
+        }
+    }
+    (keys, errors)
 }
 
 fn escape() -> HotKey {
@@ -80,6 +95,23 @@ fn escape() -> HotKey {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pickpic_core::config::Action;
+
+    #[test]
+    fn invalid_and_repeated_keys_are_reported() {
+        let workflow = |name: &str| Trigger::Workflow(name.into());
+        let list = vec![
+            (Trigger::Action(Action::Region), "Ctrl+Shift+4"),
+            (workflow("same"), " ctrl+shift+4 "),
+            (workflow("bad"), "Ctrl+Nonsense"),
+            (workflow("none"), " "),
+            (workflow("good"), "F9"),
+        ];
+        let (keys, errors) = read(list);
+        let triggers: Vec<_> = keys.into_iter().map(|(_, trigger)| trigger).collect();
+        assert_eq!(triggers, [Trigger::Action(Action::Region), workflow("good")]);
+        assert_eq!(errors.into_keys().collect::<Vec<_>>(), [workflow("bad"), workflow("same")]);
+    }
 
     #[test]
     fn default_hotkeys_are_valid_and_distinct() {
