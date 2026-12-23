@@ -149,3 +149,19 @@ mod imp {
 }
 
 pub use imp::Tray;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pickpic_core::config::Trigger;
+
+    #[test]
+    fn every_menu_entry_is_understood() {
+        let list = entries(&["For the docs".to_owned()]);
+        let commands: Vec<_> = list.iter().flatten().map(|(message, _)| Command::from_message(message)).collect();
+        assert_eq!(commands.len(), Action::ALL.len() + 4);
+        assert!(commands.iter().all(Option::is_some));
+        let named = |c: &Option<Command>| matches!(c, Some(Command::RunAsIs(Trigger::Workflow(name))) if name == "For the docs");
+        assert_eq!(commands.iter().filter(|c| named(c)).count(), 1);
+    }
+}

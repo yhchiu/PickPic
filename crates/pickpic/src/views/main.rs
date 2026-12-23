@@ -1,16 +1,16 @@
 //! The main window: start captures, browse the history, change settings.
 
-use super::{card, field, fit, heading, programs, FULL};
+use super::{card, field, fit, heading, options, programs, workflows, FULL};
 use crate::app::{Command, Shared};
 use crate::gui::{Cx, View, ACCENT, DANGER, ON_ACCENT};
 use crate::tasks::{self, Payload};
 use egui::{pos2, vec2, Color32, RichText, Sense, Stroke, StrokeKind};
-use pickpic_core::config::{Action, General, Language, RecordFormat, Settings, Theme, Trigger};
+use pickpic_core::config::{Action, General, Language, Settings, Theme, Trigger};
 use pickpic_core::history::Entry;
 use pickpic_core::i18n::t;
-use pickpic_core::output::{Chroma, Format};
+use pickpic_core::output::Format;
 use pickpic_core::timezone::{self, offset_label, Zone};
-use pickpic_core::{naming, upload, RgbaImage};
+use pickpic_core::{upload, RgbaImage};
 use pickpic_platform::Session;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -22,14 +22,23 @@ pub enum Page {
     History,
     Output,
     Hotkeys,
+    Workflows,
     Upload,
     Programs,
     General,
 }
 
 impl Page {
-    const ALL: [Page; 7] =
-        [Page::Capture, Page::History, Page::Output, Page::Hotkeys, Page::Upload, Page::Programs, Page::General];
+    const ALL: [Page; 8] = [
+        Page::Capture,
+        Page::History,
+        Page::Output,
+        Page::Hotkeys,
+        Page::Workflows,
+        Page::Upload,
+        Page::Programs,
+        Page::General,
+    ];
 
     fn label(self) -> &'static str {
         match self {
@@ -37,6 +46,7 @@ impl Page {
             Page::History => t("History", "歷史紀錄"),
             Page::Output => t("Saving", "儲存"),
             Page::Hotkeys => t("Hotkeys", "快速鍵"),
+            Page::Workflows => t("Workflows", "工作流程"),
             Page::Upload => t("Upload", "上傳"),
             Page::Programs => t("Programs", "外部程式"),
             Page::General => t("General", "一般"),
@@ -121,13 +131,12 @@ impl Main {
 
     fn capture(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         heading(ui, t("Capture", "擷取"));
-        let wayland = cx.shared.session == Session::Wayland;
         let columns = 5;
         let gap = 10.0;
         let width = (ui.available_width() - gap * (columns - 1) as f32) / columns as f32;
         egui::Grid::new("actions").spacing(vec2(gap, gap)).show(ui, |ui| {
             for (i, action) in Action::ALL.into_iter().enumerate() {
-                let supported = !wayland || !matches!(action, Action::Scrolling | Action::Record | Action::Window);
+                let supported = supported(action, cx.shared.session);
                 let key = cx.shared.settings.hotkeys.get(&action).cloned().unwrap_or_default();
                 let sense = if supported { Sense::click() } else { Sense::hover() };
                 let (rect, response) = ui.allocate_exact_size(vec2(width, 92.0), sense);
@@ -157,64 +166,22 @@ impl Main {
             }
         });
         ui.add_space(14.0);
+        workflows::buttons(ui, cx.shared);
         let settings = &mut cx.shared.settings;
         ui.columns(2, |ui| {
             card(&mut ui[0], t("After a capture", "擷取之後"), |ui| {
-                let a = &mut settings.after_capture;
-                ui.checkbox(&mut a.save_file, t("Save to a file", "儲存成檔案"));
-                ui.checkbox(&mut a.copy_image, t("Copy the image", "複製圖片到剪貼簿"));
-                ui.checkbox(&mut a.copy_path, t("Copy the file path", "複製檔案路徑"));
-                ui.checkbox(&mut a.open_editor, t("Open the editor first", "先開啟編輯器"));
-                ui.checkbox(&mut a.pin, t("Pin to the screen", "釘選在螢幕上"));
-                ui.checkbox(&mut a.upload, t("Upload and copy the link", "上傳並複製連結"));
-                if a.upload && settings.upload.destination.is_empty() {
-                    ui.colored_label(
-                        DANGER,
-                        t("Choose a destination on the Upload page", "請先到「上傳」頁選擇目的地"),
-                    );
-                }
-                let a = &mut settings.after_capture;
-                ui.checkbox(&mut a.notify, t("Show a notification", "顯示通知"));
-                programs::choice(ui, a, &settings.programs);
+                options::after_capture(
+                    ui,
+                    &mut settings.after_capture,
+                    false,
+                    &settings.programs,
+                    &settings.upload.destination,
+                );
             });
-            card(&mut ui[1], t("Options", "選項"), |ui| {
-                let c = &mut settings.capture;
-                ui.checkbox(&mut c.include_cursor, t("Include the mouse pointer", "包含滑鼠游標"));
-                ui.checkbox(&mut c.quick_select, t("Finish when the mouse is released", "放開滑鼠即完成選取"));
-                ui.checkbox(&mut c.detect_windows, t("Detect windows", "自動偵測視窗"));
-                ui.checkbox(&mut c.show_magnifier, t("Show the magnifier", "顯示放大鏡"));
-                ui.horizontal(|ui| {
-                    ui.add(egui::DragValue::new(&mut c.delay_seconds).range(0..=60));
-                    ui.label(t("seconds of delay", "秒延遲"));
-                });
-                ui.horizontal(|ui| {
-                    ui.add(egui::DragValue::new(&mut c.scroll_delay_ms).range(50..=5000).speed(10));
-                    ui.label(t("ms between scroll steps", "毫秒捲動間隔"));
-                });
-                let top = t("Scrolling starts at the top of the page", "捲動擷取從頁面頂端開始");
-                ui.checkbox(&mut c.scroll_from_top, top);
-            });
+            card(&mut ui[1], t("Options", "選項"), |ui| options::capture(ui, &mut settings.capture));
         });
         ui.add_space(8.0);
-        card(ui, t("Recording", "錄影"), |ui| {
-            let r = &mut settings.record;
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut r.format, RecordFormat::Gif, "GIF");
-                ui.selectable_value(&mut r.format, RecordFormat::Mp4, "MP4");
-                ui.add_space(12.0);
-                ui.add(egui::DragValue::new(&mut r.fps).range(1..=60));
-                ui.label(t("frames per second", "張／秒"));
-                ui.add_space(12.0);
-                ui.checkbox(&mut r.include_cursor, t("Mouse pointer", "滑鼠游標"));
-            });
-            if r.format == RecordFormat::Mp4 {
-                ui.horizontal(|ui| {
-                    ui.label(t("ffmpeg program", "ffmpeg 程式"));
-                    let hint = t("found automatically", "自動尋找");
-                    ui.add(egui::TextEdit::singleline(&mut r.ffmpeg_path).hint_text(hint).desired_width(360.0));
-                });
-            }
-        });
+        card(ui, t("Recording", "錄影"), |ui| options::record(ui, &mut settings.record));
     }
 
     fn history(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
@@ -364,114 +331,16 @@ impl Main {
     fn output(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         heading(ui, t("Saving", "儲存"));
         let shared = &mut *cx.shared;
+        let zone = shared.settings.general.zone();
+        let output = &mut shared.settings.output;
         card(ui, t("Location", "位置"), |ui| {
-            let default = shared.paths.pictures.clone();
-            let output = &mut shared.settings.output;
-            let shown = output.directory.as_ref().unwrap_or(&default).display().to_string();
-            ui.horizontal(|ui| {
-                ui.add(egui::Label::new(RichText::new(shown).monospace()).truncate());
-            });
-            ui.horizontal(|ui| {
-                if ui.button(t("Change…", "變更…")).clicked() {
-                    let proxy = shared.proxy.clone();
-                    std::thread::spawn(move || {
-                        if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                            let change = move |s: &mut Settings| s.output.directory = Some(dir);
-                            let _ = proxy.send_event(Command::Change(Box::new(change)));
-                        }
-                    });
-                }
-                if output.directory.is_some() && ui.button(t("Use default", "使用預設值")).clicked() {
-                    output.directory = None;
-                }
-            });
-            field(ui, t("Subfolder", "子資料夾"), &mut output.subfolder);
+            let choose = |s: &mut Settings, dir| s.output.directory = Some(dir);
+            options::location(ui, output, &shared.paths.pictures, &shared.proxy, choose);
         });
-        card(ui, t("File name", "檔名"), |ui| {
-            let zone = shared.settings.general.zone();
-            let output = &mut shared.settings.output;
-            field(ui, t("Pattern", "樣式"), &mut output.file_name);
-            let ctx = naming::Context {
-                window_title: t("Window title", "視窗標題").into(),
-                process: "app".into(),
-                counter: output.counter + 1,
-                // Fixed time of day, so the preview does not flicker.
-                ..naming::Context::now(1920, 1080, zone)
-            };
-            let steady = output.file_name.replace("%ra", "%rx");
-            let preview = if steady.contains("%r") || steady.contains("%guid") || steady.contains("%ms") {
-                ui.data_mut(|d| {
-                    let cached = d.get_temp_mut_or_default::<(String, String)>(egui::Id::unique("preview"));
-                    if cached.0 != output.file_name {
-                        *cached = (output.file_name.clone(), naming::file_stem(&output.file_name, &ctx));
-                    }
-                    cached.1.clone()
-                })
-            } else {
-                naming::file_stem(&output.file_name, &ctx)
-            };
-            ui.weak(format!("{preview}.{}", output.format.extension()));
-            ui.collapsing(t("Available placeholders", "可用的變數"), |ui| {
-                egui::Grid::new("tokens").num_columns(4).spacing(vec2(18.0, 4.0)).show(ui, |ui| {
-                    for pair in naming::TOKENS.chunks(2) {
-                        for (token, english, chinese) in pair {
-                            if ui.link(RichText::new(*token).monospace()).clicked() {
-                                output.file_name.push_str(token);
-                            }
-                            ui.label(t(english, chinese));
-                        }
-                        ui.end_row();
-                    }
-                });
-            });
-        });
-        card(ui, t("Format", "格式"), |ui| {
-            let output = &mut shared.settings.output;
-            ui.horizontal(|ui| {
-                for format in Format::ALL {
-                    ui.selectable_value(&mut output.format, format, format.label());
-                }
-            });
-        });
-        card(ui, t("Compression", "壓縮"), |ui| {
-            let c = &mut shared.settings.output.compression;
-            egui::Grid::new("compression").num_columns(2).spacing(vec2(18.0, 8.0)).show(ui, |ui| {
-                ui.strong("JPEG");
-                ui.horizontal(|ui| {
-                    ui.label(t("Quality", "品質"));
-                    ui.add(egui::Slider::new(&mut c.jpeg_quality, 1..=100));
-                    let hint = t("Also smaller in most cases", "多數情況下檔案也較小");
-                    ui.checkbox(&mut c.jpeg_progressive, t("Progressive", "漸進式")).on_hover_text(hint);
-                });
-                ui.end_row();
-                ui.label("");
-                ui.horizontal(|ui| {
-                    ui.label(t("Color detail", "色彩細節"));
-                    for (chroma, name) in [
-                        (Chroma::Full, t("Full 4:4:4", "完整 4:4:4")),
-                        (Chroma::Half, t("Half 4:2:2", "一半 4:2:2")),
-                        (Chroma::Quarter, t("Quarter 4:2:0", "四分之一 4:2:0")),
-                    ] {
-                        ui.selectable_value(&mut c.jpeg_chroma, chroma, name);
-                    }
-                });
-                ui.end_row();
-                ui.strong("WebP");
-                ui.horizontal(|ui| {
-                    ui.selectable_value(&mut c.webp_lossless, true, t("Lossless", "無損"));
-                    ui.selectable_value(&mut c.webp_lossless, false, t("Lossy", "有損"));
-                    ui.add_enabled_ui(!c.webp_lossless, |ui| {
-                        ui.label(t("Quality", "品質"));
-                        ui.add(egui::Slider::new(&mut c.webp_quality, 1..=100));
-                    });
-                });
-                ui.end_row();
-            });
-            ui.weak(t(
-                "Also applies to “Save as” and uploads. PNG and BMP are always lossless.",
-                "「另存新檔」與上傳也會套用。PNG 與 BMP 一律無損。",
-            ));
-        });
+        let next = output.counter + 1;
+        card(ui, t("File name", "檔名"), |ui| options::file_name(ui, output, zone, next));
+        card(ui, t("Format", "格式"), |ui| options::format(ui, &mut output.format));
+        card(ui, t("Compression", "壓縮"), |ui| options::compression(ui, &mut output.compression));
     }
 
     fn hotkeys(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
@@ -483,11 +352,17 @@ impl Main {
                 "Wayland 不允許程式自行註冊快速鍵。請在桌面環境的鍵盤設定中，將按鍵綁定到下列指令。",
             );
             ui.label(text);
-            for action in Action::ALL {
+            let line = |ui: &mut egui::Ui, label: &str, command: String| {
                 ui.horizontal(|ui| {
-                    ui.add_sized([180.0, 20.0], egui::Label::new(action.label()));
-                    ui.monospace(format!("pickpic {}", action.id()));
+                    ui.add_sized([180.0, 20.0], egui::Label::new(label));
+                    ui.monospace(command);
                 });
+            };
+            for action in Action::ALL {
+                line(ui, action.label(), format!("pickpic {}", action.id()));
+            }
+            for workflow in &shared.settings.workflows {
+                line(ui, &workflow.name, workflows::command(&workflow.name));
             }
             return;
         }
@@ -686,6 +561,7 @@ impl View for Main {
                 Page::Output => self.output(ui, cx),
                 Page::Hotkeys => self.hotkeys(ui, cx),
                 Page::Upload => self.upload(ui, cx),
+                Page::Workflows => workflows::page(ui, cx.shared),
                 Page::Programs => programs::page(ui, cx.shared),
                 Page::General => self.general(ui, cx),
                 Page::History => {}
@@ -714,6 +590,11 @@ fn load_thumbnail(shared: &Shared, entry: &Entry) {
         };
         let _ = proxy.send_event(Command::Thumbnail(time, load()));
     });
+}
+
+/// Wayland keeps programs from looking at the windows of others.
+pub fn supported(action: Action, session: Session) -> bool {
+    session != Session::Wayland || !matches!(action, Action::Scrolling | Action::Record | Action::Window)
 }
 
 /// Fits on a tile.

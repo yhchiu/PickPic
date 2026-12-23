@@ -1,9 +1,9 @@
-//! External programs: the page that defines them and the list to pick from.
+//! The page that defines external programs.
 
 use super::{card, heading, name_field, remove_button};
 use crate::app::{Command, Proxy, Shared};
 use egui::vec2;
-use pickpic_core::config::{AfterCapture, Settings};
+use pickpic_core::config::Settings;
 use pickpic_core::i18n::t;
 use pickpic_core::program::Program;
 
@@ -12,28 +12,11 @@ const WIDTH: f32 = 380.0;
 /// Applied once the list is no longer borrowed.
 type Change = Box<dyn FnOnce(&mut Settings)>;
 
-/// Belongs to the after-capture tasks.
-pub fn choice(ui: &mut egui::Ui, tasks: &mut AfterCapture, programs: &[Program]) {
-    for program in programs {
-        let mut on = tasks.programs.contains(&program.name);
-        let label = format!("{} {}", t("Run", "執行"), program.name);
-        if ui.checkbox(&mut on, label).changed() {
-            if on {
-                tasks.programs.push(program.name.clone());
-                // They work on the file.
-                tasks.save_file = true;
-            } else {
-                tasks.programs.retain(|name| *name != program.name);
-            }
-        }
-    }
-}
-
 pub fn page(ui: &mut egui::Ui, shared: &mut Shared) {
     heading(ui, t("External programs", "外部程式"));
     ui.label(t(
-        "Programs to run on a saved capture, for example to compress it or to add a watermark. Switch them on under “After a capture”. They run in this order; if one fails, the rest is skipped and nothing is uploaded.",
-        "對存好的圖片執行其他程式，例如壓縮或加浮水印。請在「擷取之後」勾選要執行的程式。會依下列順序執行；任何一個失敗就會停止，也不會上傳。",
+        "Programs to run on a saved capture, for example to compress it or to add a watermark. Switch them on under “After a capture” or in a workflow. They run in this order; if one fails, the rest is skipped and nothing is uploaded.",
+        "對存好的圖片執行其他程式，例如壓縮或加浮水印。請在「擷取之後」或工作流程裡勾選要執行的程式。會依下列順序執行；任何一個失敗就會停止，也不會上傳。",
     ));
     ui.add_space(6.0);
     let mut change: Option<Change> = None;

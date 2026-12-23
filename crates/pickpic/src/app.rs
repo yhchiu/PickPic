@@ -755,7 +755,7 @@ impl App {
             self.fail(target, failure);
         } else if settings.after_capture.upload {
             self.upload(target, Payload::File(path), entry, &settings);
-        } else {
+        } else if settings.after_capture.notify {
             let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
             let toast = Toast { target: Some(path), ..Toast::new(t("Recording saved", "錄影已儲存"), name) };
             self.show_toast(target, toast);

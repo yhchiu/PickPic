@@ -79,6 +79,23 @@ language = "traditional-chinese"
 [output]
 subfolder = ""
 file_name = "shot-%i"
+[[programs]]
+name = "Copy"
+path = "cmd.exe"
+arguments = "/c copy $input $output"
+output_extension = "bak"
+[[workflows]]
+name = "Meine Doku"
+action = "fullscreen"
+hotkey = "Ctrl+Shift+D"
+[workflows.output]
+subfolder = "docs"
+file_name = "a page"
+format = "jpeg"
+[workflows.after_capture]
+copy_image = false
+copy_path = true
+programs = ["Copy"]
 TOML
 cd "$app"
 # A window with a known colour, drawn by Windows code.
@@ -130,6 +147,13 @@ echo "      stitched height: ${height:-none}"
 check "scrolling capture has the whole document" test "${height:-0}" -gt 2400
 [ -z "$shots" ] || cp Screenshots/shot-2.png "$shots/scrolling.png"
 xdotool windowclose "$notepad"
+
+check "workflow starts by name" timeout 20 wine pickpic.exe workflow "Meine Doku"
+check "workflow saves its own way" until_true test -s "Screenshots/docs/a page.jpg"
+check "external program runs" until_true cmp "Screenshots/docs/a page.jpg" "Screenshots/docs/a page.bak"
+path_copied() { xclip -selection clipboard -o | grep -q 'a page\.bak$'; }
+check "later steps use its result" until_true path_copied
+[ -z "$shots" ] || import -window root "$shots/workflow.png"
 
 check "quits on request" timeout 20 wine pickpic.exe quit
 check "no process is left" until_true none_left

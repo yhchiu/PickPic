@@ -2,9 +2,11 @@
 
 pub mod editor;
 pub mod main;
+pub mod options;
 pub mod overlay;
 pub mod programs;
 pub mod small;
+pub mod workflows;
 
 use crate::gui::DANGER;
 use egui::{pos2, Pos2, Rect, RichText};

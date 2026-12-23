@@ -182,13 +182,15 @@ TOML
     send show
     until_true xdotool search --name '^PickPic$'
     main=$(xdotool search --name '^PickPic$' | tail -1)
-    xdotool windowmove "$main" 150 60 windowfocus "$main" sleep 0.8 mousemove 232 384 click 1 sleep 0.5
+    xdotool windowmove "$main" 150 60 windowfocus "$main" sleep 0.8 mousemove 232 424 click 1 sleep 0.5
     look zone
     xdotool mousemove 650 321 click 1 sleep 0.4 type 'asia ta'
     sleep 0.4
     look zones
     xdotool key Escape sleep 0.3 mousemove 232 224 click 1 sleep 0.4 mousemove 700 500 click --repeat 10 5 sleep 0.5
     look saving
+    xdotool mousemove 232 304 click 1 sleep 0.5 mousemove 390 180 click 1 sleep 0.5
+    look workflows
     send quit
     finish
 fi
@@ -277,8 +279,34 @@ TOML
     send show
     until_true xdotool search --name '^PickPic$'
     main=$(xdotool search --name '^PickPic$' | tail -1)
-    xdotool windowmove "$main" 150 60 windowfocus "$main" sleep 0.8 mousemove 232 344 click 1 sleep 0.6
+    xdotool windowmove "$main" 150 60 windowfocus "$main" sleep 0.8
+    look workflow-buttons
+    xdotool mousemove 232 384 click 1 sleep 0.6
     look programs
+    xdotool mousemove 232 304 click 1 sleep 0.6
+    look workflows
+    has() { grep -qF "$1" "$settings"; }
+    lacks() { ! has "$1"; }
+    xdotool mousemove 510 240 click 1 sleep 0.2 key ctrl+a type 'Manual'
+    xdotool key Tab
+    check "workflow can be renamed" until_true has 'name = "Manual"'
+    xdotool mousemove 510 579 click 1 sleep 0.2 type 'Ctrl+Shift+K'
+    xdotool key Tab
+    check "workflow can get a hotkey" until_true has 'hotkey = "Ctrl+Shift+K"'
+    sleep 0.3
+    xdotool key ctrl+shift+k
+    check "new hotkey works at once" until_true overlay_open
+    xdotool key Escape
+    until_true overlay_closed
+    xdotool windowfocus "$main" sleep 0.3 mousemove 734 511 click 1 sleep 0.4
+    look workflow-remove
+    check "removing asks first" has 'name = "Clip"'
+    xdotool click 1
+    check "workflow can be removed" until_true lacks 'name = "Clip"'
+    xdotool mousemove 576 346 click 1
+    check "options can be given to a workflow" until_true has '[workflows.capture]'
+    sleep 0.4
+    look workflow-options
     send quit
     gone() { ! kill -0 "$app"; }
     until_true gone
@@ -476,7 +504,7 @@ look main
 X=$(xwininfo -id "$main" | awk '/Absolute upper-left X/ {print $NF}')
 Y=$(xwininfo -id "$main" | awk '/Absolute upper-left Y/ {print $NF}')
 i=0
-for page in history saving hotkeys upload programs general; do
+for page in history saving hotkeys workflows upload programs general; do
     i=$((i + 1))
     xdotool mousemove $((X + 80)) $((Y + 79 + i * 40)) click 1
     sleep 0.7
