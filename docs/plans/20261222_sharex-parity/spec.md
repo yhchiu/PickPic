@@ -13,18 +13,18 @@
 | 擷取後動作、檔名樣式、歷史紀錄 | 完成 |
 | Imgur、自訂上傳器 | 完成 |
 | 螢幕取色、QR 掃描、釘選 | 完成 |
+| 每個快速鍵各自的設定、外部程式 | 完成（0.3.0，[07](issues/07-workflows.md)） |
 
 ## 待辦，依建議順序
 
 | 順序 | 項目 | 說明 |
 |---|---|---|
-| 1 | 工作流程與外部程式 | [07](issues/07-workflows.md) |
-| 2 | 錄影的聲音與暫停 | [08](issues/08-recording-sound-and-pause.md) |
-| 3 | 選取時直接標註、編輯器其餘工具 | [09](issues/09-annotate-and-edit.md) |
-| 4 | 文字辨識（OCR） | [02](issues/02-ocr.md) |
-| 4 | FTP、SFTP、S3 等上傳目的地 | [04](issues/04-more-destinations.md) |
-| 5 | 產生 QR、自動擷取、尺規、檔案雜湊 | [06](issues/06-small-tools.md) |
-| 5 | 浮水印與圖片效果、自訂圖章 | [05](issues/05-image-effects.md) |
+| 1 | 錄影的聲音與暫停 | [08](issues/08-recording-sound-and-pause.md) |
+| 2 | 選取時直接標註、編輯器其餘工具 | [09](issues/09-annotate-and-edit.md) |
+| 3 | 文字辨識（OCR） | [02](issues/02-ocr.md) |
+| 3 | FTP、SFTP、S3 等上傳目的地 | [04](issues/04-more-destinations.md) |
+| 4 | 產生 QR、自動擷取、尺規、檔案雜湊 | [06](issues/06-small-tools.md) |
+| 4 | 浮水印與圖片效果、自訂圖章 | [05](issues/05-image-effects.md) |
 | — | 在真正的 Windows 7 上驗證 | [01](issues/01-verify-on-windows-7.md) |
 | — | Wayland 錄影 | [03](issues/03-wayland-recording.md) |
 

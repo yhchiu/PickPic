@@ -17,6 +17,8 @@
 - **圖形與圖章**：29 種幾何圖形（多邊形、星形、箭號、對話框等，可設定填滿色並在裡面寫字）、35 種圖章（打勾、警告、手指、表情等）、可改字的文字章
 - **錄影**：GIF（內建），MP4（需要 [ffmpeg](https://ffmpeg.org/)）
 - **擷取後動作**：存檔、複製圖片或路徑、開啟編輯器、釘選在螢幕上、上傳、通知
+- **工作流程**：每個工作流程有自己的快速鍵，擷取後動作、存檔位置、檔名、格式、錄影與上傳目的地都能各自設定
+- **外部程式**：存檔後自動交給其他程式處理，例如壓縮或加浮水印
 - **上傳**：Imgur，或匯入 ShareX 自訂上傳器（`.sxcu`）。預設不上傳，選定目的地後才會送出
 - **其他**：螢幕取色、QR Code 掃描、歷史紀錄、全域快速鍵、系統匣、檔名樣式（與 ShareX 相同的 `%y`、`%mo` 等代碼）
 - **圖片格式**：PNG、JPEG、WebP、BMP。JPEG 可設定品質、色彩細節（4:4:4／4:2:2／4:2:0）與漸進式；WebP 可選無損或有損並設定品質
@@ -28,7 +30,7 @@
 **Debian、Ubuntu**
 
 ```sh
-sudo apt install ./pickpic_0.2.0_amd64.deb
+sudo apt install ./pickpic_0.3.0_amd64.deb
 ```
 
 **Windows**：解壓縮 zip 後執行 `pickpic.exe`。設定與圖片預設放在同一個資料夾；刪除其中名為 `portable` 的檔案，就會改放在使用者設定檔。
@@ -46,6 +48,26 @@ sudo apt install ./pickpic_0.2.0_amd64.deb
 
 選取區域時：拖曳選取，或點一下選取視窗；方向鍵微調（加 `Ctrl` 一次 10 像素，加 `Shift` 改變大小）；`M` 開關放大鏡；`Enter` 確認；`Esc` 或右鍵取消。
 
+### 工作流程
+
+想讓不同的快速鍵做不同的事，請到「工作流程」頁新增。例如「文件截圖」用 `Ctrl+Shift+D` 選取區域，開啟編輯器，再以 JPEG 存到專案資料夾；平常的截圖完全不受影響。
+
+- 勾選「自訂設定」的項目才會有自己的設定，其餘跟隨一般設定。
+- 可從快速鍵、「擷取」頁、系統匣或命令列 `pickpic workflow "文件截圖"` 啟動。
+- 在編輯器裡完成的圖片，仍會依原本的工作流程存檔與上傳。
+
+### 外部程式
+
+在「外部程式」頁設定好，再到「擷取之後」或工作流程裡勾選。
+
+| 用途 | 程式 | 參數 | 輸出副檔名 |
+|---|---|---|---|
+| 就地壓縮 PNG | `oxipng` | `$input` | |
+| 縮小一半，另存新檔 | `magick` | `$input -resize 50% $output` | |
+| 用其他軟體開啟 | `gimp` | `$input`（取消勾選「等它結束」） | |
+
+`$input` 是擷取的檔案，`$output` 是同資料夾的新檔案，後續的複製路徑與上傳會改用它。含空白的參數請用雙引號包住，檔名則不需要。任何一個程式失敗就會停止並通知，檔案會保留，也不會上傳。
+
 ### 捲動長截圖
 
 用來擷取瀏覽器長頁面、聊天紀錄等超出畫面的內容。選擇「捲動擷取」後，點一下視窗或拖曳選出會捲動的部分，按 `Enter`，程式就會自動往下捲並接成一張圖，到底時自動完成。
@@ -60,6 +82,7 @@ sudo apt install ./pickpic_0.2.0_amd64.deb
 ```sh
 pickpic region                  # 還有 fullscreen monitor window last-region scrolling
                                 # record color-picker scan-qr pin-region
+pickpic workflow "文件截圖"      # 執行工作流程
 pickpic open 圖片.png            # 用編輯器開啟
 pickpic capture -o 圖片.png      # 不開介面直接擷取，適合寫腳本
 pickpic capture -o 圖片.jpg --quality 80
@@ -68,7 +91,7 @@ pickpic --help
 
 ## 限制
 
-- **Wayland** 不讓程式讀取其他視窗，所以錄影、捲動截圖、作用中視窗與全域快速鍵只能在 X11 使用。請在桌面環境的設定裡，把快速鍵指定給 `pickpic region` 等命令。
+- **Wayland** 不讓程式讀取其他視窗，所以錄影、捲動截圖、作用中視窗與全域快速鍵只能在 X11 使用。請在桌面環境的設定裡，把快速鍵指定給 `pickpic region`、`pickpic workflow "名稱"` 等命令。
 - **GNOME** 沒有系統匣，需安裝 AppIndicator 擴充功能；沒有系統匣時，關閉視窗就會結束程式。
 - 與 ShareX 的差距列在 [docs/plans](docs/plans/20261222_sharex-parity/spec.md)。
 
@@ -94,7 +117,7 @@ tools/package.sh                # 產生 dist/ 下的安裝檔
 | 瀏覽器長頁面（Chromium、Firefox） | `docker run --rm --init --shm-size 512m -v "$PWD:/work" pickpic-browser tools/e2e-browser.sh target/linux/release/pickpic` |
 | Windows 測試（Wine 模擬 Windows 7） | `docker run --rm --init -v "$PWD:/work" pickpic-windows tools/smoke-windows.sh 執行檔` |
 | Windows 7 相容性 | `python3 tools/check_win7_imports.py 執行檔`（封裝時也會自動執行） |
-| `.deb` 在乾淨的 Debian 上安裝 | `tools/test-deb.sh dist/pickpic_0.2.0_amd64.deb debian:buster-slim` |
+| `.deb` 在乾淨的 Debian 上安裝 | `tools/test-deb.sh dist/pickpic_0.3.0_amd64.deb debian:buster-slim` |
 
 程式分成三個套件：`pickpic-core`（與平台無關的邏輯）、`pickpic-platform`（作業系統介面）、`pickpic`（介面與程式本體）。設計決策記錄在 [docs/adr](docs/adr)。
 
