@@ -265,13 +265,24 @@ pub struct Record {
     pub format: RecordFormat,
     pub fps: u32,
     pub include_cursor: bool,
+    /// Time to get ready after choosing the region.
+    pub countdown_seconds: u32,
+    /// Length after which the recording ends by itself; 0 for no limit.
+    pub limit_seconds: u32,
     /// Empty means "find ffmpeg on PATH or beside the executable".
     pub ffmpeg_path: String,
 }
 
 impl Default for Record {
     fn default() -> Self {
-        Self { format: RecordFormat::Gif, fps: 12, include_cursor: true, ffmpeg_path: String::new() }
+        Self {
+            format: RecordFormat::Gif,
+            fps: 12,
+            include_cursor: true,
+            countdown_seconds: 0,
+            limit_seconds: 0,
+            ffmpeg_path: String::new(),
+        }
     }
 }
 

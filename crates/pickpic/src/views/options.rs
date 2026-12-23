@@ -78,6 +78,15 @@ pub fn record(ui: &mut egui::Ui, r: &mut Record) {
         ui.add_space(12.0);
         ui.checkbox(&mut r.include_cursor, t("Mouse pointer", "滑鼠游標"));
     });
+    ui.horizontal(|ui| {
+        ui.label(t("Count down", "開始前倒數"));
+        ui.add(egui::DragValue::new(&mut r.countdown_seconds).range(0..=60));
+        ui.label(t("seconds", "秒"));
+        ui.add_space(12.0);
+        ui.label(t("Stop after", "錄滿"));
+        ui.add(egui::DragValue::new(&mut r.limit_seconds).range(0..=86400));
+        ui.label(t("seconds (0: no limit)", "秒後自動停止（0 為不限）"));
+    });
     if r.format == RecordFormat::Mp4 {
         ui.horizontal(|ui| {
             ui.label(t("ffmpeg program", "ffmpeg 程式"));

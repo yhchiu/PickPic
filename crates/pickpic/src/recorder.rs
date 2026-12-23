@@ -30,6 +30,8 @@ struct Progress {
     /// Otherwise it is a scrolling capture.
     recording: bool,
     state: AtomicU8,
+    /// Seconds until the recording starts.
+    countdown: AtomicU32,
     /// Runs from the first picture on, except during pauses.
     clock: Mutex<Clock>,
     /// The pointer has left the region of a scrolling capture.
@@ -77,12 +79,41 @@ impl Control {
         clock.hold(Instant::now());
     }
 
-    /// The job took its first picture.
+    /// The job took its first picture. One that was stopped before leaves
+    /// nothing to keep.
     fn begin(&self) {
         let mut clock = self.clock();
         if self.0.state.compare_exchange(PREPARING, RUNNING, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
             clock.run(Instant::now());
+        } else if self.0.recording {
+            self.discard();
         }
+    }
+
+    /// Gives the user time to get ready, unless they stop it.
+    fn count_down(&self, seconds: u32) {
+        let end = Instant::now() + Duration::from_secs(seconds as u64);
+        while self.running() {
+            let left = end.saturating_duration_since(Instant::now());
+            self.0.countdown.store(left.as_secs_f64().ceil() as u32, Ordering::Relaxed);
+            if left.is_zero() {
+                break;
+            }
+            std::thread::sleep(left.min(LOOK));
+        }
+    }
+
+    pub fn countdown(&self) -> u32 {
+        self.0.countdown.load(Ordering::Relaxed)
+    }
+
+    /// Stops a recording that has reached its length; returns whether the job is
+    /// to go on.
+    fn go_on(&self, options: &Record) -> bool {
+        if options.limit_seconds > 0 && self.elapsed() >= Duration::from_secs(options.limit_seconds as u64) {
+            self.stop();
+        }
+        self.running()
     }
 
     pub fn preparing(&self) -> bool {
@@ -141,8 +172,9 @@ fn record_gif(rect: Rect, options: &Record, file: File, control: &Control) -> Re
     let screen = Screen::open()?;
     let mut recorder = GifRecorder::new(BufWriter::new(file), rect.w, rect.h)?;
     let tick = Duration::from_secs(1) / options.fps.max(1);
+    control.count_down(options.countdown_seconds);
     control.begin();
-    while control.running() {
+    while control.go_on(options) {
         if control.paused() {
             std::thread::sleep(LOOK);
             continue;
@@ -198,6 +230,7 @@ fn record_mp4(rect: Rect, options: &Record, path: &Path, control: &Control) -> R
     // Loading ffmpeg from a slow disk can take seconds. Do that before the
     // recording starts, or its beginning would be lost.
     ffmpeg_command(options).arg("-version").stdout(Stdio::null()).status().with_context(|| no_ffmpeg(options))?;
+    control.count_down(options.countdown_seconds);
     let mut ffmpeg = start_ffmpeg(rect, options, path)?;
     let mut input = ffmpeg.stdin.take().context("no pipe to ffmpeg")?;
     let fed = feed_video(&screen, rect, options, &mut input, control);
@@ -216,7 +249,7 @@ fn feed_video(screen: &Screen, rect: Rect, options: &Record, input: &mut impl Wr
     let mut written = 1u32;
     control.begin();
     log::debug!("video recording started");
-    while control.running() {
+    while control.go_on(options) {
         if control.paused() {
             std::thread::sleep(LOOK);
             continue;
@@ -440,6 +473,31 @@ mod tests {
         scrolling.begin();
         scrolling.toggle_pause();
         assert!(!scrolling.paused());
+    }
+
+    #[test]
+    fn a_recording_ends_at_its_length() {
+        let options = Record { limit_seconds: 1, ..Record::default() };
+        let control = Control::new(true);
+        control.begin();
+        assert!(control.go_on(&options));
+        std::thread::sleep(Duration::from_millis(1010));
+        assert!(control.go_on(&Record::default()), "no limit");
+        assert!(!control.go_on(&options) && !control.discarded());
+    }
+
+    #[test]
+    fn stopping_the_countdown_cancels_the_recording() {
+        let control = Control::new(true);
+        let other = control.clone();
+        let waiting = std::thread::spawn(move || other.count_down(30));
+        while control.countdown() == 0 {
+            std::thread::yield_now();
+        }
+        control.stop();
+        waiting.join().unwrap();
+        control.begin();
+        assert!(control.discarded());
     }
 
     #[test]

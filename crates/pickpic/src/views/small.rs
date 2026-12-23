@@ -142,13 +142,19 @@ impl View for Pin {
 /// Controls shown while a recording or scrolling capture runs.
 pub struct Bar {
     control: Control,
+    /// Seconds after which a recording ends; 0 if it does not.
+    limit: u32,
+}
+
+fn minutes(seconds: u64) -> String {
+    format!("{:02}:{:02}", seconds / 60, seconds % 60)
 }
 
 impl Bar {
     pub const SIZE: (f64, f64) = (380.0, 44.0);
 
-    pub fn new(control: Control) -> Self {
-        Self { control }
+    pub fn new(control: Control, limit: u32) -> Self {
+        Self { control, limit }
     }
 }
 
@@ -180,11 +186,16 @@ impl View for Bar {
                     // Finishing a video can take a while; the timer standing still
                     // without a word would look like a hang.
                     ui.label(t("Saving…", "正在儲存…"));
+                } else if self.control.countdown() > 0 {
+                    ui.label(format!("{} {}", t("Starts in", "即將開始："), self.control.countdown()));
                 } else if self.control.preparing() {
                     ui.label(t("Getting ready…", "準備中…"));
                 } else if recording {
                     let seconds = self.control.elapsed().as_secs();
-                    ui.monospace(format!("{:02}:{:02}", seconds / 60, seconds % 60));
+                    ui.monospace(minutes(seconds));
+                    if self.limit > 0 {
+                        ui.weak(format!("/ {}", minutes(self.limit as u64)));
+                    }
                     if paused {
                         ui.label(t("Paused", "已暫停"));
                     }

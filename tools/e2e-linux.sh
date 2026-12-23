@@ -253,6 +253,8 @@ name = "Clip"
 action = "record"
 [workflows.record]
 fps = 5
+countdown_seconds = 2
+limit_seconds = 2
 [workflows.output]
 directory = "$HOME/clips"
 subfolder = ""
@@ -285,13 +287,27 @@ TOML
     drag 300 300 499 419
     xdotool key Return
     until_true recorder_windows_are 5
-    for i in 1 2 3 4 5 6 7 8; do xdotool mousemove $((320 + i * 15)) 350 sleep 0.2; done
-    # Any capture command ends the recording, which stays with its workflow.
-    send region
+    sleep 0.5
+    look countdown
+    # It starts and ends by itself, and stays with its workflow.
+    for i in $(seq 40); do xdotool mousemove $((320 + i * 3)) 350 sleep 0.09; done
     check "recording is saved the way of the workflow" until_true clipboard_is "$HOME/clips/clip.gif"
+    length=$(identify -format '%T ' "$HOME/clips/clip.gif" | awk '{for (i = 1; i <= NF; i++) sum += $i; print sum}')
+    echo "      recorded: ${length}0 ms"
+    check "recording has the length of the workflow" test "$length" -ge 195 -a "$length" -le 225
     frames=$(identify "$HOME/clips/clip.gif" 2>/dev/null | wc -l)
     echo "      recorded frames: $frames"
     check "recording has the rate of the workflow" test "$frames" -ge 3 -a "$frames" -le 12
+    send workflow Clip
+    until_true overlay_open
+    drag 300 300 499 419
+    xdotool key Return
+    until_true recorder_windows_are 5
+    # Any capture command ends the recording, or here its countdown.
+    send region
+    check "a recording can be cancelled before it starts" until_true recorder_windows_are 0
+    sleep 0.3
+    check "nothing is kept of it" test "$(ls "$HOME/clips")" = clip.gif
     check "general settings are untouched" test "$(ls "$pictures" | tr '\n' ' ')" = "shot-1.bmp shot-1.png "
 
     send show
@@ -342,7 +358,7 @@ TOML
     send fullscreen
     log=$HOME/.local/share/pickpic/pickpic.log
     check "failing program is reported" until_true grep -q 'ERROR.*Broken.*no luck today' "$log"
-    check "capture is kept" test -s "$pictures/shot-4.bmp"
+    check "capture is kept" test -s "$pictures/shot-5.bmp"
     check "an upload was asked for" sh -c 'grep -q "^upload = true" "$0" && grep -q "^destination = .local" "$0"' "$settings"
     sleep 1
     look program-failure

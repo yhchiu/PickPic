@@ -585,7 +585,7 @@ impl App {
             app.job_windows.extend(id);
         };
         if let Some(place) = place {
-            popup(self, place, Box::new(Bar::new(control.clone())));
+            popup(self, place, Box::new(Bar::new(control.clone(), self.active_settings().record.limit_seconds)));
         }
         let e = 3;
         let (w, h) = (rect.w + 2 * e as u32, rect.h);
