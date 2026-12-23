@@ -7,7 +7,7 @@ use crate::recorder::{self, Control, Ending};
 use crate::select::beside;
 use crate::tasks::{self, Job, Meta, Payload, Saved, Uploading};
 use crate::tray::Tray;
-use crate::views::editor::{Editor, NOTHING};
+use crate::views::editor::Editor;
 use crate::views::main::Main;
 use crate::views::overlay::{hex, Overlay, Selection};
 use crate::views::small::{Bar, Edge, Pin, Toast};
@@ -49,6 +49,8 @@ pub enum Command {
     Selected(Option<Rect>),
     RedrawOverlays(WindowId),
     Recorded(Result<Option<(PathBuf, Rect)>>),
+    /// After the external programs, with the reason if one failed.
+    RecordingReady(PathBuf, Rect, Option<String>),
     Scrolled(Result<Option<(RgbaImage, Ending)>>),
 
     Finish(Arc<RgbaImage>, Meta, AfterCapture),
@@ -65,7 +67,8 @@ pub enum Command {
     /// Carries the previous settings.
     SettingsChanged(Box<Settings>),
     ApplyHotkeys,
-    SetDirectory(PathBuf),
+    /// From a file dialog, which runs on a thread of its own.
+    Change(Box<dyn FnOnce(&mut Settings) + Send>),
     ImportUploader(PathBuf),
     Thumbnail(i64, Option<RgbaImage>),
 }
@@ -630,9 +633,9 @@ impl App {
     }
 
     fn saved(&mut self, target: &ActiveEventLoop, saved: Saved) {
-        let Saved { image, meta, path, tasks } = saved;
+        let Saved { image, meta, path, tasks, failure } = saved;
         let mut entry = None;
-        if path.is_some() || tasks.upload {
+        if path.is_some() || (tasks.upload && failure.is_none()) {
             entry = self.remember(Entry {
                 path: path.clone(),
                 width: image.width(),
@@ -644,11 +647,12 @@ impl App {
         if let Some(path) = path.as_ref().filter(|_| tasks.copy_path) {
             self.shared.clipboard.set_text(path.display().to_string());
         }
-        if tasks.save_file && path.is_none() {
-            // The failure was already reported.
-            return;
-        }
         let remark = self.remark.take();
+        if let Some(failure) = failure {
+            // Not uploaded either: the program may have been there to hide
+            // something.
+            return self.fail(target, failure);
+        }
         if (tasks.notify && !tasks.upload) || remark.is_some() {
             let title = match (&path, tasks.copy_image) {
                 _ if remark.is_some() => remark.unwrap_or_default(),
@@ -706,14 +710,16 @@ impl App {
         added
     }
 
-    fn recorded(&mut self, target: &ActiveEventLoop, path: PathBuf, rect: Rect) {
+    fn recording_ready(&mut self, target: &ActiveEventLoop, path: PathBuf, rect: Rect, failure: Option<String>) {
         let entry = Entry { path: Some(path.clone()), width: rect.w, height: rect.h, ..Entry::default() };
         let entry = self.remember(entry);
         let tasks = self.shared.settings.after_capture.clone();
         if tasks.copy_path {
             self.shared.clipboard.set_text(path.display().to_string());
         }
-        if tasks.upload {
+        if let Some(failure) = failure {
+            self.fail(target, failure);
+        } else if tasks.upload {
             self.upload(target, Payload::File(path), entry);
         } else {
             let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -887,11 +893,14 @@ impl App {
             Command::Recorded(result) => {
                 self.end_job(target);
                 match result {
-                    Ok(Some((path, rect))) => self.recorded(target, path, rect),
+                    Ok(Some((path, rect))) => {
+                        tasks::process_recording(path, rect, &self.shared.settings, self.shared.proxy.clone());
+                    }
                     Ok(None) => {}
                     Err(e) => self.fail(target, format!("{e:#}")),
                 }
             }
+            Command::RecordingReady(path, rect, failure) => self.recording_ready(target, path, rect, failure),
             Command::Scrolled(result) => {
                 self.end_job(target);
                 match result {
@@ -919,7 +928,7 @@ impl App {
             Command::Open(path) => self.open_file(target, &path),
             Command::CopyFile(path) => match read_image(&path) {
                 Ok(image) => {
-                    let tasks = AfterCapture { copy_image: true, notify: true, ..NOTHING };
+                    let tasks = AfterCapture { copy_image: true, notify: true, ..AfterCapture::NOTHING };
                     self.finish(target, Arc::new(image), Meta::default(), tasks);
                 }
                 Err(e) => self.fail(target, format!("{e:#}")),
@@ -932,8 +941,8 @@ impl App {
             Command::Notify(title, detail) => self.show_toast(target, Toast::new(title, detail)),
             Command::SettingsChanged(before) => self.settings_changed(&before),
             Command::ApplyHotkeys => self.apply_hotkeys(),
-            Command::SetDirectory(dir) => {
-                self.shared.settings.output.directory = Some(dir);
+            Command::Change(change) => {
+                change(&mut self.shared.settings);
                 self.redraw_main();
             }
             Command::ImportUploader(file) => {

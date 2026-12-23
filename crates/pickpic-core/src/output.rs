@@ -207,13 +207,23 @@ fn to_rgb(image: &RgbaImage) -> Vec<u8> {
     out
 }
 
+/// `stem.ext`, `stem (2).ext`, `stem (3).ext` and so on.
+fn candidates(dir: &Path, stem: &str, ext: &str) -> impl Iterator<Item = PathBuf> {
+    let (dir, stem) = (dir.to_owned(), stem.to_owned());
+    let ext = if ext.is_empty() { String::new() } else { format!(".{ext}") };
+    (1u32..).map(move |n| dir.join(if n == 1 { format!("{stem}{ext}") } else { format!("{stem} ({n}){ext}") }))
+}
+
+/// A name that no file has yet, for another program to write to.
+pub fn free_path(dir: &Path, stem: &str, ext: &str) -> PathBuf {
+    candidates(dir, stem, ext).find(|path| !path.exists()).expect("the numbers do not run out")
+}
+
 /// Creates `dir/stem.ext`, adding ` (2)`, ` (3)`… rather than ever overwriting an
 /// existing file.
 pub fn create_unique(dir: &Path, stem: &str, ext: &str) -> Result<(std::fs::File, PathBuf)> {
     std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
-    for n in 1..10_000 {
-        let name = if n == 1 { format!("{stem}.{ext}") } else { format!("{stem} ({n}).{ext}") };
-        let path = dir.join(name);
+    for path in candidates(dir, stem, ext).take(10_000) {
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(file) => return Ok((file, path)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,

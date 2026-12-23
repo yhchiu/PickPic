@@ -3,9 +3,12 @@
 pub mod editor;
 pub mod main;
 pub mod overlay;
+pub mod programs;
 pub mod small;
 
-use egui::{pos2, Pos2, Rect};
+use crate::gui::DANGER;
+use egui::{pos2, Pos2, Rect, RichText};
+use pickpic_core::i18n::t;
 
 /// Texture coordinates of a whole image.
 pub const FULL: Rect = Rect { min: Pos2::ZERO, max: pos2(1.0, 1.0) };
@@ -15,4 +18,71 @@ pub const FULL: Rect = Rect { min: Pos2::ZERO, max: pos2(1.0, 1.0) };
 pub fn fit(size: egui::Vec2, area: Rect) -> Rect {
     let scale = (area.width() / size.x).min(area.height() / size.y).min(1.0);
     Rect::from_center_size(area.center(), size * scale)
+}
+
+pub(crate) fn heading(ui: &mut egui::Ui, text: &str) {
+    ui.label(RichText::new(text).size(21.0).strong());
+    ui.add_space(6.0);
+}
+
+pub(crate) fn card(ui: &mut egui::Ui, title: &str, contents: impl FnOnce(&mut egui::Ui)) {
+    let frame = egui::Frame::NONE
+        .fill(ui.visuals().faint_bg_color)
+        .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+        .corner_radius(8)
+        .inner_margin(egui::Margin::same(14));
+    frame.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(RichText::new(title).strong());
+        ui.add_space(2.0);
+        contents(ui);
+    });
+}
+
+pub(crate) fn field(ui: &mut egui::Ui, label: &str, text: &mut String) {
+    ui.horizontal(|ui| {
+        ui.label(label);
+        ui.add(egui::TextEdit::singleline(text).desired_width(340.0));
+    });
+}
+
+/// A field for a name that others refer to. Returns the new name once the field
+/// is left; one that is empty or taken is dropped.
+pub(crate) fn name_field(ui: &mut egui::Ui, key: &str, name: &str, taken: impl Fn(&str) -> bool) -> Option<String> {
+    let id = ui.scope_id().with(key);
+    let mut text = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or_else(|| name.to_owned());
+    let response = ui.add(egui::TextEdit::singleline(&mut text).desired_width(200.0));
+    let wanted = text.trim();
+    let free = wanted == name || !taken(wanted);
+    if !free {
+        ui.colored_label(DANGER, t("This name is taken", "名稱已被使用"));
+    }
+    if response.lost_focus() {
+        ui.data_mut(|d| d.remove::<String>(id));
+        return (free && !wanted.is_empty() && wanted != name).then(|| wanted.to_owned());
+    }
+    if response.has_focus() {
+        ui.data_mut(|d| d.insert_temp(id, text));
+    }
+    None
+}
+
+/// A button that has to be clicked twice.
+pub(crate) fn remove_button(ui: &mut egui::Ui, key: &str) -> bool {
+    let id = ui.scope_id().with(key);
+    let sure = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or_default();
+    let label = if sure {
+        RichText::new(t("Really remove?", "確定移除？")).color(DANGER)
+    } else {
+        t("Remove", "移除").into()
+    };
+    let response = ui.button(label);
+    if response.clicked() {
+        ui.data_mut(|d| d.insert_temp(id, !sure));
+        return sure;
+    }
+    if response.clicked_elsewhere() {
+        ui.data_mut(|d| d.remove::<bool>(id));
+    }
+    false
 }

@@ -1,6 +1,6 @@
 //! The main window: start captures, browse the history, change settings.
 
-use super::{fit, FULL};
+use super::{card, field, fit, heading, programs, FULL};
 use crate::app::{Command, Shared};
 use crate::gui::{Cx, View, ACCENT, DANGER, ON_ACCENT};
 use crate::tasks::{self, Payload};
@@ -23,11 +23,13 @@ pub enum Page {
     Output,
     Hotkeys,
     Upload,
+    Programs,
     General,
 }
 
 impl Page {
-    const ALL: [Page; 6] = [Page::Capture, Page::History, Page::Output, Page::Hotkeys, Page::Upload, Page::General];
+    const ALL: [Page; 7] =
+        [Page::Capture, Page::History, Page::Output, Page::Hotkeys, Page::Upload, Page::Programs, Page::General];
 
     fn label(self) -> &'static str {
         match self {
@@ -36,6 +38,7 @@ impl Page {
             Page::Output => t("Saving", "儲存"),
             Page::Hotkeys => t("Hotkeys", "快速鍵"),
             Page::Upload => t("Upload", "上傳"),
+            Page::Programs => t("Programs", "外部程式"),
             Page::General => t("General", "一般"),
         }
     }
@@ -170,7 +173,9 @@ impl Main {
                         t("Choose a destination on the Upload page", "請先到「上傳」頁選擇目的地"),
                     );
                 }
-                ui.checkbox(&mut settings.after_capture.notify, t("Show a notification", "顯示通知"));
+                let a = &mut settings.after_capture;
+                ui.checkbox(&mut a.notify, t("Show a notification", "顯示通知"));
+                programs::choice(ui, a, &settings.programs);
             });
             card(&mut ui[1], t("Options", "選項"), |ui| {
                 let c = &mut settings.capture;
@@ -371,7 +376,8 @@ impl Main {
                     let proxy = shared.proxy.clone();
                     std::thread::spawn(move || {
                         if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                            let _ = proxy.send_event(Command::SetDirectory(dir));
+                            let change = move |s: &mut Settings| s.output.directory = Some(dir);
+                            let _ = proxy.send_event(Command::Change(Box::new(change)));
                         }
                     });
                 }
@@ -680,6 +686,7 @@ impl View for Main {
                 Page::Output => self.output(ui, cx),
                 Page::Hotkeys => self.hotkeys(ui, cx),
                 Page::Upload => self.upload(ui, cx),
+                Page::Programs => programs::page(ui, cx.shared),
                 Page::General => self.general(ui, cx),
                 Page::History => {}
             });
@@ -706,32 +713,6 @@ fn load_thumbnail(shared: &Shared, entry: &Entry) {
             Some(image::imageops::thumbnail(&image, size(w), size(h)))
         };
         let _ = proxy.send_event(Command::Thumbnail(time, load()));
-    });
-}
-
-fn heading(ui: &mut egui::Ui, text: &str) {
-    ui.label(RichText::new(text).size(21.0).strong());
-    ui.add_space(6.0);
-}
-
-fn card(ui: &mut egui::Ui, title: &str, contents: impl FnOnce(&mut egui::Ui)) {
-    let frame = egui::Frame::NONE
-        .fill(ui.visuals().faint_bg_color)
-        .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
-        .corner_radius(8)
-        .inner_margin(egui::Margin::same(14));
-    frame.show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.label(RichText::new(title).strong());
-        ui.add_space(2.0);
-        contents(ui);
-    });
-}
-
-fn field(ui: &mut egui::Ui, label: &str, text: &mut String) {
-    ui.horizontal(|ui| {
-        ui.label(label);
-        ui.add(egui::TextEdit::singleline(text).desired_width(340.0));
     });
 }
 

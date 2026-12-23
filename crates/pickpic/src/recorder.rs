@@ -118,13 +118,8 @@ pub fn find_ffmpeg(configured: &str) -> PathBuf {
 }
 
 fn ffmpeg_command(options: &Record) -> std::process::Command {
-    #[allow(unused_mut)]
     let mut command = std::process::Command::new(find_ffmpeg(&options.ffmpeg_path));
-    #[cfg(windows)]
-    {
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
-    }
+    pickpic_core::program::hide_console(&mut command);
     command
 }
 

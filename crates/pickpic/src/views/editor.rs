@@ -167,11 +167,11 @@ impl Editor {
     }
 
     fn save(&mut self, cx: &mut Cx) {
-        self.finish(cx, AfterCapture { save_file: true, notify: true, ..NOTHING });
+        self.finish(cx, AfterCapture { save_file: true, notify: true, ..AfterCapture::NOTHING });
     }
 
     fn copy(&mut self, cx: &mut Cx) {
-        self.finish(cx, AfterCapture { copy_image: true, notify: true, ..NOTHING });
+        self.finish(cx, AfterCapture { copy_image: true, notify: true, ..AfterCapture::NOTHING });
     }
 
     /// Changes the style of new items and, undoably, of the selected one.
@@ -302,10 +302,10 @@ impl Editor {
                 cx.shared.send(Command::SaveAs(image, self.meta.clone()));
             }
             if ui.button(t("Upload", "上傳")).clicked() {
-                self.finish(cx, AfterCapture { upload: true, notify: true, ..NOTHING });
+                self.finish(cx, AfterCapture { upload: true, notify: true, ..AfterCapture::NOTHING });
             }
             if ui.button(t("Pin", "釘選")).clicked() {
-                self.finish(cx, AfterCapture { pin: true, ..NOTHING });
+                self.finish(cx, AfterCapture { pin: true, ..AfterCapture::NOTHING });
             }
             let done = egui::Button::new(egui::RichText::new(t("Done", "完成")).color(crate::gui::ON_ACCENT).strong());
             let hint = t("Run the usual after-capture tasks and close", "執行平常的擷取後動作並關閉");
@@ -747,17 +747,6 @@ impl Editor {
         }
     }
 }
-
-/// No task at all, as a base for picking single ones.
-pub const NOTHING: AfterCapture = AfterCapture {
-    open_editor: false,
-    save_file: false,
-    copy_image: false,
-    copy_path: false,
-    upload: false,
-    pin: false,
-    notify: false,
-};
 
 /// With Shift: squares and circles, or lines in steps of 45 degrees.
 fn constrain(kind: Kind, from: Pt, to: Pt) -> Pt {

@@ -3,21 +3,24 @@
 # on a virtual X display and checks the files and clipboard it produces.
 # Runs inside the pickpic-linux image:
 #   tools/e2e-linux.sh BINARY [SCREENSHOT_DIR]
-# Two parts run side by side, each with its own display and home directory:
+# The parts run side by side, each with its own display and home directory:
 # "main" covers the whole program in English, "zh" the Chinese interface, the
-# light theme and MP4 recording.
+# light theme and MP4 recording, "flows" external programs and workflows.
 set -u
 if [ -z "${PICKPIC_E2E_PART:-}" ]; then
     logs=$(mktemp -d)
     trap 'rm -rf "$logs"' EXIT
     run() { PICKPIC_E2E_PART=$1 "$(dirname "$0")/with-xvfb.sh" dbus-run-session -- "$0" "$2" "${3:-}" > "$logs/$1" 2>&1; }
     run zh "$@" & zh=$!
+    run flows "$@" & flows=$!
     run main "$@"
     status=$?
     wait $zh || status=1
-    cat "$logs/main"
-    echo "--- zh"
-    cat "$logs/zh"
+    wait $flows || status=1
+    for part in main zh flows; do
+        echo "--- $part"
+        cat "$logs/$part"
+    done
     exit $status
 fi
 bin=$(realpath "$1")
@@ -179,7 +182,7 @@ TOML
     send show
     until_true xdotool search --name '^PickPic$'
     main=$(xdotool search --name '^PickPic$' | tail -1)
-    xdotool windowmove "$main" 150 60 windowfocus "$main" sleep 0.8 mousemove 232 344 click 1 sleep 0.5
+    xdotool windowmove "$main" 150 60 windowfocus "$main" sleep 0.8 mousemove 232 384 click 1 sleep 0.5
     look zone
     xdotool mousemove 650 321 click 1 sleep 0.4 type 'asia ta'
     sleep 0.4
@@ -187,6 +190,73 @@ TOML
     xdotool key Escape sleep 0.3 mousemove 232 224 click 1 sleep 0.4 mousemove 700 500 click --repeat 10 5 sleep 0.5
     look saving
     send quit
+    finish
+fi
+
+if [ "$PICKPIC_E2E_PART" = flows ]; then
+    cat > "$work/mark" <<'SH'
+#!/bin/sh
+# Keeps the arguments and turns the picture around.
+printf '%s\n' "$@" > "$HOME/arguments"
+convert "$1" -rotate 90 "$2"
+SH
+    printf '#!/bin/sh\necho "no luck today" >&2\nexit 1\n' > "$work/broken"
+    chmod +x "$work/mark" "$work/broken"
+    cat >> "$settings" <<TOML
+[after_capture]
+copy_path = true
+copy_image = false
+programs = ["Turn"]
+[[programs]]
+name = "Turn"
+path = "$work/mark"
+arguments = '\$input \$output "two words"'
+output_extension = "bmp"
+[[programs]]
+name = "Broken"
+path = "$work/broken"
+TOML
+    "$bin" --hidden & app=$!
+    pids+=("$app")
+    until_true test -S "$XDG_RUNTIME_DIR/pickpic.sock"
+    sleep 0.5
+    send fullscreen
+    check "program writes a new file" until_true size_is "$pictures/shot-1.bmp" 800x1280
+    check "program gets its arguments" test "$(tail -1 "$HOME/arguments")" = "two words"
+    check "later steps use the new file" until_true clipboard_is "$pictures/shot-1.bmp"
+    look toast
+
+    send show
+    until_true xdotool search --name '^PickPic$'
+    main=$(xdotool search --name '^PickPic$' | tail -1)
+    xdotool windowmove "$main" 150 60 windowfocus "$main" sleep 0.8 mousemove 232 344 click 1 sleep 0.6
+    look programs
+    send quit
+    gone() { ! kill -0 "$app"; }
+    until_true gone
+
+    # A failing program must keep the capture from being uploaded.
+    mkdir -p "$HOME/.config/pickpic/uploaders"
+    echo '{"Name": "local", "RequestURL": "http://127.0.0.1:9/", "FileFormName": "file"}' \
+        > "$HOME/.config/pickpic/uploaders/local.sxcu"
+    sed -i 's/^programs = .*/programs = ["Turn", "Broken"]/; s/^upload = .*/upload = true/;
+        s/^destination = .*/destination = "local"/' "$settings"
+    "$bin" --hidden & app=$!
+    pids+=("$app")
+    until_true test -S "$XDG_RUNTIME_DIR/pickpic.sock"
+    sleep 0.5
+    send fullscreen
+    log=$HOME/.local/share/pickpic/pickpic.log
+    check "failing program is reported" until_true grep -q 'ERROR.*Broken.*no luck today' "$log"
+    check "capture is kept" test -s "$pictures/shot-2.bmp"
+    check "an upload was asked for" sh -c 'grep -q "^upload = true" "$0" && grep -q "^destination = .local" "$0"' "$settings"
+    sleep 1
+    look program-failure
+    check "nothing is uploaded after a failure" sh -c '! grep -qE "Uploading|Upload failed" "$0"' "$log"
+    check "history has no link" sh -c '! grep -q "\"url\":\"" "$0"' "$HOME/.local/share/pickpic/history.jsonl"
+    send quit
+    until_true gone
+    sed -i '/no luck today/d' "$log"
     finish
 fi
 
@@ -356,7 +426,7 @@ look main
 X=$(xwininfo -id "$main" | awk '/Absolute upper-left X/ {print $NF}')
 Y=$(xwininfo -id "$main" | awk '/Absolute upper-left Y/ {print $NF}')
 i=0
-for page in history saving hotkeys upload general; do
+for page in history saving hotkeys upload programs general; do
     i=$((i + 1))
     xdotool mousemove $((X + 80)) $((Y + 79 + i * 40)) click 1
     sleep 0.7

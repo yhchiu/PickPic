@@ -9,6 +9,7 @@ pub mod history;
 pub mod i18n;
 pub mod naming;
 pub mod output;
+pub mod program;
 pub mod qr;
 pub mod record;
 pub mod stitch;

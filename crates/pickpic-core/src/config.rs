@@ -1,7 +1,9 @@
 //! User settings, stored as TOML. Unknown keys are ignored and missing ones take
 //! their default, so files survive both upgrades and downgrades.
 
+use crate::i18n::t;
 use crate::output::{Compression, Format};
+use crate::program::Program;
 use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -84,7 +86,6 @@ impl Action {
     }
 
     pub fn label(self) -> &'static str {
-        use crate::i18n::t;
         match self {
             Action::Region => t("Region", "區域"),
             Action::Fullscreen => t("Full screen", "全螢幕"),
@@ -198,6 +199,23 @@ pub struct AfterCapture {
     pub upload: bool,
     pub pin: bool,
     pub notify: bool,
+    /// Names of the external programs to run on the saved file. They run in the
+    /// order of [`Settings::programs`].
+    pub programs: Vec<String>,
+}
+
+impl AfterCapture {
+    /// No task at all, as a base for picking single ones.
+    pub const NOTHING: Self = Self {
+        open_editor: false,
+        save_file: false,
+        copy_image: false,
+        copy_path: false,
+        upload: false,
+        pin: false,
+        notify: false,
+        programs: Vec::new(),
+    };
 }
 
 impl Default for AfterCapture {
@@ -210,6 +228,7 @@ impl Default for AfterCapture {
             upload: false,
             pin: false,
             notify: true,
+            programs: Vec::new(),
         }
     }
 }
@@ -250,6 +269,7 @@ pub struct Settings {
     pub upload: Upload,
     pub record: Record,
     pub hotkeys: BTreeMap<Action, String>,
+    pub programs: Vec<Program>,
 }
 
 impl Default for Settings {
@@ -268,6 +288,7 @@ impl Default for Settings {
             upload: Upload::default(),
             record: Record::default(),
             hotkeys: hotkeys.into_iter().map(|(a, k)| (a, k.to_owned())).collect(),
+            programs: Vec::new(),
         }
     }
 }
@@ -294,6 +315,33 @@ impl Settings {
                 Self::default()
             }
         }
+    }
+
+    /// The programs these tasks ask for. One that no longer exists is an error
+    /// rather than skipped, as it may have been there to hide something.
+    pub fn programs_for(&self, tasks: &AfterCapture) -> Result<Vec<Program>> {
+        if let Some(name) = tasks.programs.iter().find(|name| !self.programs.iter().any(|p| p.name == **name)) {
+            anyhow::bail!("{}: {name}", t("This external program does not exist", "找不到這個外部程式"));
+        }
+        Ok(self.programs.iter().filter(|p| tasks.programs.contains(&p.name)).cloned().collect())
+    }
+
+    /// Keeps the tasks that refer to the program intact.
+    pub fn rename_program(&mut self, index: usize, name: String) {
+        let old = std::mem::replace(&mut self.programs[index].name, name.clone());
+        for used in self.after_capture.programs.iter_mut().filter(|used| **used == old) {
+            used.clone_from(&name);
+        }
+    }
+
+    pub fn remove_program(&mut self, index: usize) {
+        let removed = self.programs.remove(index);
+        self.after_capture.programs.retain(|name| *name != removed.name);
+    }
+
+    /// The first of "base 1", "base 2" and so on that is not taken.
+    pub fn free_name(&self, base: &str, taken: impl Fn(&Self, &str) -> bool) -> String {
+        (1..).map(|n| format!("{base} {n}")).find(|name| !taken(self, name)).expect("the numbers do not run out")
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
@@ -436,6 +484,26 @@ mod tests {
         let settings = Settings::default();
         assert!(!settings.after_capture.upload);
         assert!(settings.upload.destination.is_empty());
+    }
+
+    #[test]
+    fn programs_run_in_the_order_of_their_list() {
+        let program = |name: &str| Program { name: name.into(), ..Program::default() };
+        let mut settings = Settings { programs: vec![program("a"), program("b"), program("c")], ..Settings::default() };
+        settings.after_capture.programs = vec!["c".into(), "a".into()];
+        let names = |s: &Settings| {
+            s.programs_for(&s.after_capture).map(|list| list.into_iter().map(|p| p.name).collect::<Vec<_>>())
+        };
+        assert_eq!(names(&settings).unwrap(), ["a", "c"]);
+        let dir = tempfile::tempdir().unwrap();
+        settings.save(&dir.path().join("s.toml")).unwrap();
+        assert_eq!(Settings::load(&dir.path().join("s.toml")), settings);
+        settings.rename_program(0, "z".into());
+        assert_eq!(names(&settings).unwrap(), ["z", "c"]);
+        settings.remove_program(2);
+        assert_eq!(names(&settings).unwrap(), ["z"]);
+        settings.programs.clear();
+        assert!(names(&settings).is_err());
     }
 
     #[test]

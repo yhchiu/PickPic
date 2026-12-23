@@ -1,11 +1,11 @@
 //! What happens to a finished capture: saving and uploading, off the main thread.
 
 use crate::app::{Command, Proxy};
-use anyhow::{Context as _, Result};
+use anyhow::{anyhow, Context as _, Result};
 use pickpic_core::config::{AfterCapture, Paths, Settings};
-use pickpic_core::naming;
+use pickpic_core::i18n::t;
 use pickpic_core::upload::{Uploaded, Uploader};
-use pickpic_core::{output, RgbaImage};
+use pickpic_core::{naming, output, program, Rect, RgbaImage};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -27,6 +27,8 @@ pub struct Saved {
     pub meta: Meta,
     pub path: Option<PathBuf>,
     pub tasks: AfterCapture,
+    /// Why saving or one of the external programs did not work.
+    pub failure: Option<String>,
 }
 
 pub struct Uploading {
@@ -49,20 +51,43 @@ pub fn save(job: Job, settings: &Settings, paths: &Paths, proxy: Proxy) {
     let (settings, paths) = (settings.clone(), paths.clone());
     std::thread::spawn(move || {
         let Job { image, meta, tasks } = job;
-        let path = if tasks.save_file {
-            let result = save_now(&image, &meta, &settings, &paths);
-            match result {
-                Ok(path) => Some(path),
-                Err(e) => {
-                    let _ = proxy.send_event(Command::Failed(format!("{e:#}")));
-                    None
+        let (path, result) = if tasks.save_file {
+            match save_now(&image, &meta, &settings, &paths) {
+                Ok(path) => {
+                    let (path, result) = run_programs(path, &tasks, &settings);
+                    (Some(path), result)
                 }
+                Err(e) => (None, Err(e)),
             }
+        } else if tasks.programs.is_empty() {
+            (None, Ok(()))
         } else {
-            None
+            (
+                None,
+                Err(anyhow!(t("External programs need the capture to be saved", "要執行外部程式，必須先儲存成檔案"))),
+            )
         };
-        let _ = proxy.send_event(Command::Saved(Saved { image, meta, path, tasks }));
+        let failure = result.err().map(|e| format!("{e:#}"));
+        let _ = proxy.send_event(Command::Saved(Saved { image, meta, path, tasks, failure }));
     });
+}
+
+/// Hands a finished recording to the external programs; answers with
+/// [`Command::RecordingReady`].
+pub fn process_recording(path: PathBuf, rect: Rect, settings: &Settings, proxy: Proxy) {
+    let settings = settings.clone();
+    std::thread::spawn(move || {
+        let (path, result) = run_programs(path, &settings.after_capture, &settings);
+        let failure = result.err().map(|e| format!("{e:#}"));
+        let _ = proxy.send_event(Command::RecordingReady(path, rect, failure));
+    });
+}
+
+fn run_programs(path: PathBuf, tasks: &AfterCapture, settings: &Settings) -> (PathBuf, Result<()>) {
+    match settings.programs_for(tasks) {
+        Ok(programs) => program::run_all(&programs, path),
+        Err(e) => (path, Err(e)),
+    }
 }
 
 pub fn save_now(image: &RgbaImage, meta: &Meta, settings: &Settings, paths: &Paths) -> Result<PathBuf> {
