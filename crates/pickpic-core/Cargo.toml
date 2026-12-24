@@ -15,15 +15,19 @@ serde_json.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # Windows has no database of these zones.
 chrono-tz = { version = "0.10", default-features = false }
+crc32fast = "1.5"
 fontdb = "0.24"
 gif = "0.14"
 # The encoders of the image crate offer no lossy WebP and few JPEG options.
 jpeg-encoder = "0.7"
+md-5 = { version = "0.11", default-features = false }
 qrcodegen = "1.8"
 regex = "1"
 # Runs the models that read text, without anything but Rust.
 rten = { version = "0.28", default-features = false, features = ["onnx_format"] }
 rten-tensor = "0.28"
+# Checksums. It is there for rustls anyway.
+ring = "0.17"
 rqrr = { version = "0.11", default-features = false }
 tiny-skia = "0.12"
 toml = "0.9"
