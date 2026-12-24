@@ -26,6 +26,7 @@ if [ -z "${PICKPIC_CASE:-}" ]; then
     done
     exit $status
 fi
+. "$here/xdotool.sh"
 read -r browser how <<< "$PICKPIC_CASE"
 bin=$(realpath "$1")
 out=${2:-}

@@ -20,6 +20,7 @@ file -b "$exe" | grep -q x86-64 || arch=win32
 tools=$(cd "$(dirname "$0")" && pwd)
 cache=$tools/../target/cache
 export WINEARCH=$arch WINEPREFIX=$cache/wine-$arch
+. "$tools/xdotool.sh"
 is_windows_7() { timeout 60 wine cmd /c ver 2>/dev/null | grep -q '6\.1\.7601'; }
 
 finish() {
@@ -161,6 +162,8 @@ server Files sftp 127.0.0.1:2222 'folder = "shots"' 'subfolder = "%y"'
 server Backup ftps 127.0.0.1:2121 'folder = "backup"'
 server Keys sftp 127.0.0.1:2222 'folder = "keys"' 'login = "agent"'
 server Store s3 http://127.0.0.1:7070 'bucket = "shots"'
+server Slow ftps 127.0.0.1:2123 'folder = "slow"'
+printf '%s\n' '[upload]' 'destination = "Slow"' >> "$app/config/settings.toml"
 . "$tools/servers.sh"
 cd "$app"
 compiler=x86_64-w64-mingw32-gcc
@@ -295,7 +298,8 @@ check "the text is copied" long_wait text_copied
 sleep 0.5
 [ -z "$shots" ] || import -window root "$shots/text.png"
 xdotool windowactivate --sync "$(text_window)" sleep 0.3 key Escape
-check "Escape closes the window" until_true sh -c 'test "$(xdotool search --name "^PickPic . " | wc -l)" = 1'
+one_editor() { [ "$(xdotool search --name '^PickPic . ' | wc -l)" = 1 ]; }
+check "Escape closes the window" until_true one_editor
 xdotool windowclose "$words"
 
 check "the ruler starts" timeout 20 wine pickpic.exe ruler
@@ -387,6 +391,21 @@ wine "$work/pageant.exe" & pids+=($!)
 sleep 1.5
 timeout 20 wine pickpic.exe workflow 'To Keys'
 check "logs in with a key of Pageant" until_true sent Keys /home/tester/keys/Keys.png
+# One that takes long enough to be watched and cancelled.
+head -c 14000000 /dev/urandom > "$work/film.mp4"
+timeout 20 wine pickpic.exe upload 'Z:'"$(echo "$work/film.mp4" | tr / '\\')"
+answer Slow
+answer Slow 'correct horse'
+panel() { xdotool search --onlyvisible --name '^PickPic uploads$' 2>/dev/null; }
+check "an upload shows its progress" until_true panel
+until_true test -s /home/tester/slow/film.mp4
+sleep 2
+[ -z "$shots" ] || import -window root "$shots/upload.png"
+xdotool mousemove --window "$(panel)" 306 55 sleep 0.2 click 1
+check "it can be cancelled" until_true grep -q 'the upload of film.mp4 to Slow was cancelled.\?$' data/pickpic.log
+check "which leaves nothing behind" test -d /home/tester/slow -a ! -e /home/tester/slow/film.mp4
+sleep 0.5
+[ -z "$shots" ] || import -window root "$shots/upload-cancelled.png"
 passwords_are() { [ "$(grep -c . config/passwords.txt)" = "$1" ]; }
 check "the passwords are kept" until_true passwords_are 3
 check "but cannot be read" sh -c '! grep -rE "correct horse|top/secret" config'

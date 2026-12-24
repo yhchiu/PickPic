@@ -24,6 +24,7 @@ if [ -z "${PICKPIC_E2E_PART:-}" ]; then
     done
     exit $status
 fi
+. "$(dirname "$0")/xdotool.sh"
 bin=$(realpath "$1")
 shots=${2:-}
 [ "$PICKPIC_E2E_PART" = main ] || shots=${shots:+$shots/$PICKPIC_E2E_PART}
@@ -62,6 +63,7 @@ check() { # check DESCRIPTION COMMAND...
         look "failure-$failures"
     fi
 }
+no_window() { ! xdotool search --name "$1"; }
 until_true() { # retries for up to 8 seconds
     for _ in $(seq 80); do
         "$@" >/dev/null 2>&1 && return 0
@@ -180,7 +182,7 @@ TOML
     check "something else is on the screen during the pause" until_true covered
     sleep 2
     kill "$red"
-    until_true sh -c '! xdotool search --name red.png'
+    until_true no_window red.png
     sleep 0.5
     send pause
     sleep 0.5
@@ -339,7 +341,7 @@ TOML
     next
     check "the editor saves with the effects" until_true size_is "$file" 220x120
     xdotool windowfocus "$editor" key alt+F4
-    until_true sh -c '! xdotool search --name Editor'
+    until_true no_window Editor
     send open "$file"
     until_true xdotool search --name Editor
     editor=$(xdotool search --name Editor | head -1)
@@ -347,7 +349,7 @@ TOML
     next
     check "a saved picture does not get them again" until_true size_is "$file" 220x120
     xdotool windowfocus "$editor" key alt+F4
-    until_true sh -c '! xdotool search --name Editor'
+    until_true no_window Editor
 
     # Stamps of one's own.
     convert -size 400x300 xc:white "$work/blank.png"
@@ -380,7 +382,7 @@ TOML
     look stamps-removed
     check "without the others" test -e "$HOME/.config/pickpic/stamps/seal.png"
     xdotool key Escape sleep 0.2 windowfocus "$editor" key alt+F4
-    until_true sh -c '! xdotool search --name Editor'
+    until_true no_window Editor
     send region
     until_true overlay_open
     xdotool key a sleep 0.2
@@ -558,7 +560,7 @@ PERL
     check "the code can be pinned" until_true xdotool search --name '^PickPic pin$'
     pin=$(xdotool search --name '^PickPic pin$' | tail -1)
     xdotool windowfocus "$pin" sleep 0.3 key Escape
-    until_true sh -c '! xdotool search --name "^PickPic pin$"'
+    until_true no_window '^PickPic pin$'
     head -c 3000 /dev/zero | tr '\0' 'x' | xclip -selection clipboard
     xdotool windowfocus "$main" mousemove 600 424 click 1 sleep 0.2 key ctrl+a sleep 0.1 key ctrl+v sleep 0.6
     look tools-code-too-long
@@ -629,7 +631,7 @@ PERL
     check "a region is captured again and again" until_true taken "$pictures/watch" 3
     first=$pictures/watch/$(ls -tr "$pictures/watch" | head -1)
     check "with the effects of the workflow" size_is "$first" 210x110
-    check "but without opening the editor" sh -c '! xdotool search --name Editor'
+    check "but without opening the editor" no_window Editor
     # While something else is chosen, the screen shows the selection.
     send region
     until_true overlay_open
@@ -685,7 +687,13 @@ if [ "$PICKPIC_E2E_PART" = servers ]; then
     keyring
     # Where it is started again when something asks for it.
     dbus-update-activation-environment HOME XDG_RUNTIME_DIR DISPLAY
-    . "$(dirname "$0")/servers.sh"
+    servers=others . "$(dirname "$0")/servers.sh"
+    # Those of the other parts go on.
+    end() { # end PROGRAM
+        for pid in $(pgrep "$1"); do
+            ! grep -qzxF "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS" "/proc/$pid/environ" || kill "$pid"
+        done
+    }
     home=/home/tester log=$HOME/.local/share/pickpic/pickpic.log
     cat >> "$settings" <<'TOML'
 [[workflows]]
@@ -826,7 +834,7 @@ TOML
     # Started anew, the keyring is locked. It has a window of its own to ask for its
     # password.
     unlocking() { xdotool search --onlyvisible --class gcr-prompter; }
-    pkill gnome-keyring
+    end gnome-keyring
     sleep 0.3
     start --hidden
     picture 70x48 locked.png
@@ -853,7 +861,7 @@ TOML
     sed -i "s|^fingerprint = \"SHA256:.*|fingerprint = \"$fingerprint\"|" "$settings"
 
     # Without a keyring, or if the user does not want to open it.
-    pkill gnome-keyring
+    end gnome-keyring
     sleep 0.3
     start --hidden
     password="correct horse"
@@ -868,8 +876,8 @@ TOML
     check "until the end it is not asked for" until_true cmp "$work/sixth.png" $home/shots/0/sixth.png
     stop
     # The one that was started by itself would stay locked.
-    pkill gcr-prompter
-    pkill gnome-keyring
+    end gcr-prompter
+    end gnome-keyring
     sleep 0.3
     keyring
 
@@ -953,10 +961,10 @@ fi
 if [ "$PICKPIC_E2E_PART" = uploads ]; then
     mkdir -p "$HOME/.local/share/keyrings"
     printf 'secret' | gnome-keyring-daemon --unlock --components=secrets > /dev/null 2>&1
-    . "$(dirname "$0")/servers.sh"
-    home=/home/tester log=$HOME/.local/share/pickpic/pickpic.log history=$HOME/.local/share/pickpic/history.jsonl
+    servers=slow . "$(dirname "$0")/servers.sh"
+    home=/home/watcher log=$HOME/.local/share/pickpic/pickpic.log history=$HOME/.local/share/pickpic/history.jsonl
     # Nothing has to be asked for the one that takes 1 MB per second.
-    printf 'correct horse' | secret-tool store --label=PickPic application pickpic server ftps://tester@127.0.0.1:2123
+    printf 'correct horse' | secret-tool store --label=PickPic application pickpic server ftps://watcher@127.0.0.1:2123
     cat >> "$settings" <<TOML
 [upload]
 destination = "Backup"
@@ -965,9 +973,9 @@ name = "Backup"
 protocol = "ftps"
 host = "127.0.0.1"
 port = 2123
-user = "tester"
+user = "watcher"
 folder = "backup"
-fingerprint = "$(openssl x509 -in /srv/cert.pem -noout -fingerprint -sha256 | cut -d= -f2)"
+fingerprint = "$(openssl x509 -in /srv/slow.pem -noout -fingerprint -sha256 | cut -d= -f2)"
 [[servers]]
 name = "Mute"
 protocol = "ftp"
@@ -976,12 +984,12 @@ port = 8098
 TOML
     # One takes everything, but needs a while to answer. The other never does.
     mkdir -p "$HOME/.config/pickpic/uploaders"
-    echo '{"Name": "Slow", "RequestURL": "http://127.0.0.1:8099/", "FileFormName": "file"}' > "$HOME/.config/pickpic/uploaders/slow.sxcu"
+    echo '{"Name": "Slow", "RequestURL": "http://127.0.0.1:8097/", "FileFormName": "file"}' > "$HOME/.config/pickpic/uploaders/slow.sxcu"
     echo '{"Name": "Silent", "RequestURL": "http://127.0.0.1:8098/", "FileFormName": "file"}' > "$HOME/.config/pickpic/uploaders/silent.sxcu"
     cat > "$work/server.pl" <<'PERL'
 use IO::Socket::INET;
 my $silent = IO::Socket::INET->new(LocalAddr => "127.0.0.1:8098", Listen => 5, ReuseAddr => 1) or die;
-my $server = IO::Socket::INET->new(LocalAddr => "127.0.0.1:8099", Listen => 5, ReuseAddr => 1) or die;
+my $server = IO::Socket::INET->new(LocalAddr => "127.0.0.1:8097", Listen => 5, ReuseAddr => 1) or die;
 while (my $client = $server->accept) {
     my $length = 0;
     while (<$client>) {
@@ -1055,7 +1063,7 @@ PERL
     sleep 1
     look two
     check "the small one arrives" until_true cmp "$work/short.mp4" $home/backup/short.mp4
-    check "its place is copied" until_true clipboard_is ftp://127.0.0.1:2123/home/tester/backup/short.mp4
+    check "its place is copied" until_true clipboard_is ftp://127.0.0.1:2123/home/watcher/backup/short.mp4
     check "the other goes on" until_true panel_has_rows 1
     sleep 0.3
     look one-left
@@ -1199,7 +1207,7 @@ TOML
     check "a window explains how to get the models" until_true window
     sleep 0.5
     look text-models
-    check "and nothing has to be selected" sh -c '! xdotool search --name "PickPic selection"'
+    check "and nothing has to be selected" no_window 'PickPic selection'
     xdotool windowfocus "$(window | tail -1)" key Escape
     ln -s "$PICKPIC_MODELS" "$work/models"
     send read-text
@@ -1232,7 +1240,7 @@ TOML
     one_line='選取區域時可以直接標註完成後照平常的設定存檔。 Error 404: Page not found OK'
     check "joined and changed text can be copied" until_true clipboard_is "$one_line"
     xdotool key Escape
-    check "Escape closes the window" until_true sh -c '! xdotool search --name "PickPic .*Text"'
+    check "Escape closes the window" until_true no_window 'PickPic .*Text'
 
     # After a capture, next to the usual steps.
     send workflow "Read it"
@@ -1245,7 +1253,7 @@ TOML
 
     # From the history. The picture there is the same.
     xdotool windowfocus "$(window | tail -1)" key Escape
-    until_true sh -c '! xdotool search --name "PickPic .*Text"'
+    until_true no_window 'PickPic .*Text'
     send show
     until_true xdotool search --name '^PickPic$'
     main=$(xdotool search --name '^PickPic$' | tail -1)
@@ -1257,7 +1265,7 @@ TOML
     check "and is copied" until_true copied
     # Effects must not get in the way.
     xdotool windowfocus "$(window | tail -1)" key Escape
-    until_true sh -c '! xdotool search --name "PickPic .*Text"'
+    until_true no_window 'PickPic .*Text'
     send workflow "Read before"
     until_true overlay_open
     around
@@ -1280,7 +1288,7 @@ TOML
     check "without the window, the text is only copied" until_true copied
     sleep 0.3
     look text-toast
-    check "and no window opens" sh -c '! xdotool search --name "PickPic .*Text"'
+    check "and no window opens" no_window 'PickPic .*Text'
     send quit
     finish
 fi
@@ -1503,7 +1511,7 @@ if [ "$PICKPIC_E2E_PART" = edit ]; then
     sleep 0.2
     check "the drawing can still be removed there" test "$(count "$file" '#E62828')" = 0
     xdotool windowfocus "$editor" key alt+F4
-    until_true sh -c '! xdotool search --name Editor'
+    until_true no_window Editor
 
     # A click on the desktop takes the whole screen, with the toolbar inside.
     send region
@@ -1700,7 +1708,7 @@ TOML
     xdotool windowfocus "$editor" sleep 0.5 key ctrl+s
     check "edited image is saved the way of the workflow" until_true size_is "$HOME/docs/doc-2.jpg" 200x100
     xdotool windowfocus "$editor" key alt+F4
-    until_true sh -c '! xdotool search --name Editor'
+    until_true no_window Editor
     send workflow Clip
     check "workflow starts by name" until_true overlay_open
     drag 300 300 499 419
@@ -1885,7 +1893,7 @@ echo "      heart: $heart, stamp: $face pixels"
 check "shape is in the file" test "${heart:-0}" -gt 1300
 check "stamp is in the file" test "${face:-0}" -gt 2000
 xdotool windowfocus "$editor" key alt+F4
-check "editor closes" until_true sh -c '! xdotool search --name Editor'
+check "editor closes" until_true no_window Editor
 sleep 0.3
 
 send record
