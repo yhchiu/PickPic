@@ -1,4 +1,4 @@
-//! Reading the text in pictures, with the models that come with the program.
+//! Reading the text in pictures, with models that may have to be added first.
 
 use crate::app::{Command, Proxy};
 use anyhow::{Context as _, Result};
@@ -9,8 +9,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use winit::window::WindowId;
 
-/// They lie beside the program, or where Debian keeps such files.
-fn models() -> Result<PathBuf> {
+/// They lie beside the program, or where Debian keeps such files. Without them, the
+/// error explains how to get them.
+pub fn models() -> Result<PathBuf> {
     let program = std::env::current_exe()?;
     let beside = program.parent().context("the program is in no folder")?;
     let folders = [
@@ -19,11 +20,28 @@ fn models() -> Result<PathBuf> {
         Some(beside.join("../share/pickpic/models")),
     ];
     let found = folders.into_iter().flatten().find(|folder| ocr::FILES.iter().all(|file| folder.join(file).is_file()));
-    found.with_context(|| {
-        let missing =
-            t("Reading text needs the folder “models” beside the program", "辨識文字需要程式旁的 models 資料夾");
-        format!("{missing}: {}", beside.join("models").display())
-    })
+    found.with_context(|| how_to_get_models(beside))
+}
+
+fn how_to_get_models(beside: &Path) -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    // Only the Debian package puts the program there.
+    if beside == Path::new("/usr/bin") {
+        return t(
+            "Reading text needs the package pickpic-ocr-models, which is not installed. Download {file} from where \
+             you got PickPic, then run: sudo apt install ./{file}",
+            "辨識文字需要套件 pickpic-ocr-models，目前還沒有安裝。請到下載 PickPic 的地方取得 {file}，\
+             再執行：sudo apt install ./{file}",
+        )
+        .replace("{file}", &format!("pickpic-ocr-models_{version}_all.deb"));
+    }
+    t(
+        "Reading text needs models that are not here yet. Download {file} from where you got PickPic, unpack it, \
+         and put the folder “models” into {folder}",
+        "辨識文字需要模型檔，目前還沒有。請到下載 PickPic 的地方取得 {file}，解壓縮後把 models 資料夾放進 {folder}",
+    )
+    .replace("{file}", &format!("pickpic-{version}-models.zip"))
+    .replace("{folder}", &beside.display().to_string())
 }
 
 /// Empty if there is none.
@@ -48,4 +66,19 @@ pub fn print(path: &Path) -> Result<()> {
     let picture = output::decode(&bytes).with_context(|| path.display().to_string())?;
     println!("{}", read(&picture, &Progress::default())?);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_models_are_explained_for_each_kind_of_package() {
+        let version = env!("CARGO_PKG_VERSION");
+        let debian = how_to_get_models(Path::new("/usr/bin"));
+        assert!(debian.contains(&format!("./pickpic-ocr-models_{version}_all.deb")), "{debian}");
+        let unpacked = how_to_get_models(Path::new("/opt/pickpic"));
+        assert!(unpacked.contains(&format!("pickpic-{version}-models.zip")), "{unpacked}");
+        assert!(unpacked.contains("/opt/pickpic"), "{unpacked}");
+    }
 }

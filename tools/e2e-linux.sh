@@ -242,11 +242,37 @@ TOML
     check "the text in a file is printed" reads "$work/words.png"
     nothing_in() { [ -z "$("$bin" read-text "$1")" ]; }
     check "a picture without text gives nothing" nothing_in "$work/root.png"
-    without_models() { PICKPIC_MODELS=/nowhere "$bin" read-text "$work/words.png" 2>&1 | grep -q 'folder “models”'; }
+    without_models() { PICKPIC_MODELS=/nowhere "$bin" read-text "$work/words.png" 2>&1 | grep -q 'Download pickpic-.*-models\.zip'; }
     check "missing models are explained" without_models
 
     convert "$work/root.png" "$work/words.png" -geometry +500+200 -composite "$work/page.png"
     display -window root "$work/page.png"
+
+    # Without the models: explained before anything is selected, even where the text
+    # would only be copied. Once they are there, the running program finds them.
+    window() { xdotool search --name 'PickPic .*Text'; }
+    echo $'[general]\nshow_text = false' > "$work/extra"
+    cat "$settings" "$work/extra" > "$work/lite.toml"
+    cp "$settings" "$work/full.toml"
+    cp "$work/lite.toml" "$settings"
+    PICKPIC_MODELS=$work/models "$bin" --hidden & app=$!
+    pids+=("$app")
+    until_true test -S "$XDG_RUNTIME_DIR/pickpic.sock"
+    sleep 0.5
+    send read-text
+    check "a window explains how to get the models" until_true window
+    sleep 0.5
+    look text-models
+    check "and nothing has to be selected" sh -c '! xdotool search --name "PickPic selection"'
+    xdotool windowfocus "$(window | tail -1)" key Escape
+    ln -s "$PICKPIC_MODELS" "$work/models"
+    send read-text
+    check "added models are found at once" until_true overlay_open
+    xdotool key Escape
+    send quit
+    gone() { ! kill -0 "$app"; }
+    until_true gone
+    cp "$work/full.toml" "$settings"
     size=$(identify -format '%w %h' "$work/words.png")
     around() { drag 498 198 $((502 + ${size% *})) $((202 + ${size#* })); }
     "$bin" --hidden & app=$!
@@ -256,7 +282,6 @@ TOML
     send read-text
     until_true overlay_open
     around
-    window() { xdotool search --name 'PickPic .*Text'; }
     check "the text opens in a window" until_true window
     copied() { [ "$(xclip -selection clipboard -o)" = "$(cat "$work/expected")" ]; }
     check "the text is copied" until_true copied
@@ -297,7 +322,6 @@ TOML
     check "nothing went wrong so far" sh -c 'kill -0 "$0" && ! grep "^ERROR.*pickpic" "$1"' \
         "$app" "$HOME/.local/share/pickpic/pickpic.log"
     send quit
-    gone() { ! kill -0 "$app"; }
     until_true gone
 
     sed -i 's/^show_text = .*/show_text = false/' "$settings"

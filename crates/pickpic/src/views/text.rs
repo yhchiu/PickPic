@@ -22,11 +22,17 @@ enum State {
         copied: Option<String>,
     },
     Failed(String),
+    /// Says what has to be done first.
+    Unavailable(String),
 }
 
 impl TextWindow {
     pub fn new(progress: Arc<Progress>) -> Self {
         Self { state: State::Reading, progress }
+    }
+
+    pub fn unavailable(reason: String) -> Self {
+        Self { state: State::Unavailable(reason), progress: Arc::default() }
     }
 
     pub fn show(&mut self, text: anyhow::Result<String>, copied: bool) {
@@ -103,6 +109,9 @@ impl View for TextWindow {
             }
             State::Failed(reason) => {
                 ui.colored_label(DANGER, reason.as_str());
+            }
+            State::Unavailable(reason) => {
+                ui.label(reason.as_str());
             }
         });
     }

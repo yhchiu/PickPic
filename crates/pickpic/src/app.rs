@@ -404,6 +404,10 @@ impl App {
                 action
             }
         };
+        // Better now than after a region was selected.
+        if let Some(Err(e)) = (action == Action::ReadText).then(reading::models) {
+            return self.explain_missing_models(target, &e);
+        }
         let mut delay = Duration::from_secs(self.active_settings().capture.delay_seconds as u64);
         if let Some(toast) = self.toast.take() {
             self.windows.remove(&toast);
@@ -832,6 +836,9 @@ impl App {
     }
 
     fn read_text(&mut self, target: &ActiveEventLoop, image: Arc<RgbaImage>, copy: bool) {
+        if let Err(e) = reading::models() {
+            return self.explain_missing_models(target, &e);
+        }
         let progress = Arc::new(Progress::default());
         let proxy = self.shared.proxy.clone();
         if !self.shared.settings.general.show_text {
@@ -839,11 +846,21 @@ impl App {
             // There is no other way to get it.
             return reading::start(image, progress, None, true, proxy);
         }
+        let window = self.open_text(target, TextWindow::new(progress.clone()));
+        reading::start(image, progress, window, copy, proxy);
+    }
+
+    fn open_text(&mut self, target: &ActiveEventLoop, view: TextWindow) -> Option<WindowId> {
         let title = format!("PickPic — {}", t("Text", "文字"));
         let size = LogicalSize::new(560.0, 380.0);
         let attributes = self.attributes(&title, Style::Normal).with_inner_size(size);
-        let window = self.open(target, attributes, Box::new(TextWindow::new(progress.clone())));
-        reading::start(image, progress, window, copy, proxy);
+        self.open(target, attributes, Box::new(view))
+    }
+
+    /// Always in a window: a notification would be gone before one has read it.
+    fn explain_missing_models(&mut self, target: &ActiveEventLoop, reason: &anyhow::Error) {
+        log::warn!("{reason:#}");
+        self.open_text(target, TextWindow::unavailable(format!("{reason:#}")));
     }
 
     fn text_read(&mut self, target: &ActiveEventLoop, window: Option<WindowId>, copy: bool, text: Result<String>) {
