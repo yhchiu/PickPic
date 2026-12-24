@@ -50,6 +50,7 @@ check() { # check DESCRIPTION COMMAND...
         echo "FAIL  $name"
         failures=$((failures + 1))
         look "failure-$failures"
+        [ -z "$shots" ] || cp "$log" "$shots/pickpic.log"
     fi
 }
 until_true() { # retries for up to 8 seconds
@@ -64,7 +65,7 @@ configure() { # configure FORMAT
     printf '[output]\nsubfolder = ""\nfile_name = "shot-%%i"\n[record]\nformat = "%s"\nfps = 10\n' "$1" \
         > "$HOME/.config/pickpic/settings.toml"
 }
-launch() { # launch [NAME=VALUE...]
+launch() { # launch [OPTION_OF_ENV...]
     env "$@" "$bin" --hidden >> "$log" 2>&1 & app=$! && pids+=($!)
     until_true sh -c "ls '$XDG_RUNTIME_DIR' /tmp | grep -q pickpic" && sleep 0.5
 }
@@ -97,10 +98,13 @@ if [ "$part" = gnome ]; then
             -m org.gnome.Shell.Screenshot.Screenshot true false "$(realpath "${shots:-$work}")/$1.png" > /dev/null
     }
     press() { mouse "key $1"; }
+    chord() { mouse "key Control_L+$1" "wait 0.3"; }
+    copy() { printf %s "$1" | xclip -selection clipboard -i > /dev/null 2>&1; }
+    copied() { xclip -selection clipboard -o; }
     # The area of a window, unless it is minimised or not there yet.
     area() {
         gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell -m org.gnome.Shell.Eval "
-            global.get_window_actors().map(a => a.meta_window).filter(w => w.title == '$1' && !w.minimized)
+            global.get_window_actors().map(a => a.meta_window).filter(w => [w.title, w.get_wm_class()].includes('$1') && !w.minimized)
                 .map(w => w.get_frame_rect()).filter(r => r.width).map(r => [r.x, r.y, r.width, r.height].join(' ')).join(' ')" |
             sed -n "s/^(true, '\"\(.*\)\"')\$/\1/p"
     }
@@ -110,6 +114,9 @@ else
         python3 "$here/sway-input.py" < "$work/input" & pids+=($!)
     look() { [ -z "$shots" ] || { mkdir -p "$shots" && grim "$shots/$1.png"; }; }
     press() { wtype -s 150 -k "$1" -s 150; }
+    chord() { wtype -s 150 -M ctrl -k "$1" -m ctrl -s 150; }
+    copy() { wl-copy "$1"; }
+    copied() { wl-paste -n; }
     area() {
         swaymsg -r -t get_tree | python3 -c '
 import json, sys
@@ -135,6 +142,21 @@ on_bar() { # on_bar X, the place of a button of the controls
 }
 below() { [ "$(area "$bar" | cut -d' ' -f2)" -ge "$1" ]; }
 start=268 discard=330
+# In the field for searching the history, with the main window at this place.
+copies_and_pastes() { # copies_and_pastes X Y
+    mouse "move $(($1 + 60)) $(($2 + 116))" "wait 0.2" click "wait 0.5"
+    mouse "move $(($1 + 330)) $(($2 + 76))" "wait 0.2" click "wait 0.3"
+    copy "pasted"
+    sleep 1.5
+    chord v
+    press d
+    sleep 0.6
+    look search
+    chord a
+    chord c
+    check "text can be pasted and copied" until_true pasted
+}
+pasted() { [ "$(copied)" = pastedd ]; }
 region() { # region LEFT TOP RIGHT BOTTOM, selects it once it can be selected
     until_true shown "$overlay" && sleep 0.4
     drag "$@" && mouse "wait 0.3" && sleep 1.1
@@ -159,7 +181,7 @@ if [ "$part" = region ]; then
     sleep 1
     check "nothing is recorded before the user starts it" sh -c '! ls "$0"/*.gif || [ ! -s "$(ls "$0"/*.gif)" ]' "$pictures"
     read -r x y <<< "$(on_bar 60)"
-    drag "$x" "$y" "$x" $((y + 250))
+    drag "$x" "$y" "$x" 580
     check "they can be moved out of the way" until_true below 500
     sleep 0.6
     began=$(date +%s%3N)
@@ -203,7 +225,7 @@ if [ "$part" = region ]; then
     sleep 1.5
     send record
     check "the same command starts and stops it" until_true recordings_are 2
-    check "it has the size of the region" size_is "$(newest)" 300x200
+    check "it has every pixel of a monitor that shows things larger" size_is "$(newest)" 599x399
     convert "$(newest)[0]" "$work/first.png"
     check "it shows the other monitor" near "$work/first.png" 20 20 20a040
 
@@ -224,8 +246,17 @@ if [ "$part" = region ]; then
     echo "Pictures"
     send fullscreen
     check "the whole desktop is captured" until_true sh -c 'ls "$0"/*.png' "$pictures"
-    check "it has both monitors" until_true size_is "$(newest)" 2280x800
-    check "their colours are right" near "$(newest)" 2000 500 20a040
+    # In the pixels of the second monitor, which has more of them.
+    check "it has both monitors" until_true size_is "$(newest)" 4560x1600
+    check "their colours are right" near "$(newest)" 4000 500 20a040
+    before=$(newest)
+    send region
+    check "all monitors are covered" until_true is_at "$overlay" "$(printf '1280 0 1000 700\n0 0 1280 800')"
+    sleep 0.4
+    drag 1380 100 1679 299
+    check "a region of the second monitor is captured" until_true sh -c '[ "$(ls -t "$0"/* | head -1)" != "$1" ]' "$pictures" "$before"
+    check "it has the right size" until_true size_is "$(newest)" 599x399
+    check "it is the right place" near "$(newest)" 300 200 20a040
 elif [ "$part" = whole ]; then
     configure mp4
     share "Monitor: HEADLESS-1"
@@ -296,12 +327,18 @@ elif [ "$part" = whole ]; then
     # At 545, 834: the mouse still measures by the former height.
     mouse "move 545 556" "wait 0.3" click
     check "it is forgotten on request" until_true test ! -e "$token"
+    swaymsg "output HEADLESS-1 mode --custom 1280x800@60Hz" > /dev/null
+    sleep 0.5
+    copies_and_pastes 0 0
 elif [ "$part" = gnome ]; then
-    dialog="Share Screen" share=612 cancel=50
-    answer() { # answer X, the place of a button at the top of the dialog
+    dialog=xdg-desktop-portal-gnome
+    answer() { # answer cancel|share, with the buttons at the top of the dialog
         until_true shown "$dialog" && sleep 1
-        read -r x y _ <<< "$(area "$dialog")"
-        mouse "move $((x + $1)) $((y + 23))" "wait 0.2" click
+        read -r x y w _ <<< "$(area "$dialog")"
+        # Before GNOME 45, the only monitor has to be chosen from a list, too.
+        [ "$1" = cancel ] || mouse "move $((x + w / 2 + 60)) $((y + 175))" "wait 0.2" click "wait 0.3"
+        [ "$1" = cancel ] && x=$((x + 50)) || x=$((x + w - 48))
+        mouse "move $x $((y + 23))" "wait 0.2" click
     }
     evaluate() { gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell -m org.gnome.Shell.Eval "$1" > /dev/null; }
     configure mp4
@@ -309,24 +346,35 @@ elif [ "$part" = gnome ]; then
     echo "Decline"
     send record
     check "the desktop asks what to share" opens "$dialog"
-    answer $cancel
+    answer cancel
     check "the question goes away" until_true hidden "$dialog"
     sleep 1
     check "nothing opens" hidden "$overlay"
     check "that is no error" sh -c '! grep -q "ERROR pickpic" "$0"' "$log"
 
+    echo "Capture a region"
+    send region
+    # Some versions ask once whether PickPic may do that.
+    until_true sh -c '[ -n "$1$2" ]' - "$(until_true shown "$overlay"; area "$overlay")" ""
+    check "the monitor is covered" until_true is_at "$overlay" "0 0 1280 800"
+    look capture
+    drag 400 300 799 499
+    check "the picture is saved" until_true sh -c 'ls "$0"/*.png' "$pictures"
+    check "it has the size of the region" until_true size_is "$(newest)" 400x200
+    check "the clipboard has it" until_true sh -c 'xclip -selection clipboard -o -t TARGETS | grep -qx image/png'
+
     echo "Record a region"
     send record
     until_true shown "$dialog" && sleep 1
     look dialog
-    answer $share
+    answer share
     check "the monitor can be selected from" opens "$overlay"
     check "it is covered" until_true is_at "$overlay" "0 0 1280 800"
     region 400 300 799 499
     check "the controls appear" shown "$bar"
     look waiting
     read -r x y <<< "$(on_bar 60)"
-    drag "$x" "$y" "$x" $((y + 250))
+    drag "$x" "$y" "$x" 580
     check "they can be moved out of the way" until_true below 500
     sleep 0.6
     mouse "move $(on_bar $start)" click
@@ -380,12 +428,21 @@ elif [ "$part" = gnome ]; then
     evaluate "global.get_window_actors().map(a => a.meta_window).filter(w => w.title == 'PickPic').forEach(w => w.maximize(3))"
     sleep 1
     look main
+    # Our mouse was stopped, too.
+    exec 7>&-
+    python3 "$here/gnome-input.py" < "$work/input" & pids+=($!)
+    exec 7> "$work/input"
+    sleep 1
+    read -r x y _ <<< "$(area PickPic)"
+    # Below its title bar.
+    copies_and_pastes "$x" $((y + 36))
 elif [ "$part" = none ]; then
     # Debian 10 has only an earlier version of the library.
     mkdir "$work/lib" && touch "$work/lib/libpipewire-0.3.so.0"
     configure mp4
     share "Monitor: HEADLESS-1"
-    launch LD_LIBRARY_PATH="$work/lib"
+    # Nor is there XWayland, which knows how the monitors are arranged.
+    launch -u DISPLAY LD_LIBRARY_PATH="$work/lib"
     send record
     check "it is explained what is missing" until_true grep -q "ERROR pickpic.*needs PipeWire 0.3" "$log"
     check "the desktop is not asked" test ! -e "$work/asked"
@@ -402,9 +459,8 @@ elif [ "$part" = none ]; then
 fi
 
 echo "The end"
-if [ "$part" != gnome ]; then
-    sed -i '/cannot show a notification/d' "$log"
-fi
+# Not every desktop here can do that.
+sed -i '/cannot show a notification/d' "$log"
 send quit
 check "the program ends" until_true sh -c "! kill -0 $app"
 wait "$app"

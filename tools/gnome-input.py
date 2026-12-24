@@ -2,7 +2,7 @@
 """Moves the mouse and presses keys in a GNOME desktop without a screen.
 
 Reads one command per line from its input: "move X Y", "down", "up", "click",
-"key NAME" with a name from Gdk, such as Return, and "wait SECONDS".
+"key NAME" with a name from Gdk, such as Return or Control_L+v, and "wait SECONDS".
 """
 import sys
 import time
@@ -37,14 +37,19 @@ def move(x, y):
     send("NotifyPointerMotionRelative", "dd", float(x) - WIDTH + 1, float(y) - HEIGHT + 1)
 
 
-def key(name):
-    for pressed in (True, False):
-        send("NotifyKeyboardKeysym", "ub", Gdk.keyval_from_name(name), pressed)
+def key(names):
+    values = [Gdk.keyval_from_name(name) for name in names.split("+")]
+    for value in values:
+        send("NotifyKeyboardKeysym", "ub", value, True)
+    for value in reversed(values):
+        send("NotifyKeyboardKeysym", "ub", value, False)
 
 
 send("Start")
-# There is no keyboard before the first key, which programs therefore miss.
+# There is no keyboard before the first key, which programs therefore miss, and no
+# mouse before it moves.
 key("Shift_L")
+move(640, 400)
 for line in sys.stdin:
     command, *rest = line.split()
     if command == "move":

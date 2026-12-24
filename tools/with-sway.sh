@@ -1,6 +1,7 @@
 #!/bin/bash
 # Runs a command in a Wayland desktop without a screen, inside the pickpic-sway
-# image: Sway with two monitors, PipeWire and the desktop portal.
+# image: Sway with two monitors, of which the second shows everything twice as large,
+# PipeWire and the desktop portal.
 #   [MONITORS=1] tools/with-sway.sh COMMAND...
 # The portal asks "$HOME/choose" what to share, which stands for its dialog: a script
 # that prints "Monitor: NAME" or "Window: ID", or nothing to decline.
@@ -13,7 +14,7 @@ fi
 mkdir -p "$HOME/.config"/{sway,xdg-desktop-portal,xdg-desktop-portal-wlr}
 cat > "$HOME/.config/sway/config" <<'CONF'
 output HEADLESS-1 mode --custom 1280x800@60Hz position 0 0 bg #2040c0 solid_color
-output HEADLESS-2 mode --custom 1000x700@60Hz position 1280 0 bg #20a040 solid_color
+output HEADLESS-2 mode --custom 2000x1400@60Hz position 1280 0 scale 2 bg #20a040 solid_color
 default_border none
 focus_follows_mouse no
 CONF
@@ -37,6 +38,9 @@ ready() { SWAYSOCK=$(ls "$XDG_RUNTIME_DIR"/sway-ipc.*.sock) && export SWAYSOCK &
 wait_for ready || { cat "$HOME/sway.log"; exit 1; }
 export WAYLAND_DISPLAY=$(basename "$(ls -d "$XDG_RUNTIME_DIR"/wayland-? | head -1)")
 unset WLR_BACKENDS WLR_RENDERER WLR_LIBINPUT_NO_DEVICES WLR_HEADLESS_OUTPUTS
+# That of XWayland, which it starts when it is needed.
+swaymsg "exec echo \$DISPLAY > '$HOME/display'" > /dev/null
+wait_for test -s "$HOME/display" && export DISPLAY=$(cat "$HOME/display")
 dbus-update-activation-environment --all
 pipewire > "$HOME/pipewire.log" 2>&1 & pids+=($!)
 wait_for test -S "$XDG_RUNTIME_DIR/pipewire-0"
