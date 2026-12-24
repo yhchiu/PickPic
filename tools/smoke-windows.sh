@@ -98,6 +98,9 @@ language = "traditional-chinese"
 [output]
 subfolder = ""
 file_name = "shot-%i"
+[auto_capture]
+interval_seconds = 1
+limit = 2
 [[programs]]
 name = "Copy"
 path = "cmd.exe"
@@ -281,6 +284,23 @@ sleep 0.5
 xdotool windowactivate --sync "$(text_window)" sleep 0.3 key Escape
 check "Escape closes the window" until_true sh -c 'test "$(xdotool search --name "^PickPic . " | wc -l)" = 1'
 xdotool windowclose "$words"
+
+check "the ruler starts" timeout 20 wine pickpic.exe ruler
+until_true xdotool search --name 'PickPic selection' >/dev/null
+sleep 1
+slow_drag 600 500 699 559
+xdotool sleep 0.4 key Return
+measured() { [ "$(xclip -selection clipboard -o | tr -d '\r')" = "100 × 60" ]; }
+check "the measured size is copied" until_true measured
+
+sha256=$(sha256sum pickpic.exe | cut -d' ' -f1)
+timeout 60 wine pickpic.exe checksum pickpic.exe 2>/dev/null | tr -d '\r' > "$work/sums"
+check "checksums are printed" grep -qx "SHA-256  $sha256" "$work/sums"
+
+before=$(ls Screenshots/*.png | wc -l)
+check "auto capture starts by its name" timeout 20 wine pickpic.exe auto-capture
+check "it ends after two pictures" until_true grep -q 'auto capture ended: 2 taken, 0 failed' data/pickpic.log
+check "both are there" test "$(ls Screenshots/*.png | wc -l)" = $((before + 2))
 
 # Nothing plays at first, when Windows has no sound to offer. Then a tone starts.
 check "recording starts by name" timeout 20 wine pickpic.exe workflow Film

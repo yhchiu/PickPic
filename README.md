@@ -11,6 +11,7 @@
 ![選取時直接標註](docs/images/annotate.png)
 ![編輯器](docs/images/editor.png)
 ![圖片效果](docs/images/effects.png)
+![小工具](docs/images/tools.png)
 
 ## 功能
 
@@ -25,7 +26,8 @@
 - **工作流程**：每個工作流程有自己的快速鍵，擷取後動作、圖片效果、存檔位置、檔名、格式、錄影與上傳目的地都能各自設定
 - **外部程式**：存檔後自動交給其他程式處理，例如壓縮或轉檔
 - **上傳**：Imgur，或匯入 ShareX 自訂上傳器（`.sxcu`）。預設不上傳，選定目的地後才會送出
-- **其他**：螢幕取色、QR Code 掃描、歷史紀錄、全域快速鍵、系統匣、檔名樣式（與 ShareX 相同的 `%y`、`%mo` 等代碼）
+- **小工具**：螢幕尺規、螢幕取色、掃描與產生 QR Code、檔案雜湊、定時自動擷取
+- **其他**：歷史紀錄、全域快速鍵、系統匣、檔名樣式（與 ShareX 相同的 `%y`、`%mo` 等代碼）
 - **圖片格式**：PNG、JPEG、WebP、BMP。JPEG 可設定品質、色彩細節（4:4:4／4:2:2／4:2:0）與漸進式；WebP 可選無損或有損並設定品質
 - 介面有繁體中文與英文、深色與淺色
 - 檔名、資料夾與歷史紀錄的時間預設跟隨系統時區，也可在「一般」頁指定時區（例如 `Asia/Taipei` 或 `UTC+8`）
@@ -36,24 +38,24 @@
 
 | 系統 | 完整版（約 35 MB） | lite 版（約 8～11 MB） |
 |---|---|---|
-| Windows | `pickpic-0.7.0-windows-x64.zip`、`…-x86.zip` | `pickpic-0.7.0-windows-x64-lite.zip`、`…-x86-lite.zip` |
-| Debian、Ubuntu | `pickpic_0.7.0_amd64.deb` 加上 `pickpic-ocr-models_0.7.0_all.deb` | 只裝 `pickpic_0.7.0_amd64.deb` |
-| 其他 Linux | `pickpic-0.7.0-linux-x86_64.tar.gz` | `pickpic-0.7.0-linux-x86_64-lite.tar.gz` |
+| Windows | `pickpic-0.8.0-windows-x64.zip`、`…-x86.zip` | `pickpic-0.8.0-windows-x64-lite.zip`、`…-x86-lite.zip` |
+| Debian、Ubuntu | `pickpic_0.8.0_amd64.deb` 加上 `pickpic-ocr-models_0.8.0_all.deb` | 只裝 `pickpic_0.8.0_amd64.deb` |
+| 其他 Linux | `pickpic-0.8.0-linux-x86_64.tar.gz` | `pickpic-0.8.0-linux-x86_64-lite.tar.gz` |
 
 **Windows**：解壓縮 zip 後執行 `pickpic.exe`。設定與圖片預設放在同一個資料夾；刪除其中名為 `portable` 的檔案，就會改放在使用者設定檔。
 
 **Debian、Ubuntu**
 
 ```sh
-sudo apt install ./pickpic_0.7.0_amd64.deb ./pickpic-ocr-models_0.7.0_all.deb
+sudo apt install ./pickpic_0.8.0_amd64.deb ./pickpic-ocr-models_0.8.0_all.deb
 ```
 
-從 0.6.0 升級時請兩個一起裝：0.6.0 的模型包在程式的套件裡，只升級程式就不能辨識文字了。從 0.6.1 升級時只裝程式即可，模型沒有改變。
+從 0.6.0 升級時請兩個一起裝：0.6.0 的模型包在程式的套件裡，只升級程式就不能辨識文字了。從 0.6.1 以後的版本升級時只裝程式即可，模型沒有改變。
 
 **之後才想補裝模型**
 
-- Windows 與 tar.gz：解壓縮 `pickpic-0.7.0-models.zip`，把裡面的 `models` 資料夾放到程式旁邊。
-- Debian、Ubuntu：安裝 `pickpic-ocr-models_0.7.0_all.deb`。
+- Windows 與 tar.gz：解壓縮 `pickpic-0.8.0-models.zip`，把裡面的 `models` 資料夾放到程式旁邊。
+- Debian、Ubuntu：安裝 `pickpic-ocr-models_0.8.0_all.deb`。
 
 不必重新啟動 PickPic。不想要了，刪除 `models` 資料夾或移除套件即可。
 
@@ -164,15 +166,35 @@ MP4 需要 ffmpeg：Debian 與 Ubuntu 請執行 `sudo apt install ffmpeg`；Wind
 - 黏在上下緣的標題列與懸浮按鈕只會出現一次。固定不動的側欄會重複出現，只框選中間的內容欄即可避開。
 - 圖片較慢載入的網頁，可調高「捲動間隔」。圖片高度上限約 65,000 像素。
 
-也可以從命令列操作。程式已在執行時，命令會交給它處理：
+### 小工具
+
+**螢幕尺規**在「擷取」頁，其餘在「小工具」頁。
+
+- **螢幕尺規**：拖曳就會顯示寬、高、對角線長度與角度，點一下則測量視窗。可拖曳邊框或用方向鍵微調，按 `Enter` 複製尺寸。
+- **產生 QR Code**：輸入文字時立即顯示，可以複製、存檔或釘選在螢幕上。
+- **檔案雜湊**：選檔案或拖進視窗，一次算出 CRC-32、MD5、SHA-1、SHA-256、SHA-512。把網站提供的值貼到「核對」，就會說明是否相符；也可以選另一個檔案來比較。
+
+**定時自動擷取**每隔 1 秒到 1 天擷取一次，可限制張數。內容可以是全螢幕、目前螢幕、作用中視窗、開始時選的區域，或某個工作流程。
+
+- 一定會存檔，並照設定套用圖片效果、執行外部程式與上傳。不會複製，也不會開視窗，以免打擾你正在做的事。
+- 從按鈕開始時，主視窗會縮到最小。要停止，可再執行一次「開始或停止自動擷取」（系統匣、快速鍵或 `pickpic auto-capture`），或回到「小工具」頁按「停止」。
+- 前一張還沒存好或傳完就跳過這一次；選取區域時會暫停。
+- 失敗時（例如斷線）只通知一次，之後照常繼續。目前的錯誤會顯示在「小工具」頁。
+- 錄影中可以同時自動擷取，但必須在錄影前開始。
+
+### 命令列
+
+程式已在執行時，命令會交給它處理：
 
 ```sh
 pickpic region                  # 還有 fullscreen monitor window last-region scrolling
-                                # record color-picker scan-qr read-text pin-region
+                                # record color-picker scan-qr read-text pin-region ruler
 pickpic workflow "文件截圖"      # 執行工作流程
 pickpic pause                   # 暫停或繼續錄影
+pickpic auto-capture            # 開始或停止定時自動擷取
 pickpic open 圖片.png            # 用編輯器開啟
 pickpic read-text 圖片.png       # 印出圖片裡的文字
+pickpic checksum 檔案            # 印出檔案的各種雜湊值
 pickpic capture -o 圖片.png      # 不開介面直接擷取，適合寫腳本
 pickpic capture -o 圖片.jpg --quality 80
 pickpic capture -o 圖片.png --effects "網站用"   # 套用這組圖片效果
@@ -209,7 +231,7 @@ tools/package.sh                # 產生 dist/ 下的安裝檔
 | 瀏覽器長頁面（Chromium、Firefox） | `docker run --rm --init --shm-size 512m -v "$PWD:/work" pickpic-browser tools/e2e-browser.sh target/linux/release/pickpic` |
 | Windows 測試（Wine 模擬 Windows 7） | `docker run --rm --init -v "$PWD:/work" pickpic-windows tools/smoke-windows.sh 執行檔` |
 | Windows 7 相容性 | `python3 tools/check_win7_imports.py 執行檔`（封裝時也會自動執行） |
-| `.deb` 在乾淨的 Debian 上安裝，有模型與沒有模型 | `tools/test-deb.sh dist/pickpic_0.7.0_amd64.deb dist/pickpic-ocr-models_0.7.0_all.deb debian:buster-slim`（後面再加舊版的 `.deb`，會一併測試升級） |
+| `.deb` 在乾淨的 Debian 上安裝，有模型與沒有模型 | `tools/test-deb.sh dist/pickpic_0.8.0_amd64.deb dist/pickpic-ocr-models_0.8.0_all.deb debian:buster-slim`（後面再加舊版的 `.deb`，會一併測試升級） |
 | zip 與 tar.gz，完整版、lite 版與補裝模型 | `tools/test-archives.sh` |
 
 程式分成三個套件：`pickpic-core`（與平台無關的邏輯）、`pickpic-platform`（作業系統介面）、`pickpic`（介面與程式本體）。設計決策記錄在 [docs/adr](docs/adr)。
