@@ -5,6 +5,7 @@ use crate::i18n::t;
 use crate::output::{Compression, Format};
 use crate::preset::Preset;
 use crate::program::Program;
+use crate::server::Server;
 use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -431,6 +432,7 @@ pub struct Settings {
     pub hotkeys: BTreeMap<Action, String>,
     pub effects: Vec<Preset>,
     pub programs: Vec<Program>,
+    pub servers: Vec<Server>,
     pub workflows: Vec<Workflow>,
 }
 
@@ -453,6 +455,7 @@ impl Default for Settings {
             hotkeys: hotkeys.into_iter().map(|(a, k)| (a, k.to_owned())).collect(),
             effects: Vec::new(),
             programs: Vec::new(),
+            servers: Vec::new(),
             workflows: Vec::new(),
         }
     }
@@ -575,6 +578,24 @@ impl Settings {
     pub fn remove_preset(&mut self, index: usize) {
         let removed = self.effects.remove(index);
         self.all_tasks().filter(|tasks| tasks.effects == removed.name).for_each(|tasks| tasks.effects.clear());
+    }
+
+    /// Everywhere a destination can be chosen, by name.
+    fn all_destinations(&mut self) -> impl Iterator<Item = &mut String> {
+        let own = self.workflows.iter_mut().filter_map(|w| w.destination.as_mut());
+        std::iter::once(&mut self.upload.destination).chain(own)
+    }
+
+    /// Keeps the choices of this server intact.
+    pub fn rename_server(&mut self, index: usize, name: String) {
+        let old = std::mem::replace(&mut self.servers[index].name, name.clone());
+        self.all_destinations().filter(|chosen| **chosen == old).for_each(|chosen| chosen.clone_from(&name));
+    }
+
+    pub fn remove_server(&mut self, index: usize) -> Server {
+        let removed = self.servers.remove(index);
+        self.all_destinations().filter(|chosen| **chosen == removed.name).for_each(String::clear);
+        removed
     }
 
     /// The first of "base 1", "base 2" and so on that is not taken.
@@ -791,6 +812,24 @@ mod tests {
         assert_eq!(names(&settings).unwrap(), ["z"]);
         settings.programs.clear();
         assert!(names(&settings).is_err());
+    }
+
+    #[test]
+    fn servers_can_be_renamed_and_removed() {
+        let server = |name: &str| Server { name: name.into(), bucket: "b".into(), ..Server::default() };
+        let mut settings = Settings { servers: vec![server("a"), server("b")], ..Settings::default() };
+        settings.upload.destination = "a".into();
+        let workflow = |to: &str| Workflow { destination: Some(to.into()), ..Workflow::default() };
+        settings.workflows = vec![workflow("b"), workflow("a"), Workflow::default()];
+        let dir = tempfile::tempdir().unwrap();
+        settings.save(&dir.path().join("s.toml")).unwrap();
+        assert_eq!(Settings::load(&dir.path().join("s.toml")), settings);
+
+        settings.rename_server(0, "z".into());
+        assert_eq!((settings.servers[0].name.as_str(), settings.upload.destination.as_str()), ("z", "z"));
+        settings.remove_server(1);
+        let chosen: Vec<_> = settings.workflows.iter().map(|w| w.destination.as_deref()).collect();
+        assert_eq!(chosen, [Some(""), Some("z"), None]);
     }
 
     #[test]

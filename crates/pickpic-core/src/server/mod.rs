@@ -1,0 +1,287 @@
+//! Servers of the user's own to upload to.
+
+mod s3;
+
+use crate::i18n::t;
+use crate::naming::{self, Context};
+use crate::upload::{is_http, Source, Uploaded};
+use anyhow::{ensure, Result};
+use serde::{Deserialize, Serialize};
+use std::fmt;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Protocol {
+    #[default]
+    S3,
+}
+
+impl Protocol {
+    pub const ALL: [Self; 1] = [Self::S3];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::S3 => t("S3 (Amazon and compatible)", "S3（Amazon 與相容服務）"),
+        }
+    }
+
+    /// Also the name in the settings.
+    fn id(self) -> &'static str {
+        match self {
+            Self::S3 => "s3",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Server {
+    pub name: String,
+    pub protocol: Protocol,
+    /// Of S3, the address of the service; empty for that of Amazon.
+    pub host: String,
+    /// Of S3, the ID of the access key.
+    pub user: String,
+    pub region: String,
+    pub bucket: String,
+    /// Names the bucket in the path instead of the host name.
+    pub path_style: bool,
+    /// Lets everybody read what is uploaded.
+    pub public: bool,
+    pub folder: String,
+    /// A pattern, like the name.
+    pub subfolder: String,
+    /// Empty to keep the name of the file.
+    pub file_name: String,
+    /// Where `folder` is found on the web, for links; empty if it is not.
+    pub address: String,
+}
+
+impl Default for Server {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            protocol: Protocol::default(),
+            host: String::new(),
+            user: String::new(),
+            region: String::new(),
+            bucket: String::new(),
+            path_style: true,
+            public: false,
+            folder: String::new(),
+            subfolder: String::new(),
+            file_name: String::new(),
+            address: String::new(),
+        }
+    }
+}
+
+/// What the user has to settle before an upload can succeed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Problem {
+    /// There is no password, or the server does not take it.
+    Password { refused: bool },
+}
+
+impl fmt::Display for Problem {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(match self {
+            Self::Password { refused: false } => t("the password is missing", "沒有密碼"),
+            Self::Password { refused: true } => t("the password was refused", "密碼不正確"),
+        })
+    }
+}
+
+impl std::error::Error for Problem {}
+
+/// Where one file goes.
+#[derive(Clone, Debug, PartialEq)]
+struct Place {
+    /// Whether the folders start at the root instead of where the server puts the user.
+    absolute: bool,
+    folders: Vec<String>,
+    name: String,
+}
+
+impl Place {
+    /// Without a slash in front.
+    fn path(&self) -> String {
+        self.folders.iter().chain([&self.name]).map(String::as_str).collect::<Vec<_>>().join("/")
+    }
+}
+
+/// A connection that is logged in.
+trait Remote {
+    /// Returns where the file can be found if there is no public address.
+    fn send(&mut self, place: &Place, source: &mut Source) -> Result<String>;
+    fn remove(&mut self, place: &Place) -> Result<()>;
+}
+
+/// The result of a test, if nothing kept it from uploading.
+pub struct Tested {
+    pub link: String,
+    /// Why the link does not lead to the file, if it is one that should.
+    pub unreachable: Option<String>,
+    /// Why the file could not be removed again.
+    pub left: Option<String>,
+}
+
+impl Server {
+    /// What a password belongs to. It says to which server it may be sent, so it
+    /// is never given to another one after a change of the settings.
+    pub fn password_id(&self) -> Option<String> {
+        Some(format!("{}://{}@{}", self.protocol.id(), self.user.trim(), self.host.trim()))
+    }
+
+    /// For lists: where it is.
+    pub fn summary(&self) -> String {
+        match self.protocol {
+            Protocol::S3 => format!("S3 · {}", self.bucket),
+        }
+    }
+
+    fn connect(&self, password: Option<&str>) -> Result<Box<dyn Remote>> {
+        ensure!(!self.user.trim().is_empty(), t("the user is missing", "沒有填寫使用者"));
+        let password = password.ok_or(Problem::Password { refused: false })?;
+        match self.protocol {
+            Protocol::S3 => Ok(Box::new(s3::S3::new(self, password)?)),
+        }
+    }
+
+    /// Blocks, like everything that follows.
+    pub fn log_in(&self, password: Option<&str>) -> Result<()> {
+        self.connect(password).map(drop)
+    }
+
+    pub fn upload(&self, password: Option<&str>, source: &mut Source, ctx: &Context) -> Result<Uploaded> {
+        let place = self.place(&source.name, ctx)?;
+        let found = self.connect(password)?.send(&place, source)?;
+        Ok(Uploaded { url: self.link(&place).unwrap_or(found), deletion_url: None })
+    }
+
+    /// Uploads a small file, looks whether the link leads to it, and removes it.
+    pub fn test(&self, password: Option<&str>, ctx: &Context) -> Result<Tested> {
+        let content = format!("PickPic {}\n", naming::random_chars(b"0123456789abcdef", 16));
+        let place = Place { name: "pickpic-test.txt".into(), ..self.place("pickpic-test.txt", ctx)? };
+        let mut remote = self.connect(password)?;
+        let found = remote.send(&place, &mut Source::from_bytes("", content.clone().into_bytes()))?;
+        let link = self.link(&place).unwrap_or(found);
+        let expected = !self.address.trim().is_empty() || self.public;
+        let unreachable = if expected { fetch(&link, &content).err().map(|e| format!("{e:#}")) } else { None };
+        let left = remote.remove(&place).err().map(|e| format!("{e:#}"));
+        Ok(Tested { link, unreachable, left })
+    }
+
+    /// An example of a link, for the settings.
+    pub fn example(&self, ctx: &Context) -> Option<String> {
+        self.link(&self.place("example.png", ctx).ok()?)
+    }
+
+    fn place(&self, name: &str, ctx: &Context) -> Result<Place> {
+        let parts = |path: &str| -> Vec<String> {
+            path.split(['/', '\\']).map(str::trim).filter(|p| !matches!(*p, "" | ".")).map(str::to_owned).collect()
+        };
+        let mut folders = parts(&self.folder);
+        let subfolders = parts(&self.subfolder).into_iter().filter(|part| part != "..");
+        folders.extend(subfolders.map(|part| naming::file_stem(&part, ctx)));
+        let name = match (self.file_name.trim(), name.rsplit_once('.')) {
+            ("", Some((stem, extension))) => format!("{}.{}", naming::sanitize(stem), naming::sanitize(extension)),
+            ("", None) => naming::sanitize(name),
+            (pattern, Some((_, extension))) => format!("{}.{extension}", naming::file_stem(pattern, ctx)),
+            (pattern, None) => naming::file_stem(pattern, ctx),
+        };
+        let place = Place { absolute: self.folder.trim().starts_with(['/', '\\']), folders, name };
+        // They would end a command of FTP and start another one.
+        let clean = !place.path().contains(char::is_control);
+        ensure!(clean, t("the folder contains control characters", "資料夾含有控制字元"));
+        Ok(place)
+    }
+
+    /// With the public address, which stands for `folder`.
+    fn link(&self, place: &Place) -> Option<String> {
+        let address = self.address.trim().trim_end_matches('/');
+        if address.is_empty() {
+            return None;
+        }
+        let address = if address.contains("://") { address.to_owned() } else { format!("https://{address}") };
+        let own = self.folder.split(['/', '\\']).filter(|part| !matches!(part.trim(), "" | ".")).count();
+        let rest = place.folders[own..].iter().chain([&place.name]);
+        Some(rest.fold(address, |link, part| link + "/" + &encode(part)))
+    }
+}
+
+/// Percent-encodes everything that has a meaning in an address, slashes included.
+fn encode(text: &str) -> String {
+    let mut out = String::new();
+    for b in text.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            _ => out += &format!("%{b:02X}"),
+        }
+    }
+    out
+}
+
+/// Fails unless the link leads to this text.
+fn fetch(link: &str, expected: &str) -> Result<()> {
+    ensure!(is_http(link), "{link}");
+    let mut reply = crate::upload::agent().get(link).call()?;
+    ensure!(reply.status().is_success(), "HTTP {}", reply.status().as_u16());
+    let text = reply.body_mut().with_config().limit(4096).lossy_utf8(true).read_to_string();
+    ensure!(text.is_ok_and(|text| text == expected), t("it leads to something else", "開啟後是別的內容"));
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::timezone::Zone;
+    use chrono::TimeZone;
+
+    pub(super) fn context() -> Context {
+        let time = chrono::FixedOffset::east_opt(8 * 3600).unwrap().with_ymd_and_hms(2026, 12, 24, 9, 5, 7).unwrap();
+        Context { time, counter: 12, ..Context::now(300, 200, Zone::System) }
+    }
+
+    fn place(server: &Server, name: &str) -> (String, Option<String>) {
+        let place = server.place(name, &context()).unwrap();
+        (place.path(), server.link(&place))
+    }
+
+    #[test]
+    fn files_go_to_the_folder_and_links_to_its_address() {
+        let mut server = Server { folder: "/var/www//shots/".into(), ..Server::default() };
+        assert_eq!(place(&server, "a b.png"), ("var/www/shots/a b.png".into(), None));
+        server.subfolder = "%y/../%mo".into();
+        server.address = "pictures.example/s/".into();
+        let link = "https://pictures.example/s/2026/12/a%20b%E5%9C%96.png";
+        assert_eq!(place(&server, "a b圖.png"), ("var/www/shots/2026/12/a b圖.png".into(), Some(link.into())));
+        server.file_name = "shot-%i".into();
+        server.address = "http://192.0.2.1:8080".into();
+        assert_eq!(place(&server, "x.tar.gz").1.unwrap(), "http://192.0.2.1:8080/2026/12/shot-12.gz");
+        assert!(server.place("a", &context()).unwrap().absolute);
+        server.folder = "a\nDELE b".into();
+        assert!(server.place("a", &context()).is_err());
+        // Neither can the name of a local file leave the folder.
+        server = Server::default();
+        assert_eq!(place(&server, "..\\a/b\r\n.png").0, ".._a_b__.png");
+        let long = "x".repeat(200) + ".png";
+        assert!(place(&server, &long).0.ends_with("x.png"));
+    }
+
+    #[test]
+    fn passwords_are_bound_to_the_server_and_not_to_its_name() {
+        let server = Server { host: "files.example".into(), user: "me".into(), name: "A".into(), ..Server::default() };
+        let renamed = Server { name: "B".into(), folder: "x".into(), ..server.clone() };
+        assert_eq!(server.password_id(), renamed.password_id());
+        let moved = Server { host: "evil.example".into(), ..server.clone() };
+        assert_ne!(server.password_id(), moved.password_id());
+    }
+
+    #[test]
+    fn a_missing_password_is_told_apart() {
+        let server = Server { user: "me".into(), bucket: "b".into(), ..Server::default() };
+        let error = server.log_in(None).unwrap_err().context("Upload failed");
+        assert_eq!(error.downcast_ref(), Some(&Problem::Password { refused: false }));
+    }
+}

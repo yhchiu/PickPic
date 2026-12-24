@@ -20,6 +20,7 @@ pub mod qr;
 pub mod record;
 pub mod scale;
 pub mod schedule;
+pub mod server;
 pub mod sound;
 pub mod stamps;
 pub mod stitch;
