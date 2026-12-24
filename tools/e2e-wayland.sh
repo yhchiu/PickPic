@@ -1,0 +1,415 @@
+#!/bin/bash
+# End-to-end test of captures and recordings under Wayland, with real mouse and
+# keyboard events. Runs inside the images of tools/docker/wayland.Dockerfile:
+#   tools/e2e-wayland.sh BINARY [SCREENSHOT_DIR]
+# In pickpic-sway, a script answers what to share. The parts run side by side, each in
+# a desktop of its own: "region" records parts of two monitors as GIF, "whole" a
+# monitor and windows as MP4, and "none" does without PipeWire. In pickpic-gnome,
+# "gnome" uses the real dialog.
+set -u
+here=$(realpath "$(dirname "$0")")
+if [ -z "${PICKPIC_E2E_PART:-}" ]; then
+    logs=$(mktemp -d)
+    trap 'rm -rf "$logs"' EXIT
+    desktop=sway parts="region whole none"
+    [ -x "$(command -v sway)" ] || desktop=gnome parts=gnome
+    status=0 jobs=()
+    for part in $parts; do
+        monitors=2 && [ "$part" = region ] || monitors=1
+        PICKPIC_E2E_PART=$part MONITORS=$monitors "$here/with-$desktop.sh" "$here/e2e-wayland.sh" "$@" > "$logs/$part" 2>&1 &
+        jobs+=($!)
+    done
+    for job in "${jobs[@]}"; do wait "$job" || status=1; done
+    for part in $parts; do
+        echo "--- $part"
+        # The rest is what the desktop has to say.
+        grep -E '^(ok|FAIL|      |passed|[0-9]+ failed)' "$logs/$part"
+        grep -qE '^passed' "$logs/$part" || { status=1 && tail -n 30 "$logs/$part"; }
+    done
+    exit $status
+fi
+part=$PICKPIC_E2E_PART
+bin=$(realpath "$1")
+shots=${2:+$2/$part}
+work=$(mktemp -d)
+log=$work/pickpic.log
+pictures=$HOME/Pictures/PickPic
+token=$HOME/.local/share/pickpic/shared-screen
+export PICKPIC_LOG=debug
+pids=()
+failures=0
+trap 'kill "${pids[@]}" 2>/dev/null; rm -rf "$work"' EXIT
+
+check() { # check DESCRIPTION COMMAND...
+    local name=$1
+    shift
+    if "$@" > /dev/null 2>&1; then
+        echo "ok    $name"
+    else
+        echo "FAIL  $name"
+        failures=$((failures + 1))
+        look "failure-$failures"
+    fi
+}
+until_true() { # retries for up to 8 seconds
+    for _ in $(seq 80); do
+        "$@" > /dev/null 2>&1 && return 0
+        sleep 0.1
+    done
+    return 1
+}
+configure() { # configure FORMAT
+    mkdir -p "$HOME/.config/pickpic" "$HOME/Pictures"
+    printf '[output]\nsubfolder = ""\nfile_name = "shot-%%i"\n[record]\nformat = "%s"\nfps = 10\n' "$1" \
+        > "$HOME/.config/pickpic/settings.toml"
+}
+launch() { # launch [NAME=VALUE...]
+    env "$@" "$bin" --hidden >> "$log" 2>&1 & app=$! && pids+=($!)
+    until_true sh -c "ls '$XDG_RUNTIME_DIR' /tmp | grep -q pickpic" && sleep 0.5
+}
+send() { timeout 5 "$bin" "$@" || echo "      no running instance took: $*"; }
+mouse() { printf '%s\n' "$@" >&7; }
+drag() { # drag X1 Y1 X2 Y2
+    mouse "move $1 $2" down "wait 0.1" "move $1 $(($2 + 8))" "wait 0.1"
+    mouse "move $((($1 + $3) / 2)) $((($2 + $4) / 2))" "wait 0.1" "move $3 $4" "wait 0.1" up
+}
+recordings() { grep -c 'recording ready' "$log"; }
+recordings_are() { [ "$(recordings)" = "$1" ]; }
+newest() { ls -t "$pictures"/* 2> /dev/null | head -1; }
+size_is() { [ "$(ffprobe -v error -select_streams v -show_entries stream=width,height -of csv=p=0:s=x "$1" | head -1)" = "$2" ]; }
+length() { ffprobe -v error -show_entries format=duration -of csv=p=0 "$1" | awk '{ printf "%d", $1 * 1000 }'; }
+frames() { ffprobe -v error -count_frames -select_streams v -show_entries stream=nb_read_frames -of csv=p=0 "$1"; }
+frame() { ffmpeg -v error -y -sseof "$2" -i "$1" -frames:v 1 "$3" || ffmpeg -v error -y -i "$1" -frames:v 1 "$3"; }
+near() { # near PICTURE X Y RRGGBB, give or take what videos lose
+    local r g b
+    read -r r g b <<< "$(convert "$1" -crop "1x1+$2+$3" -depth 8 rgb:- | od -An -tu1)"
+    [ -n "$b" ] && close "$r" "${4:0:2}" && close "$g" "${4:2:2}" && close "$b" "${4:4:2}"
+}
+close() { [ $(($1 - 0x$2)) -lt 14 ] && [ $((0x$2 - $1)) -lt 14 ]; }
+
+if [ "$part" = gnome ]; then
+    mkfifo "$work/input"
+    python3 "$here/gnome-input.py" < "$work/input" & pids+=($!)
+    look() {
+        [ -z "$shots" ] || mkdir -p "$shots"
+        gdbus call --session -d org.gnome.Shell.Screenshot -o /org/gnome/Shell/Screenshot \
+            -m org.gnome.Shell.Screenshot.Screenshot true false "$(realpath "${shots:-$work}")/$1.png" > /dev/null
+    }
+    press() { mouse "key $1"; }
+    # The area of a window, unless it is minimised or not there yet.
+    area() {
+        gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell -m org.gnome.Shell.Eval "
+            global.get_window_actors().map(a => a.meta_window).filter(w => w.title == '$1' && !w.minimized)
+                .map(w => w.get_frame_rect()).filter(r => r.width).map(r => [r.x, r.y, r.width, r.height].join(' ')).join(' ')" |
+            sed -n "s/^(true, '\"\(.*\)\"')\$/\1/p"
+    }
+else
+    mkfifo "$work/input"
+    DESKTOP=$([ "$MONITORS" = 2 ] && echo 2280x800 || echo 1280x800) \
+        python3 "$here/sway-input.py" < "$work/input" & pids+=($!)
+    look() { [ -z "$shots" ] || { mkdir -p "$shots" && grim "$shots/$1.png"; }; }
+    press() { wtype -s 150 -k "$1" -s 150; }
+    area() {
+        swaymsg -r -t get_tree | python3 -c '
+import json, sys
+def walk(node):
+    if node.get("name") == sys.argv[1] and node.get("pid"):
+        r = node["rect"]
+        print(r["x"], r["y"], r["width"], r["height"])
+    for child in node["nodes"] + node["floating_nodes"]:
+        walk(child)
+walk(json.load(sys.stdin))' "$1"
+    }
+    share() { printf '#!/bin/sh\necho asked >> %s/asked\n%s\n' "$work" "${1:+echo \"$1\"}" > "$HOME/choose"; }
+fi
+exec 7> "$work/input"
+opens() { until_true sh -c '[ -n "$1" ]' - "$(until_true shown "$1"; area "$1")"; }
+shown() { [ -n "$(area "$1")" ]; }
+hidden() { [ -z "$(area "$1")" ]; }
+is_at() { [ "$(area "$1")" = "$2" ]; }
+overlay="PickPic selection" bar="PickPic recorder"
+on_bar() { # on_bar X, the place of a button of the controls
+    read -r x y _ <<< "$(area "$bar")"
+    echo "$((x + $1)) $((y + 22))"
+}
+below() { [ "$(area "$bar" | cut -d' ' -f2)" -ge "$1" ]; }
+start=268 discard=330
+region() { # region LEFT TOP RIGHT BOTTOM, selects it once it can be selected
+    until_true shown "$overlay" && sleep 0.4
+    drag "$@" && mouse "wait 0.3" && sleep 1.1
+    look "region-$(recordings)"
+    press Return
+    until_true shown "$bar" && sleep 0.3
+}
+
+if [ "$part" = region ]; then
+    configure gif
+    share "Monitor: HEADLESS-1"
+    launch
+    echo "Record a region"
+    send record
+    check "the shared monitor can be selected from" opens "$overlay"
+    check "only that monitor is covered" is_at "$overlay" "0 0 1280 800"
+    region 400 300 799 499
+    check "the controls appear" shown "$bar"
+    read -r _ top _ <<< "$(area "$bar")"
+    check "they are in the way at first" test "$top" -gt 300 -a "$top" -lt 500
+    look waiting
+    sleep 1
+    check "nothing is recorded before the user starts it" sh -c '! ls "$0"/*.gif || [ ! -s "$(ls "$0"/*.gif)" ]' "$pictures"
+    read -r x y <<< "$(on_bar 60)"
+    drag "$x" "$y" "$x" $((y + 250))
+    check "they can be moved out of the way" until_true below 500
+    sleep 0.6
+    began=$(date +%s%3N)
+    mouse "move $(on_bar $start)" click "wait 0.9"
+    for x in 420 460 500 540 580 620 660 700 740 780; do mouse "move $x 400" "wait 0.1"; done
+    sleep 2.3
+    look recording
+    send pause
+    check "it can be paused" until_true grep -q "recording paused" "$log"
+    sleep 1
+    send pause
+    sleep 0.5
+    mouse "move $(on_bar $start)" click
+    check "the recording is saved" until_true recordings_are 1
+    ended=$(date +%s%3N)
+    check "the controls close" until_true hidden "$bar"
+    clip=$(newest) && [ -z "$shots" ] || cp "$clip" "$shots"
+    echo "      $(length "$clip") ms and $(frames "$clip") pictures, recorded in $((ended - began)) ms"
+    check "it has the size of the region" size_is "$clip" 400x200
+    check "it shows the pointer moving" test "$(frames "$clip")" -ge 6
+    check "it lasts without the pause" test "$(length "$clip")" -ge 1500 -a "$(length "$clip")" -le $((ended - began - 1000))
+    convert "$clip[0]" "$work/first.png"
+    check "the controls are not in it" near "$work/first.png" 200 100 2040c0
+
+    echo "Decline"
+    share ""
+    send record
+    check "the desktop is asked again" until_true sh -c '[ $(wc -l < "$0/asked") = 2 ]' "$work"
+    sleep 1.5
+    check "nothing opens" hidden "$overlay"
+    check "that is no error" sh -c '! grep -q "ERROR pickpic" "$0"' "$log"
+
+    echo "Record on the other monitor"
+    share "Monitor: HEADLESS-2"
+    send record
+    check "the selection opens there" until_true is_at "$overlay" "1280 0 1000 700"
+    region 1380 100 1679 299
+    check "the controls wait here, too" shown "$bar"
+    # The same command goes on.
+    send record
+    sleep 1.5
+    send record
+    check "the same command starts and stops it" until_true recordings_are 2
+    check "it has the size of the region" size_is "$(newest)" 300x200
+    convert "$(newest)[0]" "$work/first.png"
+    check "it shows the other monitor" near "$work/first.png" 20 20 20a040
+
+    echo "Discard"
+    send record
+    region 1380 100 1679 299
+    before=$(ls "$pictures" | wc -l)
+    mouse "move $(on_bar $discard)" click
+    check "the controls close" until_true hidden "$bar"
+    check "nothing is kept" until_true sh -c '[ $(ls "$0" | wc -l) -lt '"$before ]" "$pictures"
+    send record
+    region 1380 100 1679 299
+    send record
+    sleep 1
+    swaymsg "[title=\"$bar\"] kill" > /dev/null
+    check "closing the controls ends the recording" until_true recordings_are 3
+
+    echo "Pictures"
+    send fullscreen
+    check "the whole desktop is captured" until_true sh -c 'ls "$0"/*.png' "$pictures"
+    check "it has both monitors" until_true size_is "$(newest)" 2280x800
+    check "their colours are right" near "$(newest)" 2000 500 20a040
+elif [ "$part" = whole ]; then
+    configure mp4
+    share "Monitor: HEADLESS-1"
+    launch
+    echo "Record the whole monitor"
+    send record
+    until_true shown "$overlay" && sleep 0.4
+    mouse "move 900 600" click "wait 0.3"
+    press Return
+    until_true shown "$bar" && sleep 0.3
+    look waiting
+    mouse "move $(on_bar $start)" click
+    check "the recording starts" until_true grep -q "video recording started" "$log"
+    sleep 2
+    send record
+    check "it is saved" until_true recordings_are 1
+    clip=$(newest)
+    echo "      $(length "$clip") ms and $(frames "$clip") pictures"
+    check "it has the size of the monitor" size_is "$clip" 1280x800
+    check "it lasts as long" test "$(length "$clip")" -ge 1400 -a "$(length "$clip")" -le 3000
+    frame "$clip" -0.3 "$work/last.png"
+    check "it shows the monitor" near "$work/last.png" 60 60 2040c0
+
+    echo "Record a window"
+    foot -o resize-by-cells=no -o colors-dark.background=c03020 --title subject \
+        sh -c 'while :; do printf "%s\r" $(date +%N); sleep 0.1; done' 2> "$work/foot.log" & pids+=($!)
+    until_true shown subject
+    swaymsg '[title="^subject$"] floating enable, resize set 400 300, move position 100 100' > /dev/null
+    check "there is a window" until_true is_at subject "100 100 400 300"
+    id=$(swaymsg -r -t get_tree | grep -B200 '"name": "subject"' | cat - <(swaymsg -r -t get_tree | grep -A200 '"name": "subject"') |
+        sed -n 's/.*"foreign_toplevel_identifier": "\(.*\)".*/\1/p' | tail -1)
+    share "Window: $id"
+    send record
+    check "it starts without a selection" until_true sh -c '[ $(grep -c "video recording started" "$0") = 2 ]' "$log"
+    check "the controls appear" shown "$bar"
+    look window
+    sleep 1.2
+    swaymsg '[title="^subject$"] resize set 800 300' > /dev/null
+    sleep 1.5
+    send record
+    check "it is saved" until_true recordings_are 2
+    clip=$(newest) && [ -z "$shots" ] || cp "$clip" "$shots"
+    echo "      $(length "$clip") ms and $(frames "$clip") pictures"
+    check "it has the size the window had" size_is "$clip" 400x300
+    ffmpeg -v error -y -i "$clip" -frames:v 1 "$work/first.png"
+    frame "$clip" -0.3 "$work/last.png"
+    check "it shows the window" near "$work/first.png" 200 250 c03020
+    check "a larger window is made to fit" near "$work/last.png" 200 200 c03020
+    check "without being distorted" near "$work/last.png" 200 20 000000
+
+    echo "The window closes"
+    swaymsg '[title="^subject$"] resize set 400 300' > /dev/null
+    send record
+    until_true sh -c '[ $(grep -c "video recording started" "$0") = 3 ]' "$log"
+    sleep 1.2
+    swaymsg '[title="^subject$"] kill' > /dev/null
+    check "the recording is saved" until_true recordings_are 3
+    check "it has what was there before" test "$(length "$(newest)")" -ge 900
+    check "the controls close" until_true hidden "$bar"
+
+    echo "Forget the choice"
+    printf 'what a desktop that remembers it returned' > "$token"
+    swaymsg "output HEADLESS-1 mode --custom 1280x1200@60Hz" > /dev/null
+    send show
+    check "the main window opens" opens PickPic
+    sleep 1
+    look main
+    # At 545, 834: the mouse still measures by the former height.
+    mouse "move 545 556" "wait 0.3" click
+    check "it is forgotten on request" until_true test ! -e "$token"
+elif [ "$part" = gnome ]; then
+    dialog="Share Screen" share=612 cancel=50
+    answer() { # answer X, the place of a button at the top of the dialog
+        until_true shown "$dialog" && sleep 1
+        read -r x y _ <<< "$(area "$dialog")"
+        mouse "move $((x + $1)) $((y + 23))" "wait 0.2" click
+    }
+    evaluate() { gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell -m org.gnome.Shell.Eval "$1" > /dev/null; }
+    configure mp4
+    launch
+    echo "Decline"
+    send record
+    check "the desktop asks what to share" opens "$dialog"
+    answer $cancel
+    check "the question goes away" until_true hidden "$dialog"
+    sleep 1
+    check "nothing opens" hidden "$overlay"
+    check "that is no error" sh -c '! grep -q "ERROR pickpic" "$0"' "$log"
+
+    echo "Record a region"
+    send record
+    until_true shown "$dialog" && sleep 1
+    look dialog
+    answer $share
+    check "the monitor can be selected from" opens "$overlay"
+    check "it is covered" until_true is_at "$overlay" "0 0 1280 800"
+    region 400 300 799 499
+    check "the controls appear" shown "$bar"
+    look waiting
+    read -r x y <<< "$(on_bar 60)"
+    drag "$x" "$y" "$x" $((y + 250))
+    check "they can be moved out of the way" until_true below 500
+    sleep 0.6
+    mouse "move $(on_bar $start)" click
+    check "the recording starts" until_true grep -q "video recording started" "$log"
+    for x in 420 480 540 600 660 720 780; do mouse "move $x 400" "wait 0.1"; done
+    sleep 1.5
+    look recording
+    send record
+    check "it is saved" until_true recordings_are 1
+    clip=$(newest) && [ -z "$shots" ] || cp "$clip" "$shots"
+    echo "      $(length "$clip") ms and $(frames "$clip") pictures"
+    check "it has the size of the region" size_is "$clip" 400x200
+    check "it is as long as it took" test "$(length "$clip")" -ge 1500
+    check "the controls close" until_true hidden "$bar"
+
+    echo "Record everything"
+    check "the choice is remembered" test -s "$token"
+    check "only the user can read that" test "$(stat -c %a "$token")" = 600
+    send record
+    check "the desktop does not ask again" opens "$overlay"
+    check "it is still remembered" test -s "$token"
+    mouse "move 900 600" click "wait 0.4"
+    press Return
+    until_true shown "$bar" && sleep 0.5
+    look everything
+    read -r x y _ <<< "$(area "$bar")"
+    mouse "move $(on_bar $start)" click
+    check "the controls get out of the way" until_true hidden "$bar"
+    until_true sh -c '[ $(grep -c "video recording started" "$0") = 2 ]' "$log"
+    sleep 1.5
+    send record
+    check "it is saved" until_true recordings_are 2
+    clip=$(newest) && [ -z "$shots" ] || cp "$clip" "$shots"
+    check "it has the size of the monitor" size_is "$clip" 1280x800
+    ffmpeg -v error -y -i "$clip" -frames:v 1 "$work/first.png"
+    check "the controls are not in it" sh -c '! "$@"' - test "$(convert "$work/first.png" -crop "1x1+$((x + 8))+$((y + 8))" -format '%[fx:maxima<0.2]' info:)" = 1
+
+    echo "Stop sharing"
+    send record
+    region 400 300 799 499
+    send record
+    until_true sh -c '[ $(grep -c "video recording started" "$0") = 3 ]' "$log"
+    sleep 1.2
+    # The sign at the top that the screen is shared. Our mouse counts, too.
+    mouse "move 1184 16" "wait 0.2" click
+    check "stopping it in the desktop saves the recording" until_true recordings_are 3
+    check "it has what was there before" test "$(length "$(newest)")" -ge 900
+    check "the controls close" until_true hidden "$bar"
+    send show
+    check "the main window opens" opens PickPic
+    evaluate "global.get_window_actors().map(a => a.meta_window).filter(w => w.title == 'PickPic').forEach(w => w.maximize(3))"
+    sleep 1
+    look main
+elif [ "$part" = none ]; then
+    # Debian 10 has only an earlier version of the library.
+    mkdir "$work/lib" && touch "$work/lib/libpipewire-0.3.so.0"
+    configure mp4
+    share "Monitor: HEADLESS-1"
+    launch LD_LIBRARY_PATH="$work/lib"
+    send record
+    check "it is explained what is missing" until_true grep -q "ERROR pickpic.*needs PipeWire 0.3" "$log"
+    check "the desktop is not asked" test ! -e "$work/asked"
+    send region
+    check "single pictures work" opens "$overlay"
+    region 100 100 299 199
+    check "they are saved" until_true sh -c 'ls "$0"/*.png' "$pictures"
+    check "they have the right size" size_is "$(newest)" 200x100
+    send show
+    check "the main window opens" opens PickPic
+    sleep 0.5
+    look main
+    sed -i '/ERROR pickpic.*needs PipeWire/d' "$log"
+fi
+
+echo "The end"
+if [ "$part" != gnome ]; then
+    sed -i '/cannot show a notification/d' "$log"
+fi
+send quit
+check "the program ends" until_true sh -c "! kill -0 $app"
+check "nothing went wrong" sh -c '! grep -E "(ERROR|WARN ) pickpic|panicked" "$0"' "$log"
+if [ "$failures" -gt 0 ]; then
+    grep -vE 'registered hotkey|the stream' "$log" | tail -n 40 | sed 's/^/      /'
+    echo "$failures failed"
+    exit 1
+fi
+echo "passed"
