@@ -151,7 +151,8 @@ impl Main {
         let width = (ui.available_width() - gap * (columns - 1) as f32) / columns as f32;
         egui::Grid::new("actions").spacing(vec2(gap, gap)).show(ui, |ui| {
             for (i, action) in Action::starting().enumerate() {
-                let supported = supported(action, cx.shared.session);
+                let missing = cx.shared.supports(action).err();
+                let supported = missing.is_none();
                 let key = cx.shared.settings.hotkeys.get(&action).cloned().unwrap_or_default();
                 let sense = if supported { Sense::click() } else { Sense::hover() };
                 let (rect, response) = ui.allocate_exact_size(vec2(width, 92.0), sense);
@@ -170,8 +171,8 @@ impl Main {
                 let weak = ui.visuals().weak_text_color();
                 let at = rect.center_top() + vec2(0.0, 76.0);
                 ui.painter().text(at, egui::Align2::CENTER_CENTER, key, small, weak);
-                if !supported {
-                    response.on_hover_text(t("Not available under Wayland", "Wayland 下無法使用"));
+                if let Some(reason) = missing {
+                    response.on_hover_text(reason);
                 } else if response.on_hover_text(action.label()).clicked() {
                     cx.shared.send(Command::Run(Trigger::Action(action)));
                 }
@@ -197,7 +198,17 @@ impl Main {
             card(&mut ui[1], t("Options", "選項"), |ui| options::capture(ui, &mut settings.capture));
         });
         ui.add_space(8.0);
-        card(ui, t("Recording", "錄影"), |ui| options::record(ui, &mut settings.record));
+        card(ui, t("Recording", "錄影"), |ui| {
+            options::record(ui, &mut cx.shared.settings.record);
+            if cx.shared.remembers_choice() {
+                ui.horizontal(|ui| {
+                    ui.label(t("The desktop remembers what you share", "桌面已記住要分享的畫面"));
+                    if ui.button(t("Choose again next time", "下次重新選擇")).clicked() {
+                        cx.shared.forget_choice();
+                    }
+                });
+            }
+        });
     }
 
     fn history(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
@@ -378,7 +389,7 @@ impl Main {
                     ui.monospace(command);
                 });
             };
-            for action in Action::ALL.into_iter().filter(|action| supported(*action, shared.session)) {
+            for action in Action::ALL.into_iter().filter(|action| shared.supports(*action).is_ok()) {
                 line(ui, action.label(), format!("pickpic {}", action.id()));
             }
             for workflow in &shared.settings.workflows {
@@ -623,12 +634,6 @@ fn load_thumbnail(shared: &Shared, entry: &Entry) {
         };
         let _ = proxy.send_event(Command::Thumbnail(time, load()));
     });
-}
-
-/// Wayland keeps programs from looking at the windows of others.
-pub fn supported(action: Action, session: Session) -> bool {
-    session != Session::Wayland
-        || !matches!(action, Action::Scrolling | Action::Record | Action::Pause | Action::Window)
 }
 
 /// Fits on a tile.

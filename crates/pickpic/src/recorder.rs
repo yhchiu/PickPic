@@ -9,7 +9,7 @@ use pickpic_core::record::GifRecorder;
 use pickpic_core::sound::{level, SoundFormat, SoundTrack};
 use pickpic_core::stitch::{Frame, Motion, Step, Stitcher};
 use pickpic_core::{Rect, RgbaImage};
-use pickpic_platform::{Screen, Sound, SoundSource};
+use pickpic_platform::{Cast, Screen, Sound, SoundSource};
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -32,6 +32,8 @@ pub struct Control(Arc<Progress>);
 struct Progress {
     /// Otherwise it is a scrolling capture.
     recording: bool,
+    /// Until the user says so, nothing starts.
+    held: AtomicBool,
     state: AtomicU8,
     /// Seconds until the recording starts.
     countdown: AtomicU32,
@@ -96,6 +98,20 @@ impl Control {
         } else if self.0.recording {
             self.discard();
         }
+    }
+
+    /// The user first has to make room for the picture.
+    pub fn hold(&self) {
+        self.0.held.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether it is held.
+    pub fn waiting(&self) -> bool {
+        self.running() && self.0.held.load(Ordering::Relaxed)
+    }
+
+    pub fn go(&self) {
+        self.0.held.store(false, Ordering::Relaxed);
     }
 
     /// Gives the user time to get ready, unless they stop it.
@@ -171,17 +187,71 @@ pub struct Recording {
     pub failure: Option<String>,
 }
 
-/// Records until stopped; answers with [`Command::Recorded`].
-pub fn record(rect: Rect, options: Record, file: (File, PathBuf), control: Control, proxy: Proxy) {
+/// Where the pictures come from.
+enum Source {
+    Screen(Box<Screen>),
+    /// By the user, under Wayland.
+    Shared(Cast),
+}
+
+impl Source {
+    fn open(cast: Option<Cast>) -> Result<Self> {
+        Ok(match cast {
+            Some(cast) => Self::Shared(cast),
+            None => Self::Screen(Box::new(Screen::open()?)),
+        })
+    }
+
+    /// Whoever shares something decides on the pointer beforehand.
+    fn capture(&self, rect: Rect, pointer: bool) -> Result<RgbaImage> {
+        let cast = match self {
+            Self::Screen(screen) => return screen.capture(rect, pointer),
+            Self::Shared(cast) => cast,
+        };
+        let (w, h) = cast.size();
+        if !cast.is_window() || (w, h) == (rect.w, rect.h) {
+            return cast.capture(rect);
+        }
+        // The size of a video cannot change with that of the window.
+        Ok(pickpic_core::scale::fit(cast.capture(Rect::new(0, 0, w, h))?, rect.w, rect.h))
+    }
+
+    /// Waits for the user if they have to make room. A recording also ends when they
+    /// stop sharing the screen or close the window.
+    fn wait(&self, control: &Control) {
+        let waits = control.waiting();
+        while control.waiting() && self.lasts(control) {
+            std::thread::sleep(LOOK);
+        }
+        if waits && control.running() {
+            // The controls may still be on their way out.
+            std::thread::sleep(Duration::from_millis(400));
+        }
+    }
+
+    /// Ends the recording once there is nothing more to see. Returns whether there is.
+    fn lasts(&self, control: &Control) -> bool {
+        let ended = matches!(self, Self::Shared(cast) if cast.ended());
+        if ended && control.running() {
+            log::info!("the recording ends, as the screen is not shared any more");
+            control.stop();
+        }
+        !ended
+    }
+}
+
+/// Records until stopped; answers with [`Command::Recorded`]. Without a cast, it is the
+/// screen that is recorded.
+pub fn record(rect: Rect, options: Record, file: (File, PathBuf), control: Control, proxy: Proxy, cast: Option<Cast>) {
     std::thread::spawn(move || {
         let (file, path) = file;
-        let result = match options.format {
-            RecordFormat::Gif => record_gif(rect, &options, file, &control).map(|()| None),
+        let result = Source::open(cast).and_then(|source| match options.format {
+            RecordFormat::Gif => record_gif(&source, rect, &options, file, &control).map(|()| None),
             RecordFormat::Mp4 => {
                 drop(file);
-                record_mp4(rect, &options, &path, &control)
+                record_mp4(&source, rect, &options, &path, &control)
             }
-        };
+        });
         if result.is_err() {
             // Ends what still listens.
             control.discard();
@@ -194,19 +264,19 @@ pub fn record(rect: Rect, options: Record, file: (File, PathBuf), control: Contr
     });
 }
 
-fn record_gif(rect: Rect, options: &Record, file: File, control: &Control) -> Result<()> {
-    let screen = Screen::open()?;
+fn record_gif(source: &Source, rect: Rect, options: &Record, file: File, control: &Control) -> Result<()> {
     let mut recorder = GifRecorder::new(BufWriter::new(file), rect.w, rect.h)?;
     let tick = Duration::from_secs(1) / options.fps.max(1);
+    source.wait(control);
     control.count_down(options.countdown_seconds);
     control.begin();
-    while control.go_on(options) {
+    while source.lasts(control) && control.go_on(options) {
         if control.paused() {
             std::thread::sleep(LOOK);
             continue;
         }
         let (began, at) = (Instant::now(), control.elapsed());
-        let frame = screen.capture(rect, options.include_cursor)?;
+        let frame = source.capture(rect, options.include_cursor)?;
         recorder.push(frame, at.as_millis() as u64)?;
         // When encoding cannot keep up, frames are taken less often; their
         // timestamps keep the playback speed right.
@@ -272,17 +342,17 @@ fn start_ffmpeg(rect: Rect, options: &Record, path: &Path, last: bool) -> Result
 const FAST_START: &[&str] = &["-movflags", "+faststart"];
 
 /// Returns what is missing from the file, if anything is.
-fn record_mp4(rect: Rect, options: &Record, path: &Path, control: &Control) -> Result<Option<String>> {
+fn record_mp4(source: &Source, rect: Rect, options: &Record, path: &Path, control: &Control) -> Result<Option<String>> {
     ensure!(rect.w >= 2 && rect.h >= 2, "the region is too small for a video");
-    let screen = Screen::open()?;
     // Loading ffmpeg from a slow disk can take seconds. Do that before the
     // recording starts, or its beginning would be lost.
     ffmpeg_command(options).arg("-version").stdout(Stdio::null()).status().with_context(|| no_ffmpeg(options))?;
+    source.wait(control);
     let mut sounds = Vec::new();
-    for (source, wanted) in [(SoundSource::System, options.system_sound), (SoundSource::Microphone, options.microphone)]
+    for (sound, wanted) in [(SoundSource::System, options.system_sound), (SoundSource::Microphone, options.microphone)]
     {
         if wanted {
-            sounds.push(Listener::start(source, path, control)?);
+            sounds.push(Listener::start(sound, path, control)?);
         }
     }
     // Sound cannot be added while ffmpeg reads the pictures from its input, so
@@ -292,7 +362,7 @@ fn record_mp4(rect: Rect, options: &Record, path: &Path, control: &Control) -> R
     control.count_down(options.countdown_seconds);
     let mut ffmpeg = start_ffmpeg(rect, options, target, sounds.is_empty())?;
     let mut input = ffmpeg.stdin.take().context("no pipe to ffmpeg")?;
-    let fed = feed_video(&screen, rect, options, &mut input, control);
+    let fed = feed_video(source, rect, options, &mut input, control);
     drop(input);
     let output = ffmpeg.wait_with_output()?;
     if !output.status.success() {
@@ -428,19 +498,19 @@ fn listen(sound: Sound, source: SoundSource, file: Temporary, shown: &AtomicU8, 
     Ok(Heard { file, format, failure: sound.is_none().then(|| lost.to_owned()) })
 }
 
-fn feed_video(screen: &Screen, rect: Rect, options: &Record, input: &mut impl Write, control: &Control) -> Result<()> {
+fn feed_video(source: &Source, rect: Rect, options: &Record, input: &mut impl Write, control: &Control) -> Result<()> {
     // Larger than the pipe in all but tiny regions, so this returns once ffmpeg
     // is reading.
-    input.write_all(screen.capture(rect, options.include_cursor)?.as_raw())?;
+    input.write_all(source.capture(rect, options.include_cursor)?.as_raw())?;
     let mut written = 1u32;
     control.begin();
     log::debug!("video recording started");
-    while control.go_on(options) {
+    while source.lasts(control) && control.go_on(options) {
         if control.paused() {
             std::thread::sleep(LOOK);
             continue;
         }
-        let frame = screen.capture(rect, options.include_cursor)?;
+        let frame = source.capture(rect, options.include_cursor)?;
         // Repeat the frame as often as needed to stay in step with the clock.
         let due = (control.elapsed().as_secs_f64() * options.fps as f64) as u32 + 1;
         while written < due {
@@ -684,6 +754,21 @@ mod tests {
         waiting.join().unwrap();
         control.begin();
         assert!(control.discarded());
+    }
+
+    #[test]
+    fn a_held_recording_waits_for_the_user() {
+        let control = Control::new(true);
+        assert!(!control.waiting());
+        control.hold();
+        assert!(control.waiting() && control.preparing());
+        control.go();
+        assert!(!control.waiting() && control.preparing());
+        control.hold();
+        control.stop();
+        assert!(!control.waiting());
+        control.begin();
+        assert!(control.discarded(), "there is nothing to keep");
     }
 
     #[test]

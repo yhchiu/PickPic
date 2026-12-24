@@ -74,6 +74,21 @@ pub fn resize(image: RgbaImage, w: u32, h: u32) -> RgbaImage {
     out
 }
 
+/// The picture as large as it fits into this size, with black around it.
+pub fn fit(image: RgbaImage, w: u32, h: u32) -> RgbaImage {
+    let (old_w, old_h) = image.dimensions();
+    let ratio = (w as f64 / old_w.max(1) as f64).min(h as f64 / old_h.max(1) as f64);
+    let size = |old: u32, limit: u32| ((old as f64 * ratio).round() as u32).clamp(1, limit.max(1));
+    let image = resize(image, size(old_w, w), size(old_h, h));
+    if image.dimensions() == (w, h) {
+        return image;
+    }
+    let mut out = RgbaImage::from_pixel(w, h, crate::output::rgb(0, 0, 0));
+    let (x, y) = ((w - image.width()) / 2, (h - image.height()) / 2);
+    image::imageops::replace(&mut out, &image, x as i64, y as i64);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -101,6 +116,19 @@ mod tests {
                 ours.iter().zip(theirs.iter()).map(|(a, b)| a.abs_diff(*b) as f64).sum::<f64>() / ours.len() as f64;
             assert!(off <= 24 && mean < 0.8, "{w} × {h}: at most {off}, on average {mean}");
         }
+    }
+
+    #[test]
+    fn pictures_fit_without_being_distorted() {
+        let white = |w, h| RgbaImage::from_pixel(w, h, Rgba([255; 4]));
+        let same = fit(page(40, 30), 40, 30);
+        assert_eq!(same, page(40, 30));
+        let wide = fit(white(200, 50), 100, 100);
+        let lit = |image: &RgbaImage, x, y| image.get_pixel(x, y)[0] == 255;
+        assert_eq!(wide.dimensions(), (100, 100));
+        assert!(lit(&wide, 0, 38) && lit(&wide, 99, 61) && !lit(&wide, 50, 36) && !lit(&wide, 50, 63));
+        let small = fit(white(10, 20), 100, 100);
+        assert!(lit(&small, 26, 0) && lit(&small, 73, 99) && !lit(&small, 24, 50) && !lit(&small, 75, 50));
     }
 
     #[test]

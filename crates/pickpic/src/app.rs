@@ -1,6 +1,7 @@
 //! The event loop: owns all windows and turns commands into actions.
 
 pub mod auto;
+pub mod sharing;
 pub mod uploads;
 
 use crate::clipboard::Clipboard;
@@ -31,7 +32,7 @@ use pickpic_core::server::{Server, Tested};
 use pickpic_core::stamps::{self, Stamp};
 use pickpic_core::upload::{self, Uploaded, Uploader};
 use pickpic_core::{naming, Rect, RgbaImage};
-use pickpic_platform::{Desktop, Screen, Session};
+use pickpic_platform::{Cast, Desktop, Screen, Session};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -43,6 +44,7 @@ use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
+use winit::monitor::MonitorHandle;
 use winit::window::{Fullscreen, Window, WindowAttributes, WindowId, WindowLevel};
 
 pub type Proxy = EventLoopProxy<Command>;
@@ -62,6 +64,8 @@ pub enum Command {
     Captured(Action, Result<Box<Desktop>>),
     /// For the automatic captures with this number.
     AutoCaptured(u32, Result<Box<Desktop>>),
+    /// What the user lets us see, if anything.
+    Shared(Result<Option<Cast>>),
     Selected(Option<Choice>),
     RedrawOverlays(WindowId),
     FocusOverlay(WindowId),
@@ -148,6 +152,8 @@ pub struct Shared {
     pub clipboard: Clipboard,
     pub proxy: Proxy,
     pub session: Session,
+    /// Whether the desktop can share the screen, where programs may not simply look.
+    pub sharing: bool,
     pub tray: bool,
     pub auto: Option<Auto>,
     /// Uploads in progress, in the order in which they started.
@@ -218,6 +224,8 @@ pub struct App {
     /// What the next "saved" notification should say instead.
     remark: Option<&'static str>,
     selection: Option<Rc<RefCell<Selection>>>,
+    /// Shared by the user, who now selects a region of it.
+    cast: Option<Cast>,
     pending: Option<(Instant, Action)>,
     /// That of the capture in progress, of which there is one at a time.
     workflow: Option<Arc<Workflow>>,
@@ -241,6 +249,7 @@ pub struct App {
 
 impl App {
     pub fn new(settings: Settings, paths: Paths, proxy: Proxy, background: bool, start: Vec<Command>) -> Self {
+        let session = pickpic_platform::session();
         let shared = Shared {
             history: History::load(&paths.history_file()),
             uploaders: upload::list(&paths.uploaders_dir()),
@@ -248,7 +257,8 @@ impl App {
             stamps: Stamps::default(),
             hotkey_errors: BTreeMap::new(),
             clipboard: Clipboard::start(),
-            session: pickpic_platform::session(),
+            session,
+            sharing: session == Session::Wayland && Cast::check().is_ok(),
             tray: false,
             auto: None,
             transfers: Vec::new(),
@@ -270,6 +280,7 @@ impl App {
             job: None,
             remark: None,
             selection: None,
+            cast: None,
             pending: None,
             workflow: None,
             capturing: false,
@@ -372,6 +383,10 @@ impl App {
         }
         if self.toast == Some(id) {
             self.toast = None;
+        }
+        if let (true, Some(job)) = (self.job_windows.contains(&id), &self.job) {
+            // Nothing else might be left to end it with.
+            job.stop();
         }
         if self.panel.is_some_and(|(panel, _)| panel == id) {
             self.panel = None;
@@ -559,6 +574,8 @@ impl App {
             // The same hotkey that started a recording ends it.
             if pause {
                 job.toggle_pause();
+            } else if job.waiting() {
+                job.go();
             } else {
                 job.stop();
             }
@@ -571,6 +588,9 @@ impl App {
             return;
         }
         let Some(action) = self.adopt(target, trigger) else { return };
+        if let Err(reason) = self.shared.supports(action) {
+            return self.fail(target, reason);
+        }
         // Better now than after a region was selected.
         if let Some(Err(e)) = (action == Action::ReadText).then(reading::models) {
             return self.explain_missing_models(target, &e);
@@ -592,6 +612,9 @@ impl App {
     }
 
     fn begin(&mut self, _target: &ActiveEventLoop, action: Action) {
+        if action == Action::Record && self.shared.session == Session::Wayland {
+            return self.ask_to_share();
+        }
         self.capturing = true;
         let cursor = self.active_settings().capture.include_cursor && action != Action::ColorPicker;
         let proxy = self.shared.proxy.clone();
@@ -622,7 +645,7 @@ impl App {
             let tasks = self.active_settings().after_capture;
             return self.finish(target, Arc::new(image), meta, tasks);
         }
-        self.open_overlays(target, action, desktop);
+        self.open_overlays(target, action, desktop, None);
     }
 
     /// For the capture in progress, taken of this window.
@@ -637,7 +660,14 @@ impl App {
         }
     }
 
-    fn open_overlays(&mut self, target: &ActiveEventLoop, action: Action, desktop: Desktop) {
+    /// `output` is where the only monitor in the picture is, if that is known.
+    fn open_overlays(
+        &mut self,
+        target: &ActiveEventLoop,
+        action: Action,
+        desktop: Desktop,
+        output: Option<MonitorHandle>,
+    ) {
         let options = self.active_settings().capture;
         // Recording and scrolling start at once, so allow adjusting first. The
         // ruler is there to be adjusted.
@@ -657,7 +687,8 @@ impl App {
             let rect = monitors[index];
             let mut attributes = self.attributes("PickPic selection", Style::Popup);
             if self.shared.session == Session::Wayland {
-                attributes = attributes.with_fullscreen(Some(Fullscreen::Borderless(outputs.get(rank).cloned())));
+                let output = output.clone().or_else(|| outputs.get(rank).cloned());
+                attributes = attributes.with_fullscreen(Some(Fullscreen::Borderless(output)));
             } else {
                 attributes = attributes
                     .with_position(PhysicalPosition::new(rect.x, rect.y))
@@ -700,13 +731,15 @@ impl App {
         if let (Some(screen), Some(focus)) = (&self.screen, self.previous_focus.take()) {
             screen.restore_focus(focus);
         }
+        // Unless it is used now, it is not shared any longer.
+        let cast = self.cast.take();
         let Some(selection) = self.selection.take() else { return };
         let mut selection = selection.borrow_mut();
         let Some(Choice { regions, tasks }) = choice else { return self.restore_main(target) };
         let Some(&rect) = regions.first() else { return self.restore_main(target) };
         let purpose = selection.purpose;
         if matches!(purpose, Action::Record | Action::Scrolling) {
-            let started = self.start_job(target, purpose, rect);
+            let started = self.start_job(target, purpose, rect, cast);
             if let Err(e) = started {
                 self.restore_main(target);
                 self.fail(target, format!("{e:#}"));
@@ -775,10 +808,17 @@ impl App {
         }
     }
 
-    fn start_job(&mut self, target: &ActiveEventLoop, purpose: Action, rect: Rect) -> Result<()> {
+    fn start_job(&mut self, target: &ActiveEventLoop, purpose: Action, rect: Rect, cast: Option<Cast>) -> Result<()> {
         let recording = purpose == Action::Record;
         let control = Control::new(recording);
         let proxy = self.shared.proxy.clone();
+        if let Some(cast) = cast {
+            let file = self.create_recording(rect)?;
+            self.open_controls(target, &cast, rect, &control);
+            recorder::record(rect, self.active_settings().record, file, control.clone(), proxy, Some(cast));
+            self.job = Some(control);
+            return Ok(());
+        }
         // Open the windows first so they are not part of the first frame.
         let scale = target.primary_monitor().map_or(1.0, |m| m.scale_factor());
         let size: PhysicalSize<u32> = LogicalSize::new(Bar::SIZE.0, Bar::SIZE.1).to_physical(scale);
@@ -822,7 +862,7 @@ impl App {
                     return Err(e);
                 }
             };
-            recorder::record(rect, self.active_settings().record, file, control.clone(), proxy);
+            recorder::record(rect, self.active_settings().record, file, control.clone(), proxy, None);
         } else {
             if let Some(hotkeys) = &mut self.hotkeys {
                 hotkeys.watch_escape(true);
@@ -1264,6 +1304,19 @@ impl App {
                         self.restore_main(target);
                         self.fail(target, format!("{e:#}"));
                     }
+                }
+            }
+            Command::Shared(result) => {
+                self.capturing = false;
+                let result = match result {
+                    Ok(Some(cast)) => self.record_shared(target, cast),
+                    // The user would rather not.
+                    Ok(None) => return self.restore_main(target),
+                    Err(e) => Err(e),
+                };
+                if let Err(e) = result {
+                    self.restore_main(target);
+                    self.fail(target, format!("{e:#}"));
                 }
             }
             Command::AutoCaptured(run, desktop) => self.auto_captured(target, run, desktop),

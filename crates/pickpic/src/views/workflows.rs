@@ -1,6 +1,5 @@
 //! The page that defines workflows, and the buttons that start them.
 
-use super::main::supported;
 use super::{card, heading, name_field, options, remove_button};
 use crate::app::{Command, Shared};
 use crate::gui::DANGER;
@@ -29,10 +28,11 @@ pub fn buttons(ui: &mut egui::Ui, shared: &Shared) {
 
 fn run_button(ui: &mut egui::Ui, shared: &Shared, workflow: &Workflow, label: &str) {
     let button = egui::Button::new(label);
-    let response = ui.add_enabled(supported(workflow.action, shared.session), button);
+    let missing = shared.supports(workflow.action).err();
+    let response = ui.add_enabled(missing.is_none(), button);
     let hint = format!("{}  {}", workflow.action.label(), workflow.hotkey);
     let response = response.on_hover_text(hint.trim_end());
-    if response.on_disabled_hover_text(t("Not available under Wayland", "Wayland 下無法使用")).clicked() {
+    if response.on_disabled_hover_text(missing.unwrap_or_default()).clicked() {
         shared.send(Command::Run(Trigger::Workflow(workflow.name.clone())));
     }
 }

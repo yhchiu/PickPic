@@ -1,6 +1,5 @@
 //! The page with small tools: auto capture, making QR codes and checking files.
 
-use super::main::supported;
 use super::{bar, card, fit, heading, FULL};
 use crate::app::auto::spoken;
 use crate::app::{Command, Proxy, Shared};
@@ -62,6 +61,7 @@ fn auto_capture(ui: &mut egui::Ui, shared: &mut Shared) {
         }
         return ui.ctx().request_repaint_after(Duration::from_millis(500));
     }
+    let able: Vec<Action> = Action::ALL.into_iter().filter(|action| shared.supports(*action).is_ok()).collect();
     let Settings { auto_capture: auto, workflows, .. } = &mut shared.settings;
     let label = |action: Action| match action {
         Action::Region => t("Region, chosen at the start", "區域，開始時選取"),
@@ -73,9 +73,8 @@ fn auto_capture(ui: &mut egui::Ui, shared: &mut Shared) {
         egui::ComboBox::from_id_salt("what").width(210.0).selected_text(chosen).show_ui(ui, |ui| {
             for action in Action::ALL.into_iter().filter(|a| a.repeats() && *a != Action::LastRegion) {
                 let selected = auto.workflow.is_empty() && auto.action == action;
-                let able = supported(action, shared.session);
                 let entry = egui::Button::selectable(selected, label(action));
-                if ui.add_enabled(able, entry).clicked() {
+                if ui.add_enabled(able.contains(&action), entry).clicked() {
                     (auto.action, auto.workflow) = (action, String::new());
                 }
             }

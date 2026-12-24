@@ -681,6 +681,11 @@ impl Paths {
         self.data.join("history.jsonl")
     }
 
+    /// What the desktop gave us to share the same screen again without asking.
+    pub fn share_file(&self) -> PathBuf {
+        self.data.join("shared-screen")
+    }
+
     /// Directory for a capture taken now, following the subfolder pattern.
     pub fn output_dir(&self, output: &Output, ctx: &crate::naming::Context) -> PathBuf {
         let root = output.directory.clone().unwrap_or_else(|| self.pictures.clone());

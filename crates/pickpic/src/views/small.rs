@@ -139,11 +139,24 @@ impl View for Pin {
     }
 }
 
+/// Where the user can put controls that the program cannot place itself.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Room {
+    /// They are not recorded in any case.
+    Anywhere,
+    /// Next to what is recorded.
+    Beside,
+    /// Everything is recorded, so they have to go away.
+    Nowhere,
+}
+
 /// Controls shown while a recording or scrolling capture runs.
 pub struct Bar {
     control: Control,
     /// Seconds after which a recording ends; 0 if it does not.
     limit: u32,
+    /// Unless they are where they belong.
+    room: Option<Room>,
 }
 
 fn minutes(seconds: u64) -> String {
@@ -154,7 +167,11 @@ impl Bar {
     pub const SIZE: (f64, f64) = (380.0, 44.0);
 
     pub fn new(control: Control, limit: u32) -> Self {
-        Self { control, limit }
+        Self { control, limit, room: None }
+    }
+
+    pub fn movable(self, room: Room) -> Self {
+        Self { room: Some(room), ..self }
     }
 }
 
@@ -163,9 +180,24 @@ impl View for Bar {
         self
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _cx: &mut Cx) {
+    fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let area = ui.ctx().content_rect();
         ui.painter().rect_filled(area, 0.0, ui.visuals().window_fill);
+        let waiting = self.control.waiting();
+        if self.room.is_some() {
+            // The text would be selected instead.
+            ui.style_mut().interaction.selectable_labels = false;
+            // Not from the first moment on: the desktop would take over, and the buttons
+            // would never be clicked.
+            let response = ui.interact(area, ui.scope_id().with("bar"), Sense::click_and_drag());
+            if response.drag_started_by(PointerButton::Primary) {
+                let _ = cx.window.drag_window();
+            }
+        }
+        if !waiting && self.control.running() && self.room == Some(Room::Nowhere) {
+            self.room = Some(Room::Anywhere);
+            cx.window.set_minimized(true);
+        }
         ui.painter().rect_stroke(area, 0.0, ui.visuals().window_stroke, StrokeKind::Inside);
         ui.scope_builder(egui::UiBuilder::new().max_rect(area.shrink2(vec2(12.0, 8.0))), |ui| {
             ui.horizontal_centered(|ui| {
@@ -186,6 +218,11 @@ impl View for Bar {
                     // Finishing a video can take a while; the timer standing still
                     // without a word would look like a hang.
                     ui.label(t("Saving…", "正在儲存…"));
+                } else if waiting {
+                    ui.label(match self.room {
+                        Some(Room::Nowhere) => t("Hides once you start", "開始後會自動縮小"),
+                        _ => t("Drag this out of the picture", "請先拖到錄影範圍外"),
+                    });
                 } else if self.control.countdown() > 0 {
                     ui.label(format!("{} {}", t("Starts in", "即將開始："), self.control.countdown()));
                 } else if self.control.preparing() {
@@ -221,7 +258,11 @@ impl View for Bar {
                         self.control.discard();
                     }
                     let finish = if recording { t("Stop", "停止") } else { t("Finish", "完成") };
-                    if running && ui.button(finish).clicked() {
+                    if waiting {
+                        if ui.button(t("Start", "開始")).clicked() {
+                            self.control.go();
+                        }
+                    } else if running && ui.button(finish).clicked() {
                         self.control.stop();
                     }
                     let pause = if paused { t("Resume", "繼續") } else { t("Pause", "暫停") };
