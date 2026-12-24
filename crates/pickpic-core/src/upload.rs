@@ -6,6 +6,7 @@
 use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -40,6 +41,39 @@ pub struct Uploader {
 pub struct Uploaded {
     pub url: String,
     pub deletion_url: Option<String>,
+}
+
+/// What is to be sent. It is read while it is sent, as recordings can be large.
+pub struct Source {
+    pub name: String,
+    pub size: u64,
+    data: Box<dyn Data>,
+}
+
+trait Data: Read + Seek + Send {}
+impl<T: Read + Seek + Send> Data for T {}
+
+impl Source {
+    pub fn open(path: &Path) -> Result<Self> {
+        let name = path.file_name().context("not a file")?.to_string_lossy().into_owned();
+        let open = || {
+            let file = std::fs::File::open(path)?;
+            let size = file.metadata()?.len();
+            std::io::Result::Ok((file, size))
+        };
+        let (file, size) = open().with_context(|| format!("cannot read {}", path.display()))?;
+        Ok(Self { name, size, data: Box::new(file) })
+    }
+
+    pub fn from_bytes(name: impl Into<String>, bytes: Vec<u8>) -> Self {
+        Self { name: name.into(), size: bytes.len() as u64, data: Box::new(Cursor::new(bytes)) }
+    }
+
+    /// From the beginning, and no more than `size`, even if the file has grown.
+    pub(crate) fn reader(&mut self) -> std::io::Result<impl Read + '_> {
+        self.data.seek(SeekFrom::Start(0))?;
+        Ok((&mut self.data).take(self.size))
+    }
 }
 
 struct Response {
@@ -117,7 +151,8 @@ impl Uploader {
     }
 
     /// Sends the file and extracts the links from the reply. Blocks.
-    pub fn upload(&self, file_name: &str, bytes: &[u8]) -> Result<Uploaded> {
+    pub fn upload(&self, source: &mut Source) -> Result<Uploaded> {
+        let file_name = &source.name.clone();
         let env = Env { file_name, response: None };
         let mut url = expand(&self.request_url, &env)?;
         let parameters = self.pairs(&self.parameters, &env)?;
@@ -125,7 +160,7 @@ impl Uploader {
             url.push(if url.contains('?') { '&' } else { '?' });
             url.push_str(&form_encode(&parameters));
         }
-        let (content_type, body) = self.body(file_name, bytes, &env)?;
+        let body = self.body(file_name, &env)?;
 
         let method = if self.request_method.is_empty() { "POST" } else { &self.request_method };
         let mut request = ureq::http::Request::builder()
@@ -134,27 +169,23 @@ impl Uploader {
             .header("User-Agent", "PickPic");
         let headers = self.pairs(&self.headers, &env)?;
         let has_type = headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-type"));
-        if let Some(content_type) = content_type.filter(|_| !has_type) {
+        if let Some(content_type) = body.content_type.filter(|_| !has_type) {
             request = request.header("Content-Type", content_type);
         }
         for (name, value) in &headers {
             request = request.header(name, value);
         }
 
-        // Deprecated for lacking post-quantum algorithms, but the alternative does
-        // not run on Windows 7.
-        #[allow(deprecated)]
-        let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
-        let tls = ureq::tls::TlsConfig::builder().unversioned_rustls_crypto_provider(provider).build();
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .tls_config(tls)
-            .http_status_as_error(false)
-            .allow_non_standard_methods(true)
-            .timeout_connect(Some(Duration::from_secs(20)))
-            .timeout_global(Some(Duration::from_secs(300)))
-            .build()
-            .into();
-        let mut reply = agent.run(request.body(body)?).map_err(|e| anyhow!("{}: {e}", host_of(&url)))?;
+        let reply = if body.with_file {
+            let size = (body.before.len() + body.after.len()) as u64 + source.size;
+            let mut content = body.before.as_slice().chain(source.reader()?).chain(body.after.as_slice());
+            // Without its length it would be sent in chunks, which some servers refuse.
+            let request = request.header("Content-Length", size);
+            agent().run(request.body(ureq::SendBody::from_reader(&mut content))?)
+        } else {
+            agent().run(request.body(body.before)?)
+        };
+        let mut reply = reply.map_err(|e| anyhow!("{}: {e}", host_of(&url)))?;
         let final_url = {
             use ureq::ResponseExt;
             reply.get_uri().to_string()
@@ -201,14 +232,15 @@ impl Uploader {
             .collect()
     }
 
-    fn body(&self, file_name: &str, bytes: &[u8], env: &Env) -> Result<(Option<String>, Vec<u8>)> {
+    fn body(&self, file_name: &str, env: &Env) -> Result<Body> {
         let mime = crate::output::mime_of(Path::new(file_name));
+        let text = |kind: &str, text: String| Body::text(Some(kind.to_owned()), text);
         Ok(match self.body.as_str() {
             "" | "MultipartFormData" => {
                 let boundary = format!("----PickPic{}", crate::naming::random_chars(b"0123456789abcdef", 32));
                 let form_name = if self.file_form_name.is_empty() { "file" } else { &self.file_form_name };
                 let quote = |s: &str| s.replace('"', "%22").replace(['\r', '\n'], " ");
-                let mut out = Vec::with_capacity(bytes.len() + 1024);
+                let mut out = Vec::new();
                 for (name, value) in self.pairs(&self.arguments, env)? {
                     out.extend_from_slice(
                         format!(
@@ -226,21 +258,58 @@ impl Uploader {
                     )
                     .as_bytes(),
                 );
-                out.extend_from_slice(bytes);
-                out.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
-                (Some(format!("multipart/form-data; boundary={boundary}")), out)
+                Body {
+                    content_type: Some(format!("multipart/form-data; boundary={boundary}")),
+                    before: out,
+                    with_file: true,
+                    after: format!("\r\n--{boundary}--\r\n").into_bytes(),
+                }
             }
-            "Binary" => (Some(mime.to_owned()), bytes.to_vec()),
-            "FormURLEncoded" => (
-                Some("application/x-www-form-urlencoded".into()),
-                form_encode(&self.pairs(&self.arguments, env)?).into_bytes(),
-            ),
-            "JSON" => (Some("application/json".into()), expand(&self.data, env)?.into_bytes()),
-            "XML" => (Some("text/xml".into()), expand(&self.data, env)?.into_bytes()),
-            "None" => (None, Vec::new()),
+            "Binary" => Body { with_file: true, ..text(mime, String::new()) },
+            "FormURLEncoded" => {
+                text("application/x-www-form-urlencoded", form_encode(&self.pairs(&self.arguments, env)?))
+            }
+            "JSON" => text("application/json", expand(&self.data, env)?),
+            "XML" => text("text/xml", expand(&self.data, env)?),
+            "None" => Body::text(None, String::new()),
             other => bail!("unsupported body type {other:?}"),
         })
     }
+}
+
+/// What a request consists of: the file, unless there is none, between two parts.
+struct Body {
+    content_type: Option<String>,
+    before: Vec<u8>,
+    with_file: bool,
+    after: Vec<u8>,
+}
+
+impl Body {
+    fn text(content_type: Option<String>, text: String) -> Self {
+        Self { content_type, before: text.into_bytes(), with_file: false, after: Vec::new() }
+    }
+}
+
+/// Large files may take as long as they need, as long as something happens.
+pub(crate) fn agent() -> ureq::Agent {
+    let tls = ureq::tls::TlsConfig::builder().unversioned_rustls_crypto_provider(crypto()).build();
+    ureq::Agent::config_builder()
+        .tls_config(tls)
+        .http_status_as_error(false)
+        .allow_non_standard_methods(true)
+        .timeout_connect(Some(Duration::from_secs(20)))
+        .timeout_per_write(Some(Duration::from_secs(60)))
+        .timeout_per_read(Some(Duration::from_secs(120)))
+        .build()
+        .into()
+}
+
+/// Deprecated for lacking post-quantum algorithms, but the alternative does not
+/// run on Windows 7.
+#[allow(deprecated)]
+pub(crate) fn crypto() -> std::sync::Arc<rustls::crypto::CryptoProvider> {
+    std::sync::Arc::new(rustls::crypto::ring::default_provider())
 }
 
 /// Imports an uploader file into the settings directory.
@@ -588,16 +657,16 @@ mod tests {
         let base = format!("http://{}", listener.local_addr().unwrap());
         let thread = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            let (mut request, mut chunk) = (Vec::new(), [0u8; 4096]);
-            loop {
+            let (mut request, mut chunk) = (Vec::new(), [0u8; 65536]);
+            let mut expected = None;
+            while expected.is_none_or(|length| request.len() < length) {
                 let n = stream.read(&mut chunk).unwrap();
+                assert!(n > 0, "the request ended early");
                 request.extend_from_slice(&chunk[..n]);
-                let text = String::from_utf8_lossy(&request).to_lowercase();
-                if let Some(head) = text.find("\r\n\r\n") {
-                    let length = text[..head].split("content-length: ").nth(1).unwrap().lines().next().unwrap();
-                    if n == 0 || request.len() >= head + 4 + length.trim().parse::<usize>().unwrap() {
-                        break;
-                    }
+                if let Some(head) = request.windows(4).position(|w| w == b"\r\n\r\n").filter(|_| expected.is_none()) {
+                    let text = String::from_utf8_lossy(&request[..head]).to_lowercase();
+                    let length = text.split("content-length: ").nth(1).unwrap().lines().next().unwrap();
+                    expected = Some(head + 4 + length.trim().parse::<usize>().unwrap());
                 }
             }
             let length = body.len();
@@ -616,7 +685,7 @@ mod tests {
                "FileFormName":"img","URL":"{{json:url}}","DeletionURL":"{{json:del}}"}}"#
         ))
         .unwrap();
-        let uploaded = uploader.upload("shot.png", b"\x89PNG\x00\xff").unwrap();
+        let uploaded = uploader.upload(&mut Source::from_bytes("shot.png", b"\x89PNG\x00\xff".to_vec())).unwrap();
         assert_eq!(uploaded.url, "https://i.example/1");
         assert_eq!(uploaded.deletion_url.as_deref(), Some("https://i.example/d/1"));
 
@@ -628,11 +697,44 @@ mod tests {
         assert!(request.windows(6).any(|w| w == b"\x89PNG\x00\xff"));
     }
 
+    fn small() -> Source {
+        Source::from_bytes("a.png", b"x".to_vec())
+    }
+
+    #[test]
+    fn files_arrive_whole_and_with_their_length() {
+        let content: Vec<u8> = (0..3_000_000u32).map(|i| ((i * 31) >> 7) as u8).collect();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("film.mp4");
+        std::fs::write(&path, &content).unwrap();
+        for body in ["Binary", "MultipartFormData"] {
+            let (base, server) = serve("200 OK", "https://i.example/1");
+            let uploader = Uploader { request_url: base, body: body.into(), ..Uploader::default() };
+            let mut source = Source::open(&path).unwrap();
+            // What is added in the meantime does not belong to it.
+            std::fs::OpenOptions::new().append(true).open(&path).unwrap().write_all(b"more").unwrap();
+            uploader.upload(&mut source).unwrap();
+            std::fs::write(&path, &content).unwrap();
+
+            let request = server.join().unwrap();
+            let head = request.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+            assert!(!String::from_utf8_lossy(&request[..head]).to_lowercase().contains("transfer-encoding"));
+            let sent = &request[head..];
+            if body == "Binary" {
+                assert!(sent == content);
+            } else {
+                let start = sent.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+                assert!(sent[start..].starts_with(&content) && sent[start + content.len()..].starts_with(b"\r\n--"));
+            }
+        }
+        assert!(Source::open(&dir.path().join("missing")).is_err());
+    }
+
     #[test]
     fn server_errors_are_reported() {
         let (base, server) = serve("403 Forbidden", r#"{"error":"bad token"}"#);
         let uploader = Uploader { request_url: base, error_message: "{json:error}".into(), ..Uploader::default() };
-        let error = uploader.upload("a.png", b"x").unwrap_err().to_string();
+        let error = uploader.upload(&mut small()).unwrap_err().to_string();
         assert_eq!(error, "HTTP 403: bad token");
         server.join().unwrap();
     }
@@ -650,7 +752,7 @@ mod tests {
             hello
         });
         let uploader = Uploader { request_url: format!("https://{address}/"), ..Uploader::default() };
-        assert!(uploader.upload("a.png", b"x").is_err());
+        assert!(uploader.upload(&mut small()).is_err());
         assert_eq!(server.join().unwrap()[..2], [22, 3], "a TLS handshake record");
     }
 

@@ -2,10 +2,10 @@
 
 use crate::app::{Command, Proxy};
 use crate::recorder::Recording;
-use anyhow::{anyhow, Context as _, Result};
+use anyhow::{anyhow, Result};
 use pickpic_core::config::{AfterCapture, Paths, Settings, Workflow};
 use pickpic_core::i18n::t;
-use pickpic_core::upload::{Uploaded, Uploader};
+use pickpic_core::upload::{Source, Uploaded, Uploader};
 use pickpic_core::{naming, output, program, RgbaImage};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -168,20 +168,17 @@ pub fn upload(
     let file = if let Payload::File(path) = &payload { Some(path.clone()) } else { None };
     std::thread::spawn(move || {
         let run = || {
-            let (name, bytes) = match payload {
-                Payload::File(path) => {
-                    let name = path.file_name().context("not a file")?.to_string_lossy().into_owned();
-                    (name, std::fs::read(&path).with_context(|| format!("cannot read {}", path.display()))?)
-                }
+            let mut source = match payload {
+                Payload::File(path) => Source::open(&path)?,
                 Payload::Image(image, meta) => {
                     let ctx = context(&settings, &meta, image.width(), image.height());
                     let format = settings.output.format.or_png(image.width(), image.height());
                     let stem = naming::file_stem(&settings.output.file_name, &ctx);
                     let bytes = output::encode(&image, format, &settings.output.compression)?;
-                    (format!("{stem}.{}", format.extension()), bytes)
+                    Source::from_bytes(format!("{stem}.{}", format.extension()), bytes)
                 }
             };
-            uploader.upload(&name, &bytes)
+            uploader.upload(&mut source)
         };
         let (result, open_url) = (run(), settings.upload.open_url);
         let _ = proxy.send_event(Command::Uploaded(Uploading { result, open_url, entry, file, auto }));
