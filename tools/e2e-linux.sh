@@ -222,7 +222,7 @@ TOML
     send show
     until_true xdotool search --name '^PickPic$'
     main=$(xdotool search --name '^PickPic$' | tail -1)
-    xdotool windowmove "$main" 150 60 windowfocus "$main" sleep 0.8 mousemove 232 464 click 1 sleep 0.5
+    xdotool windowmove "$main" 150 60 windowfocus "$main" sleep 0.8 mousemove 232 504 click 1 sleep 0.5
     look zone
     xdotool mousemove 650 321 click 1 sleep 0.4 type 'asia ta'
     sleep 0.4
@@ -447,6 +447,10 @@ TOML
 fi
 
 if [ "$PICKPIC_E2E_PART" = tools ]; then
+    mkdir "$work/bin"
+    printf '#!/bin/sh\ncat "%s"\n' "$work/chosen" > "$work/bin/zenity"
+    chmod +x "$work/bin/zenity"
+    PATH=$work/bin:$PATH
     "$bin" & app=$!
     pids+=("$app")
     until_true xdotool search --name '^PickPic$'
@@ -487,6 +491,55 @@ if [ "$PICKPIC_E2E_PART" = tools ]; then
     xdotool key Escape sleep 0.2 key Escape
     check "Escape leaves the ruler" until_true overlay_closed
     check "without copying" clipboard_is untouched
+
+    # The page of tools. A stand-in for zenity, which rfd falls back to, chooses
+    # the file whose name is in "chosen".
+    main=$(xdotool search --name '^PickPic$' | tail -1)
+    xdotool windowmove "$main" 150 60 windowfocus "$main" sleep 0.8 mousemove 232 464 click 1 sleep 0.6
+    look tools
+    xdotool mousemove 600 220 click 1 sleep 0.2 type --delay 20 'https://pickpic.example/?q=1&lang=zh'
+    sleep 0.5
+    look tools-code
+    echo untouched | xclip -selection clipboard
+    send scan-qr
+    until_true overlay_open
+    drag 878 178 1054 354
+    check "the code can be scanned from the screen" until_true clipboard_is 'https://pickpic.example/?q=1&lang=zh'
+    xdotool windowfocus "$main" mousemove 380 293 click 1
+    check "the code can be copied" until_true clipboard_offers image/png
+    echo "$work/code.png" > "$work/chosen"
+    xdotool mousemove 454 293 click 1
+    check "the code can be saved" until_true test -s "$work/code.png"
+    xdotool mousemove 520 293 click 1
+    check "the code can be pinned" until_true xdotool search --name '^PickPic pin$'
+    pin=$(xdotool search --name '^PickPic pin$' | tail -1)
+    xdotool windowfocus "$pin" sleep 0.3 key Escape
+    until_true sh -c '! xdotool search --name "^PickPic pin$"'
+    head -c 3000 /dev/zero | tr '\0' 'x' | xclip -selection clipboard
+    xdotool windowfocus "$main" mousemove 600 220 click 1 sleep 0.2 key ctrl+a sleep 0.1 key ctrl+v sleep 0.6
+    look tools-code-too-long
+    xdotool key ctrl+a sleep 0.1 key BackSpace
+
+    head -c 5000000 /dev/urandom > "$work/download.iso"
+    sums=$("$bin" checksum "$work/download.iso")
+    for program in md5sum sha1sum sha256sum sha512sum; do
+        value=$($program "$work/download.iso" | cut -d' ' -f1)
+        check "same as $program" grep -q " $value\$" <<< "$sums"
+    done
+    sha256=$(sha256sum "$work/download.iso" | cut -d' ' -f1)
+    echo "$work/download.iso" > "$work/chosen"
+    xdotool mousemove 410 432 click 1 sleep 1.5
+    look tools-checksums
+    xdotool mousemove 444 562 click 1
+    check "a checksum can be copied" until_true clipboard_is "$sha256"
+    xdotool mousemove 650 636 click 1 sleep 0.2 key ctrl+v sleep 0.4
+    look tools-same
+    # A single byte makes the difference.
+    cp "$work/download.iso" "$work/broken.iso"
+    printf x >> "$work/broken.iso"
+    echo "$work/broken.iso" > "$work/chosen"
+    xdotool mousemove 912 636 click 1 sleep 1.5
+    look tools-different
     finish
 fi
 

@@ -15,6 +15,7 @@ Usage:
   pickpic open FILE           Edit an image
   pickpic upload FILE         Upload a file to the chosen destination
   pickpic read-text FILE      Print the text in an image
+  pickpic checksum FILE       Print CRC-32, MD5, SHA-1, SHA-256 and SHA-512
   pickpic pause               Pause or resume the recording in progress
   pickpic show|folder|quit    Control the running instance
   pickpic capture [AREA] -o FILE [--cursor] [--delay SECONDS] [--quality 1-100]
@@ -48,6 +49,7 @@ pub enum Cli {
     /// Text understood by [`crate::app::Command::from_message`].
     Message(String),
     ReadText(PathBuf),
+    Checksum(PathBuf),
     Capture {
         area: Area,
         output: PathBuf,
@@ -77,6 +79,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli> {
             Some(file) => Cli::ReadText(file.into()),
             None => Cli::Message(first),
         },
+        "checksum" => Cli::Checksum(args.next().context("checksum needs a file")?.into()),
         "capture" => return parse_capture(args),
         "show" | "folder" | "quit" => Cli::Message(first),
         id if Action::from_id(id).is_some() => Cli::Message(first),
@@ -138,6 +141,8 @@ mod tests {
         assert_eq!(run("pause").unwrap(), Cli::Message("pause".into()));
         assert_eq!(run("read-text").unwrap(), Cli::Message("read-text".into()));
         assert_eq!(run("read-text a.png").unwrap(), Cli::ReadText("a.png".into()));
+        assert_eq!(run("checksum a.iso").unwrap(), Cli::Checksum("a.iso".into()));
+        assert!(run("checksum").is_err());
         let named = parse(["workflow".to_owned(), "My docs".to_owned()]);
         assert_eq!(named.unwrap(), Cli::Message("workflow\nMy docs".into()));
         assert!(run("workflow").is_err());

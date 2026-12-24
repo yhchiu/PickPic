@@ -9,6 +9,7 @@ pub mod overlay;
 pub mod programs;
 pub mod small;
 pub mod text;
+pub mod tools;
 pub mod workflows;
 
 use crate::gui::DANGER;

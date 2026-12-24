@@ -51,6 +51,7 @@ fn main() -> ExitCode {
             capture(area, &output, cursor, quality, &effects)
         }
         Cli::ReadText(file) => reading::print(&file),
+        Cli::Checksum(file) => views::tools::print(&file),
         Cli::Start { hidden } => start(None, hidden),
         Cli::Message(message) => start(Some(message), true),
     };

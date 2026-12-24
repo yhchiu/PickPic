@@ -9,7 +9,7 @@ use crate::select::beside;
 use crate::tasks::{self, Job, Meta, Payload, Saved, Uploading};
 use crate::tray::Tray;
 use crate::views::editor::Editor;
-use crate::views::main::Main;
+use crate::views::main::{Main, Page};
 use crate::views::overlay::{diagonal, hex, Choice, Overlay, Selection};
 use crate::views::small::{Bar, Edge, Pin, Toast};
 use crate::views::text::TextWindow;
@@ -72,6 +72,9 @@ pub enum Command {
     RemoveStamp(PathBuf),
     CopyFile(PathBuf),
     ReadFile(PathBuf),
+    /// Works out its checksums on the page of tools, as the file that another one
+    /// is compared with if so.
+    CheckFile(PathBuf, bool),
     /// The window to show it in, if any, and whether to copy it.
     TextRead(Option<WindowId>, bool, Result<String>),
     /// With the image effects of this name, if any.
@@ -337,7 +340,7 @@ impl App {
         let attributes = self
             .attributes("PickPic", Style::Normal)
             .with_inner_size(LogicalSize::new(940.0, 680.0))
-            .with_min_inner_size(LogicalSize::new(780.0, 480.0));
+            .with_min_inner_size(LogicalSize::new(780.0, 540.0));
         let view = Box::new(Main::new(&self.shared.settings));
         self.main = self.open(target, attributes, view);
     }
@@ -1237,6 +1240,7 @@ impl App {
                     Err(e) => self.fail(target, format!("{e:#}")),
                 }
             }
+            Command::CheckFile(file, other) => self.with_main(|main| main.tools.check(file, other)),
             Command::Thumbnail(entry, image) => self.with_main(|main| main.set_thumbnail(entry, image)),
         }
     }
@@ -1298,8 +1302,14 @@ impl ApplicationHandler<Command> for App {
                 return;
             }
             WindowEvent::DroppedFile(path) => {
-                let (path, editor) = (path.clone(), gui.view.as_any().is::<Editor>());
-                return if editor { self.insert(target, id, &path) } else { self.open_file(target, &path) };
+                let (path, view) = (path.clone(), gui.view.as_any());
+                if view.is::<Editor>() {
+                    return self.insert(target, id, &path);
+                }
+                if view.downcast_ref::<Main>().is_some_and(|main| main.page == Page::Tools) {
+                    return self.handle(target, Command::CheckFile(path, false));
+                }
+                return self.open_file(target, &path);
             }
             _ => {}
         }

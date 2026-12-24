@@ -1,5 +1,6 @@
 //! The main window: start captures, browse the history, change settings.
 
+use super::tools::Tools;
 use super::{card, effects, field, fit, heading, options, programs, workflows, FULL};
 use crate::app::{Command, Shared};
 use crate::gui::{Cx, View, ACCENT, DANGER, ON_ACCENT};
@@ -26,11 +27,12 @@ pub enum Page {
     Workflows,
     Upload,
     Programs,
+    Tools,
     General,
 }
 
 impl Page {
-    const ALL: [Page; 9] = [
+    const ALL: [Page; 10] = [
         Page::Capture,
         Page::History,
         Page::Output,
@@ -39,6 +41,7 @@ impl Page {
         Page::Workflows,
         Page::Upload,
         Page::Programs,
+        Page::Tools,
         Page::General,
     ];
 
@@ -52,6 +55,7 @@ impl Page {
             Page::Workflows => t("Workflows", "工作流程"),
             Page::Upload => t("Upload", "上傳"),
             Page::Programs => t("Programs", "外部程式"),
+            Page::Tools => t("Tools", "小工具"),
             Page::General => t("General", "一般"),
         }
     }
@@ -71,6 +75,7 @@ pub struct Main {
     zone_search: String,
     thumbnails: HashMap<i64, Thumbnail>,
     previews: effects::Previews,
+    pub tools: Tools,
     autostart: bool,
 }
 
@@ -85,6 +90,7 @@ impl Main {
             zone_search: String::new(),
             thumbnails: HashMap::new(),
             previews: effects::Previews::default(),
+            tools: Tools::default(),
             autostart: pickpic_platform::autostart(),
         }
     }
@@ -578,6 +584,7 @@ impl View for Main {
                 Page::Upload => self.upload(ui, cx),
                 Page::Workflows => workflows::page(ui, cx.shared),
                 Page::Programs => programs::page(ui, cx.shared),
+                Page::Tools => self.tools.ui(ui, cx),
                 Page::General => self.general(ui, cx),
                 Page::History => {}
             });
