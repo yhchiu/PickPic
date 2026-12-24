@@ -12,4 +12,9 @@
 | 外部程式 | `Program` | 對存好的檔案執行的其他程式。 |
 | 文字片段 | `Fragment` | 辨識出的一小段文字與它在圖上的位置。`compose` 依閱讀順序把它們排成段落與表格。 |
 | 自動擷取 | `Auto`、`Schedule` | 每隔一段時間重複同一個動作或工作流程，沒有人在旁邊操作。它與使用者自己的擷取互不影響，用 `Meta::auto` 區分。 |
+| 目的地 | `Destination` | 檔案上傳到哪裡：Imgur、匯入的上傳器（`Uploader`）或伺服器。設定與工作流程以名稱指定，名稱不能重複。 |
+| 伺服器 | `Server` | 使用者自己能登入的地方，用 SFTP、FTP 或 S3 的協定上傳。 |
+| 指紋 | `Server::fingerprint` | 主機金鑰或憑證的 SHA-256，使用者確認過一次，用來認出同一台伺服器。 |
+| 密碼保管 | `Vault`、`Secrets` | `Vault` 是系統提供的保存處（DPAPI、Secret Service）；`Secrets` 記住這次執行用過的密碼，成功後才交給 `Vault`。 |
+| 詢問 | `Question`、`Problem`、`Next` | 上傳前必須由使用者解決的問題（`Problem`）、詢問用的視窗，以及回答後接著做的事（`Next`）。 |
 | 尺規 | `Action::Ruler` | 用選取畫面測量大小，不留下圖片。 |

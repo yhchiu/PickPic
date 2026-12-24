@@ -1,12 +1,12 @@
 # 更多上傳目的地
 
-狀態：0.9.0 進行中。
+狀態：完成（0.9.0）。
 
 FTP、SFTP、S3 相容儲存。密碼不以明碼寫進設定檔。程式庫的選擇見 [ADR 5](../../../adr/0005-uploading-to-servers.md)。
 
 ## 分段
 
-0. 確認 SFTP 的程式庫能在 Windows 7 執行：`russh` 只用到 Windows 7 已有的函式，Wine 上實測可用
+0. 確認 SFTP 的程式庫能在 Windows 7 執行：`russh` 只用到 Windows 7 已有的函式（Pageant 的程式庫除外，已換成自己寫的 `crates/pageant`），Wine 上實測可用
 1. 檔案邊讀邊傳，不再整個載入記憶體
 2. 保存密碼：Windows 的 DPAPI、Linux 的 Secret Service
 3. S3 相容儲存，可自訂端點
@@ -26,7 +26,9 @@ FTP、SFTP、S3 相容儲存。密碼不以明碼寫進設定檔。程式庫的�
 
 - 主機指紋與先前不同時直接拒絕，只能到設定裡清除舊指紋。
 - FTPS 憑證由公認機構簽發就直接接受，否則同樣以指紋確認。
-- Linux 沒有 Secret Service 時，密碼只留在記憶體，每次啟動後第一次上傳時詢問。
+- 密碼要登入成功後才交給系統保存；最後一台用到它的伺服器移除時一併刪除。
+- Linux 沒有 Secret Service，或使用者不想打開鑰匙圈時，密碼只留在記憶體，這次執行不再詢問鑰匙圈。
+- 同時有好幾個上傳在等同一台伺服器，只問一次。
 
 **自動擷取**沒有人在旁邊，所以在開始前先登入一次，該問的當場問完。進行中不再詢問，失敗就只保留檔案。
 
@@ -35,3 +37,17 @@ FTP、SFTP、S3 相容儲存。密碼不以明碼寫進設定檔。程式庫的�
 **S3**：SigV4 簽章，區域預設 `us-east-1`，預設把儲存貯體放在路徑裡（各家都支援，AWS 也是）。可勾選公開讀取（`public-read`）。
 
 **未加密的 FTP** 要自己選，並提醒密碼是明碼傳送。SSH 金鑰檔只記位置，不複製內容。
+
+## 驗證
+
+- `tools/test-servers.sh`：OpenSSH 7.9、vsftpd（要求加密與沿用 TLS 工作階段）、versitygw，以及 gnome-keyring
+- 端對端測試的 `servers`：從設定畫面、確認指紋、輸入與更換密碼、鎖住的鑰匙圈，到自動擷取
+- Wine：SFTP、FTPS、S3 上傳，用 Pageant 的金鑰登入（以替身測試），以及重新啟動後用 DPAPI 取回密碼
+- S3 簽章與 Amazon 文件的範例相同，但沒有在 Amazon 本身測試
+
+## 未做
+
+- 上傳進度與取消
+- S3：超過 5 GB 的檔案（分段上傳）、有期限的簽章網址、自行簽發的 HTTPS 憑證
+- SFTP：跳板主機、讀取 `~/.ssh/config` 與 `known_hosts`
+- 其他雲端服務（Google Drive、Dropbox 等），需要各自的 OAuth 註冊

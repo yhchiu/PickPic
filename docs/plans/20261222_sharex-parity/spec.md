@@ -19,16 +19,16 @@
 | 文字辨識（OCR），與 ShareX 使用相同的模型 | 完成（0.6.0，[02](issues/02-ocr.md)） |
 | 浮水印與圖片效果、自訂圖章 | 完成（0.7.0，[05](issues/05-image-effects.md)） |
 | 尺規、產生 QR Code、檔案雜湊、定時自動擷取 | 完成（0.8.0，[06](issues/06-small-tools.md)） |
+| FTP、FTPS、SFTP、S3 相容儲存 | 完成（0.9.0，[04](issues/04-more-destinations.md)） |
 
 ## 待辦，依建議順序
 
 | 順序 | 項目 | 說明 |
 |---|---|---|
-| 1 | FTP、SFTP、S3 等上傳目的地（0.9.0） | [04](issues/04-more-destinations.md) |
-| — | 在真正的 Windows 7 上驗證 | [01](issues/01-verify-on-windows-7.md) |
+| 1 | 在真正的 Windows 7 上驗證 | [01](issues/01-verify-on-windows-7.md) |
 | — | Wayland 錄影 | [03](issues/03-wayland-recording.md) |
 
-0.9.0 之後先在 Windows 7 實機驗證，再考慮 1.0：連線與保存密碼最需要實際使用來驗證。
+先在 Windows 7 實機驗證，再考慮 1.0：連線與保存密碼最需要實際使用來驗證。
 
 ## 不做
 

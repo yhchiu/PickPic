@@ -25,7 +25,7 @@
 - **擷取後動作**：存檔、複製圖片或路徑、開啟編輯器、釘選在螢幕上、辨識文字、上傳、通知
 - **工作流程**：每個工作流程有自己的快速鍵，擷取後動作、圖片效果、存檔位置、檔名、格式、錄影與上傳目的地都能各自設定
 - **外部程式**：存檔後自動交給其他程式處理，例如壓縮或轉檔
-- **上傳**：Imgur，或匯入 ShareX 自訂上傳器（`.sxcu`）。預設不上傳，選定目的地後才會送出
+- **上傳**：[自己的伺服器](#上傳到自己的伺服器)（SFTP、FTP、S3 相容儲存）、Imgur，或匯入 ShareX 自訂上傳器（`.sxcu`）。完成後自動複製連結。預設不上傳，選定目的地後才會送出
 - **小工具**：螢幕尺規、螢幕取色、掃描與產生 QR Code、檔案雜湊、定時自動擷取
 - **其他**：歷史紀錄、全域快速鍵、系統匣、檔名樣式（與 ShareX 相同的 `%y`、`%mo` 等代碼）
 - **圖片格式**：PNG、JPEG、WebP、BMP。JPEG 可設定品質、色彩細節（4:4:4／4:2:2／4:2:0）與漸進式；WebP 可選無損或有損並設定品質
@@ -36,26 +36,26 @@
 
 安裝檔分成完整版與 lite 版。程式完全相同，差別只在有沒有附上辨識文字要用的模型；其他功能都一樣。
 
-| 系統 | 完整版（約 35 MB） | lite 版（約 8～11 MB） |
+| 系統 | 完整版（約 35～39 MB） | lite 版（約 9～13 MB） |
 |---|---|---|
-| Windows | `pickpic-0.8.0-windows-x64.zip`、`…-x86.zip` | `pickpic-0.8.0-windows-x64-lite.zip`、`…-x86-lite.zip` |
-| Debian、Ubuntu | `pickpic_0.8.0_amd64.deb` 加上 `pickpic-ocr-models_0.8.0_all.deb` | 只裝 `pickpic_0.8.0_amd64.deb` |
-| 其他 Linux | `pickpic-0.8.0-linux-x86_64.tar.gz` | `pickpic-0.8.0-linux-x86_64-lite.tar.gz` |
+| Windows | `pickpic-0.9.0-windows-x64.zip`、`…-x86.zip` | `pickpic-0.9.0-windows-x64-lite.zip`、`…-x86-lite.zip` |
+| Debian、Ubuntu | `pickpic_0.9.0_amd64.deb` 加上 `pickpic-ocr-models_0.9.0_all.deb` | 只裝 `pickpic_0.9.0_amd64.deb` |
+| 其他 Linux | `pickpic-0.9.0-linux-x86_64.tar.gz` | `pickpic-0.9.0-linux-x86_64-lite.tar.gz` |
 
 **Windows**：解壓縮 zip 後執行 `pickpic.exe`。設定與圖片預設放在同一個資料夾；刪除其中名為 `portable` 的檔案，就會改放在使用者設定檔。
 
 **Debian、Ubuntu**
 
 ```sh
-sudo apt install ./pickpic_0.8.0_amd64.deb ./pickpic-ocr-models_0.8.0_all.deb
+sudo apt install ./pickpic_0.9.0_amd64.deb ./pickpic-ocr-models_0.9.0_all.deb
 ```
 
 從 0.6.0 升級時請兩個一起裝：0.6.0 的模型包在程式的套件裡，只升級程式就不能辨識文字了。從 0.6.1 以後的版本升級時只裝程式即可，模型沒有改變。
 
 **之後才想補裝模型**
 
-- Windows 與 tar.gz：解壓縮 `pickpic-0.8.0-models.zip`，把裡面的 `models` 資料夾放到程式旁邊。
-- Debian、Ubuntu：安裝 `pickpic-ocr-models_0.8.0_all.deb`。
+- Windows 與 tar.gz：解壓縮 `pickpic-0.9.0-models.zip`，把裡面的 `models` 資料夾放到程式旁邊。
+- Debian、Ubuntu：安裝 `pickpic-ocr-models_0.9.0_all.deb`。
 
 不必重新啟動 PickPic。不想要了，刪除 `models` 資料夾或移除套件即可。
 
@@ -127,6 +127,27 @@ sudo apt install ./pickpic_0.8.0_amd64.deb ./pickpic-ocr-models_0.8.0_all.deb
 - 也可以辨識歷史紀錄裡的圖片，或在「擷取之後」與工作流程勾選「辨識圖中的文字」。若圖片、路徑或連結也要複製，就不會用文字蓋掉剪貼簿。
 - 直排文字可以辨識，傾斜的文字不行。字很小或圖片模糊時容易出錯，請先放大畫面再擷取。
 
+### 上傳到自己的伺服器
+
+![上傳到自己的伺服器](docs/images/upload.png)
+
+到「上傳」頁按「新增伺服器」。支援 SFTP、FTPS、FTP，以及 Amazon S3 與相容的儲存服務。可以設定好幾台，工作流程能各選各的。
+
+| 欄位 | 說明 |
+|---|---|
+| 資料夾 | 以 `/` 開頭是從根目錄算起，否則從登入後的位置算起。不存在會自動建立 |
+| 子資料夾、檔名 | 可用與檔名樣式相同的代碼，例如 `%y-%mo`。檔名留空就沿用原檔名 |
+| 公開網址 | 上面的「資料夾」在網站上的網址，用來組成連結。沒有填寫時會複製 `sftp://` 這類位置，或 S3 的物件網址 |
+
+- **測試連線**會上傳一個小檔案再刪除；填了公開網址時，也會確認從連結打得開。
+- **第一次連線**要確認伺服器的指紋，請與管理者提供的核對。之後指紋若改變就拒絕連線，確定沒問題才到設定裡清除舊指紋。FTPS 的憑證若由公認機構簽發，就不必確認。
+- **密碼**不會寫進設定檔。沒有填寫時，需要時才詢問；登入成功後，Windows 會加密保存在設定資料夾，只有同一個帳號、同一台電腦能讀取；Linux 交給桌面環境的鑰匙圈（GNOME、較新的 KDE、KeePassXC），沒有鑰匙圈就只記到程式結束。
+- **SFTP** 可用密碼、金鑰檔（可有密碼），或 ssh-agent、Pageant 裡的金鑰。金鑰檔只記錄位置，不會複製。
+- **FTP** 沒有加密，密碼與檔案在途中可能被看見。伺服器支援的話，請改用 FTPS 或 SFTP。
+- 遠端已有同名的檔案時會直接覆蓋。擔心重複的話，請在檔名加上 `%ra{8}` 或時間。
+- 上傳失敗或取消詢問時，本機的檔案不受影響，可從歷史紀錄再上傳一次。
+- **定時自動擷取**會在開始前先登入一次，該問的當場問完，進行中不再打擾。
+
 ### 工作流程
 
 想讓不同的快速鍵做不同的事，請到「工作流程」頁新增。例如「文件截圖」用 `Ctrl+Shift+D` 選取區域，開啟編輯器，再以 JPEG 存到專案資料夾；平常的截圖完全不受影響。
@@ -193,6 +214,7 @@ pickpic workflow "文件截圖"      # 執行工作流程
 pickpic pause                   # 暫停或繼續錄影
 pickpic auto-capture            # 開始或停止定時自動擷取
 pickpic open 圖片.png            # 用編輯器開啟
+pickpic upload 檔案              # 上傳到「上傳」頁選定的目的地
 pickpic read-text 圖片.png       # 印出圖片裡的文字
 pickpic checksum 檔案            # 印出檔案的各種雜湊值
 pickpic capture -o 圖片.png      # 不開介面直接擷取，適合寫腳本
@@ -204,6 +226,7 @@ pickpic --help
 ## 限制
 
 - **Wayland** 不讓程式讀取其他視窗，所以錄影、捲動截圖、作用中視窗與全域快速鍵只能在 X11 使用。請在桌面環境的設定裡，把快速鍵指定給 `pickpic region`、`pickpic workflow "名稱"` 等命令。
+- **上傳**時看不到進度，也不能中途取消。S3 的單一檔案上限是 5 GB。
 - **GNOME** 沒有系統匣，需安裝 AppIndicator 擴充功能；沒有系統匣時，關閉視窗就會結束程式。
 - **辨識文字**在 32 位元版本，或不支援 AVX2 的處理器（多為 2013 年以前的機型）上，需要兩到三倍的時間。
 - 與 ShareX 的差距列在 [docs/plans](docs/plans/20261222_sharex-parity/spec.md)。
@@ -229,12 +252,13 @@ tools/package.sh                # 產生 dist/ 下的安裝檔
 | 單元與整合測試 | `tools/with-xvfb.sh cargo test`（需本機 Rust 與 Xvfb） |
 | Debian 10 端對端測試 | `docker run --rm -v "$PWD:/work" pickpic-linux tools/e2e-linux.sh target/linux/release/pickpic` |
 | 瀏覽器長頁面（Chromium、Firefox） | `docker run --rm --init --shm-size 512m -v "$PWD:/work" pickpic-browser tools/e2e-browser.sh target/linux/release/pickpic` |
+| 上傳到真正的伺服器（OpenSSH、vsftpd、S3 閘道）與鑰匙圈 | `tools/test-servers.sh` |
 | Windows 測試（Wine 模擬 Windows 7） | `docker run --rm --init -v "$PWD:/work" pickpic-windows tools/smoke-windows.sh 執行檔` |
 | Windows 7 相容性 | `python3 tools/check_win7_imports.py 執行檔`（封裝時也會自動執行） |
-| `.deb` 在乾淨的 Debian 上安裝，有模型與沒有模型 | `tools/test-deb.sh dist/pickpic_0.8.0_amd64.deb dist/pickpic-ocr-models_0.8.0_all.deb debian:buster-slim`（後面再加舊版的 `.deb`，會一併測試升級） |
+| `.deb` 在乾淨的 Debian 上安裝，有模型與沒有模型 | `tools/test-deb.sh dist/pickpic_0.9.0_amd64.deb dist/pickpic-ocr-models_0.9.0_all.deb debian:buster-slim`（後面再加舊版的 `.deb`，會一併測試升級） |
 | zip 與 tar.gz，完整版、lite 版與補裝模型 | `tools/test-archives.sh` |
 
-程式分成三個套件：`pickpic-core`（與平台無關的邏輯）、`pickpic-platform`（作業系統介面）、`pickpic`（介面與程式本體）。設計決策記錄在 [docs/adr](docs/adr)。
+程式分成三個套件：`pickpic-core`（與平台無關的邏輯）、`pickpic-platform`（作業系統介面）、`pickpic`（介面與程式本體）。另有 `pageant`，用來取代不能在 Windows 7 執行的同名程式庫。設計決策記錄在 [docs/adr](docs/adr)。
 
 ## 授權
 
