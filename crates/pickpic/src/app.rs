@@ -688,7 +688,8 @@ impl App {
             let mut attributes = self.attributes("PickPic selection", Style::Popup);
             if self.shared.session == Session::Wayland {
                 let output = output.clone().or_else(|| outputs.get(rank).cloned());
-                attributes = attributes.with_fullscreen(Some(Fullscreen::Borderless(output)));
+                // Earlier versions of GNOME do not enlarge windows of a fixed size.
+                attributes = attributes.with_resizable(true).with_fullscreen(Some(Fullscreen::Borderless(output)));
             } else {
                 attributes = attributes
                     .with_position(PhysicalPosition::new(rect.x, rect.y))
@@ -1502,7 +1503,7 @@ impl ApplicationHandler<Command> for App {
     }
 
     fn exiting(&mut self, _target: &ActiveEventLoop) {
-        // Their clipboards use the connection to the desktop, which is about to close.
+        // They draw through the connection to the desktop, which is about to close.
         self.windows.clear();
     }
 
