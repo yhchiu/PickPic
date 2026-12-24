@@ -364,7 +364,9 @@ impl Stream {
         }
         let state: *const State = &*stream.state;
         let pw = &stream.state.library;
-        let params = [pod::accepted(rate.max(1)).as_ptr()];
+        // Kept until the library has copied it.
+        let accepted = pod::accepted(rate.max(1));
+        let params = [accepted.as_ptr()];
         let flags = AUTOCONNECT | MAP_BUFFERS | DONT_RECONNECT | RT_PROCESS;
         unsafe {
             (pw.stream_add_listener)(stream.state.stream, &mut *stream.hook, &EVENTS, state.cast());
