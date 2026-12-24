@@ -103,6 +103,25 @@ name = "Copy"
 path = "cmd.exe"
 arguments = "/c copy $input $output"
 output_extension = "bak"
+[[effects]]
+name = "Rahmen"
+[[effects.steps]]
+kind = "border"
+width = 10
+color = [255, 0, 255]
+[[effects.steps]]
+kind = "text"
+text = "浮水印"
+size = 40
+color = [255, 255, 0]
+rim = false
+place = "middle"
+opacity = 100
+[[effects.steps]]
+kind = "picture"
+path = 'config\logo.png'
+margin = 20
+opacity = 100
 [[workflows]]
 name = "Meine Doku"
 action = "fullscreen"
@@ -139,6 +158,16 @@ check "capture has the screen's size" size_is "$work/full.png" 1280x800
 check "lossy WebP capture" timeout 30 wine pickpic.exe capture 0,0,320x200 --quality 40 \
     -o 'Z:'"$(echo "$work/lossy.webp" | tr / '\\')"
 check "WebP is lossy" sh -c 'test "$(head -c 16 "$0" | tail -c 4)" = "VP8 "' "$work/lossy.webp"
+
+convert -size 40x20 xc:'#c02020' "$app/config/logo.png"
+check "capture with image effects" timeout 30 wine pickpic.exe capture 0,0,320x200 --effects Rahmen \
+    -o 'Z:'"$(echo "$work/effects.png" | tr / '\\')"
+check "the border is around it" size_is "$work/effects.png" 340x220
+check "the watermark is in its corner" pixel_is "$work/effects.png" 281,181 C02020
+yellow=$(convert "$work/effects.png" -fill black +opaque '#FFFF00' -fill white -opaque '#FFFF00' -format '%[fx:int(mean*w*h)]' info:)
+echo "      yellow: $yellow pixels"
+check "and so is the text" test "$yellow" -gt 500
+[ -z "$shots" ] || cp "$work/effects.png" "$shots/effects.png"
 
 font=$(fc-list | grep -i zenhei | head -1 | cut -d: -f1)
 printf '選取區域時可以直接標註\n完成後照平常的設定存檔。\nError 404: Page not found' > "$work/expected"
@@ -282,7 +311,8 @@ check "what the computer plays is recorded" test "${played:--99}" -gt -25 -a "${
 read -r length2 played voice other <<< "$(heard 2)"
 echo "      microphone: $length2 s; 440 Hz: $played dB, 1000 Hz: $voice dB, 2000 Hz: $other dB"
 check "the microphone is recorded" test "${voice:--99}" -gt -25 -a "${played:-0}" -lt -50
-check "both have the same length" test "$length" = "$length2"
+# Each may be off by a tenth of a second, as correcting that would be heard.
+check "both have the same length" awk -v a="${length:-0}" -v b="${length2:-9}" 'BEGIN { exit !(a - b <= 0.1 && b - a <= 0.1) }'
 
 check "quits on request" timeout 20 wine pickpic.exe quit
 check "no process is left" until_true none_left
