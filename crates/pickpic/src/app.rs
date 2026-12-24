@@ -1020,6 +1020,8 @@ impl App {
             let ctx = tasks::context(&settings, &meta, image.width(), image.height());
             let format = settings.output.format.or_png(image.width(), image.height());
             let name = format!("{}.{}", naming::file_stem(&settings.output.file_name, &ctx), format.extension());
+            // In one that does not exist yet, zenity would not even start.
+            let dir = dir.ancestors().find(|dir| dir.is_dir()).unwrap_or(&dir);
             let mut dialog = rfd::FileDialog::new().set_directory(dir).set_file_name(name);
             for format in Format::ALL {
                 dialog = dialog.add_filter(format.label(), &[format.extension()]);
