@@ -2,7 +2,8 @@
 # user "tester" with the password "correct horse":
 #   2222 SSH                              2121 FTP that insists on encryption
 #   2223 SSH that only asks questions,    2990 the same, encrypted from the start
-#        as PAM makes it do               2122 FTP that knows no encryption
+#        as PAM makes it do               2123 the same as 2121, but slow
+#                                         2122 FTP that knows no encryption
 #   7070 storage like S3 with the bucket "shots" and the secret "top/secret+key"
 useradd --create-home --shell /bin/bash tester
 echo 'tester:correct horse' | chpasswd
@@ -23,6 +24,7 @@ ftp_server() { # ftp_server PORT [OPTION=VALUE...]
 strict=(ssl_enable=YES force_local_logins_ssl=YES force_local_data_ssl=YES require_ssl_reuse=YES strict_ssl_read_eof=YES)
 ftp_server 2121 "${strict[@]}"
 ftp_server 2990 "${strict[@]}" implicit_ssl=YES
+ftp_server 2123 "${strict[@]}" local_max_rate=1000000
 ftp_server 2122
 
 # The second key is protected by "my phrase"; the third may not log in.

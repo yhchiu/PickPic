@@ -26,6 +26,7 @@ pub mod stamps;
 pub mod stitch;
 pub mod text;
 pub mod timezone;
+pub mod transfer;
 pub mod upload;
 
 pub use geom::Rect;

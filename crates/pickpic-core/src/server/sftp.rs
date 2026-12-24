@@ -2,6 +2,7 @@
 
 use super::{encode, Login, Place, Problem, Remote, Server};
 use crate::i18n::t;
+use crate::transfer::{Cancelled, Progress};
 use crate::upload::Source;
 use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use russh::client::{self, AuthResult, Handle, KeyboardInteractiveAuthResponse};
@@ -10,6 +11,7 @@ use russh::keys::{Error as KeyError, HashAlg, PrivateKey, PrivateKeyWithHashAlg,
 use russh::{Disconnect, MethodKind};
 use russh_sftp::client::{Config as SftpConfig, SftpSession};
 use russh_sftp::protocol::OpenFlags;
+use std::future::Future;
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -20,6 +22,11 @@ use tokio::runtime::Runtime;
 const CONNECT: Duration = Duration::from_secs(20);
 /// Without anything happening.
 const PATIENCE: Duration = Duration::from_secs(90);
+/// To remove what was sent of a file that is not wanted any more. It has to wait
+/// for what is still on the way.
+const TIDY: Duration = Duration::from_secs(20);
+/// As much as fits into one packet together with its header.
+const CHUNK: usize = 32_000;
 
 pub struct Sftp {
     /// The connection only makes progress while something waits on this.
@@ -144,11 +151,32 @@ async fn answer(session: &mut Handle<Check>, user: &str, password: &str) -> Resu
     Ok(matches!(step, KeyboardInteractiveAuthResponse::Success))
 }
 
+/// Gives up the work as soon as the upload is stopped.
+async fn unless_stopped<T>(progress: &Progress, work: impl Future<Output = Result<T>>) -> Result<T> {
+    let stopped = async {
+        while !progress.is_stopped() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::select! {
+        result = work => result,
+        () = stopped => Err(Cancelled { remains: false }.into()),
+    }
+}
+
 impl Sftp {
-    pub fn connect(server: &Server, password: Option<&str>) -> Result<Self> {
+    pub fn connect(server: &Server, password: Option<&str>, progress: &Progress) -> Result<Self> {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-        let (session, files) = runtime.block_on(Self::open(server, password))?;
-        Ok(Self { runtime, session, files, base: format!("sftp://{}", server.authority()) })
+        match runtime.block_on(unless_stopped(progress, Self::open(server, password))) {
+            Ok((session, files)) => {
+                Ok(Self { runtime, session, files, base: format!("sftp://{}", server.authority()) })
+            }
+            Err(e) => {
+                // Dropping it would wait for a name that is still being looked up.
+                runtime.shutdown_background();
+                Err(e)
+            }
+        }
     }
 
     async fn open(server: &Server, password: Option<&str>) -> Result<(Handle<Check>, SftpSession)> {
@@ -195,9 +223,8 @@ fn folder(place: &Place) -> String {
     }
 }
 
-async fn send(files: &SftpSession, place: &Place, source: &mut Source) -> Result<String> {
-    let folder = folder(place);
-    if files.metadata(&folder).await.is_err() {
+async fn create(files: &SftpSession, folder: &str) -> Result<()> {
+    if files.metadata(folder).await.is_err() {
         for (end, _) in folder.match_indices('/').chain([(folder.len(), "")]).filter(|(end, _)| *end > 0) {
             let part = &folder[..end];
             if files.metadata(part).await.is_err() {
@@ -205,19 +232,40 @@ async fn send(files: &SftpSession, place: &Place, source: &mut Source) -> Result
             }
         }
     }
+    Ok(())
+}
+
+async fn send(files: &SftpSession, place: &Place, source: &mut Source) -> Result<String> {
+    let (folder, progress) = (folder(place), source.progress());
+    unless_stopped(&progress, create(files, &folder)).await?;
+    // From here on, a file with this name that was there before is gone.
+    progress.check()?;
     let path = format!("{folder}/{}", place.name);
     let flags = OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE;
     let mut file = files.open_with_flags(&path, flags).await.with_context(|| path.clone())?;
-    let mut buffer = vec![0; 1 << 18];
-    let mut reader = source.reader()?;
-    loop {
-        match reader.read(&mut buffer)? {
-            0 => break,
-            n => file.write_all(&buffer[..n]).await?,
+    let copy = async {
+        let (mut buffer, mut reader) = (vec![0; CHUNK], source.reader()?);
+        loop {
+            match reader.read(&mut buffer)? {
+                0 => break,
+                n => file.write_all(&buffer[..n]).await?,
+            }
         }
+        // Waits until everything is confirmed.
+        Ok(file.shutdown().await?)
+    };
+    let sent = unless_stopped(&progress, copy).await;
+    if sent.is_err() && progress.is_stopped() {
+        let remove = async {
+            // Some servers do not remove files that are open.
+            let _ = file.shutdown().await;
+            files.remove_file(&path).await
+        };
+        let removed = tokio::time::timeout(TIDY, remove).await;
+        log::info!("removing what was sent: {removed:?}");
+        bail!(Cancelled { remains: !matches!(removed, Ok(Ok(()))) });
     }
-    // Waits until everything is confirmed.
-    file.shutdown().await?;
+    sent?;
     Ok(files.canonicalize(&path).await.unwrap_or(path))
 }
 

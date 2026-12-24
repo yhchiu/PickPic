@@ -7,8 +7,9 @@ mod tls;
 
 use crate::i18n::t;
 use crate::naming::{self, Context};
+use crate::transfer::{Cancelled, Progress};
 use crate::upload::{is_http, Source, Uploaded};
-use anyhow::{ensure, Result};
+use anyhow::{bail, ensure, Result};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -183,7 +184,8 @@ impl Place {
 
 /// A connection that is logged in.
 trait Remote {
-    /// Returns where the file can be found if there is no public address.
+    /// Returns where the file can be found if there is no public address. If it is
+    /// stopped on the way, it leaves nothing behind, or says so.
     fn send(&mut self, place: &Place, source: &mut Source) -> Result<String>;
     fn remove(&mut self, place: &Place) -> Result<()>;
 }
@@ -256,16 +258,18 @@ impl Server {
         }
     }
 
-    fn connect(&self, password: Option<&str>) -> Result<Box<dyn Remote>> {
+    fn connect(&self, password: Option<&str>, progress: &Progress) -> Result<Box<dyn Remote>> {
         if self.protocol != Protocol::S3 {
             ensure!(!self.host.trim().is_empty(), t("the host is missing", "沒有填寫主機"));
         }
         match self.protocol {
             Protocol::Sftp => {
                 ensure!(!self.user.trim().is_empty(), t("the user is missing", "沒有填寫使用者"));
-                Ok(Box::new(sftp::Sftp::connect(self, password)?))
+                Ok(Box::new(sftp::Sftp::connect(self, password, progress)?))
             }
-            Protocol::Ftps | Protocol::FtpsImplicit | Protocol::Ftp => Ok(Box::new(ftp::Ftp::connect(self, password)?)),
+            Protocol::Ftps | Protocol::FtpsImplicit | Protocol::Ftp => {
+                Ok(Box::new(ftp::Ftp::connect(self, password, progress)?))
+            }
             Protocol::S3 => {
                 ensure!(!self.user.trim().is_empty(), t("the ID of the access key is missing", "沒有填寫存取金鑰 ID"));
                 Ok(Box::new(s3::S3::new(self, password.ok_or(Problem::Password { refused: false })?)?))
@@ -275,20 +279,35 @@ impl Server {
 
     /// Blocks, like everything that follows.
     pub fn log_in(&self, password: Option<&str>) -> Result<()> {
-        self.connect(password).map(drop)
+        self.connect(password, &Progress::default()).map(drop)
     }
 
     pub fn upload(&self, password: Option<&str>, source: &mut Source, ctx: &Context) -> Result<Uploaded> {
+        let progress = source.progress();
+        progress.check()?;
         let place = self.place(&source.name, ctx)?;
-        let found = self.connect(password)?.send(&place, source)?;
+        let found = progress.outcome(self.send(password, source, &place, &progress))?;
         Ok(Uploaded { url: self.link(&place).unwrap_or(found), deletion_url: None })
+    }
+
+    fn send(&self, password: Option<&str>, source: &mut Source, place: &Place, progress: &Progress) -> Result<String> {
+        let mut remote = self.connect(password, progress)?;
+        progress.check()?;
+        let found = remote.send(place, source)?;
+        if progress.is_stopped() {
+            match remote.remove(place) {
+                Ok(()) => bail!(Cancelled { remains: false }),
+                Err(e) => log::info!("{}: it is too late to cancel: {e:#}", self.name),
+            }
+        }
+        Ok(found)
     }
 
     /// Uploads a small file, looks whether the link leads to it, and removes it.
     pub fn test(&self, password: Option<&str>, ctx: &Context) -> Result<Tested> {
         let content = format!("PickPic {}\n", naming::random_chars(b"0123456789abcdef", 16));
         let place = Place { name: "pickpic-test.txt".into(), ..self.place("pickpic-test.txt", ctx)? };
-        let mut remote = self.connect(password)?;
+        let mut remote = self.connect(password, &Progress::default())?;
         let found = remote.send(&place, &mut Source::from_bytes("", content.clone().into_bytes()))?;
         let link = self.link(&place).unwrap_or(found);
         let expected = !self.address.trim().is_empty() || self.public;
@@ -434,6 +453,25 @@ mod tests {
             assert_eq!(tidy.identity(), entered.identity());
             assert_eq!((tidy.host.contains('/'), tidy.port), (false, if host.contains("2222") { 2222 } else { 0 }));
         }
+    }
+
+    /// Whatever it waits for, an answer to the connection included.
+    #[test]
+    fn connecting_can_be_stopped() {
+        use crate::upload::tests::{cancelled, stop_soon};
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = silent.local_addr().unwrap().to_string();
+        std::thread::scope(|scope| {
+            for protocol in Protocol::ALL {
+                let host = if protocol == Protocol::S3 { format!("https://{address}") } else { address.clone() };
+                let server = Server { protocol, host, user: "me".into(), bucket: "b".into(), ..Server::default() };
+                scope.spawn(move || {
+                    let mut source = stop_soon(Source::from_bytes("a", vec![1; 10]));
+                    let reason = cancelled(|| server.upload(Some("pw"), &mut source, &context()));
+                    assert_eq!(reason, Cancelled { remains: false }, "{protocol:?}");
+                });
+            }
+        });
     }
 
     #[test]

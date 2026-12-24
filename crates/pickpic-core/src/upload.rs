@@ -3,11 +3,13 @@
 //! Supported syntax: `{name}` and `{name:arg|arg}` with nesting and `\` escapes,
 //! plus the older `$name:arg$` form of files written before ShareX 13.7.1.
 
+use crate::transfer::{Cancelled, Progress, Stage};
 use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::io::{Cursor, Read, Seek, SeekFrom};
+use std::io::{Cursor, Read, Seek, SeekFrom, Take};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 const MAX_RESPONSE: u64 = 4 * 1024 * 1024;
@@ -48,6 +50,7 @@ pub struct Source {
     pub name: String,
     pub size: u64,
     data: Box<dyn Data>,
+    progress: Arc<Progress>,
 }
 
 trait Data: Read + Seek + Send {}
@@ -62,17 +65,55 @@ impl Source {
             std::io::Result::Ok((file, size))
         };
         let (file, size) = open().with_context(|| format!("cannot read {}", path.display()))?;
-        Ok(Self { name, size, data: Box::new(file) })
+        Ok(Self { name, size, data: Box::new(file), progress: Arc::default() })
     }
 
     pub fn from_bytes(name: impl Into<String>, bytes: Vec<u8>) -> Self {
-        Self { name: name.into(), size: bytes.len() as u64, data: Box::new(Cursor::new(bytes)) }
+        let size = bytes.len() as u64;
+        Self { name: name.into(), size, data: Box::new(Cursor::new(bytes)), progress: Arc::default() }
     }
 
-    /// From the beginning, and no more than `size`, even if the file has grown.
-    pub(crate) fn reader(&mut self) -> std::io::Result<impl Read + '_> {
+    /// Tells this how much of it was sent.
+    pub fn watched_by(self, progress: Arc<Progress>) -> Self {
+        Self { progress, ..self }
+    }
+
+    pub(crate) fn progress(&self) -> Arc<Progress> {
+        self.progress.clone()
+    }
+
+    /// To send it. Fails as soon as the upload is stopped.
+    pub(crate) fn reader(&mut self) -> std::io::Result<Reader<'_>> {
+        self.progress.begin(self.size);
+        Ok(Reader { sends: true, ..self.preview()? })
+    }
+
+    /// To look at it before it is sent.
+    pub(crate) fn preview(&mut self) -> std::io::Result<Reader<'_>> {
         self.data.seek(SeekFrom::Start(0))?;
-        Ok((&mut self.data).take(self.size))
+        Ok(Reader { data: (&mut self.data).take(self.size), progress: &self.progress, sends: false })
+    }
+}
+
+/// From the beginning, and no more than there was, even if the file has grown.
+pub(crate) struct Reader<'a> {
+    data: Take<&'a mut Box<dyn Data>>,
+    progress: &'a Progress,
+    sends: bool,
+}
+
+/// Little enough for the progress to be smooth with a slow connection.
+const STEP: usize = 1 << 15;
+
+impl Read for Reader<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        self.progress.check().map_err(std::io::Error::other)?;
+        let room = buffer.len().min(STEP);
+        let read = self.data.read(&mut buffer[..room])?;
+        if self.sends {
+            self.progress.advance(read);
+        }
+        Ok(read)
     }
 }
 
@@ -152,6 +193,12 @@ impl Uploader {
 
     /// Sends the file and extracts the links from the reply. Blocks.
     pub fn upload(&self, source: &mut Source) -> Result<Uploaded> {
+        let progress = source.progress();
+        progress.check()?;
+        progress.outcome(self.send(source, &progress))
+    }
+
+    fn send(&self, source: &mut Source, progress: &Progress) -> Result<Uploaded> {
         let file_name = &source.name.clone();
         let env = Env { file_name, response: None };
         let mut url = expand(&self.request_url, &env)?;
@@ -176,16 +223,16 @@ impl Uploader {
             request = request.header(name, value);
         }
 
-        let reply = if body.with_file {
+        let host = host_of(&url);
+        let mut reply = if body.with_file {
             let size = (body.before.len() + body.after.len()) as u64 + source.size;
             let mut content = body.before.as_slice().chain(source.reader()?).chain(body.after.as_slice());
             // Without its length it would be sent in chunks, which some servers refuse.
             let request = request.header("Content-Length", size);
-            agent().run(request.body(ureq::SendBody::from_reader(&mut content))?)
+            run(request.body(ureq::SendBody::from_reader(&mut content))?, host, progress)?
         } else {
-            agent().run(request.body(body.before)?)
+            run(request.body(body.before)?, host, progress)?
         };
-        let mut reply = reply.map_err(|e| anyhow!("{}: {e}", host_of(&url)))?;
         let final_url = {
             use ureq::ResponseExt;
             reply.get_uri().to_string()
@@ -303,6 +350,26 @@ pub(crate) fn agent() -> ureq::Agent {
         .timeout_per_read(Some(Duration::from_secs(120)))
         .build()
         .into()
+}
+
+/// Sends a request, unless the upload is stopped before all of it was sent.
+/// Afterwards only the reply can tell what became of it.
+pub(crate) fn run(
+    request: ureq::http::Request<impl ureq::AsSendBody>,
+    host: &str,
+    progress: &Progress,
+) -> Result<ureq::http::Response<ureq::Body>> {
+    let agent = agent();
+    let own = agent.clone();
+    let _watch = progress.on_stop(move |progress| {
+        if progress.stage() != Stage::Waiting {
+            own.shutdown();
+        }
+    });
+    agent.run(request).map_err(|e| match progress.is_stopped() {
+        true => Cancelled { remains: progress.stage() == Stage::Waiting }.into(),
+        false => anyhow!("{host}: {e}"),
+    })
 }
 
 /// Deprecated for lacking post-quantum algorithms, but the alternative does not
@@ -581,9 +648,56 @@ fn modernise(text: &str, regexes: &[String]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::io::{Read, Write};
+    use std::time::Instant;
+
+    /// Endless zeros, during which the user stops the upload.
+    struct Stopping(Arc<Progress>, usize);
+
+    impl Read for Stopping {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            self.1 += buffer.len();
+            if self.1 > 1_000_000 {
+                self.0.stop();
+            }
+            buffer.fill(0);
+            Ok(buffer.len())
+        }
+    }
+
+    impl Seek for Stopping {
+        fn seek(&mut self, _: SeekFrom) -> std::io::Result<u64> {
+            Ok(0)
+        }
+    }
+
+    /// A large file whose upload is stopped after the first megabyte.
+    pub fn stopping(name: &str) -> Source {
+        let progress = Arc::new(Progress::default());
+        let data = Box::new(Stopping(progress.clone(), 0));
+        Source { name: name.into(), size: 1 << 40, data, progress }
+    }
+
+    /// Stops it after a moment.
+    pub fn stop_soon(source: Source) -> Source {
+        let progress = Arc::new(Progress::default());
+        let own = progress.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            own.stop();
+        });
+        source.watched_by(progress)
+    }
+
+    /// Why it was given up, which has to be soon.
+    pub fn cancelled(run: impl FnOnce() -> Result<Uploaded>) -> Cancelled {
+        let start = Instant::now();
+        let error = run().unwrap_err();
+        assert!(start.elapsed() < Duration::from_secs(5), "it took {:?}", start.elapsed());
+        *error.downcast_ref().unwrap_or_else(|| panic!("{error:#}"))
+    }
 
     fn response(body: &str) -> Response {
         Response {
@@ -713,7 +827,10 @@ mod tests {
             let mut source = Source::open(&path).unwrap();
             // What is added in the meantime does not belong to it.
             std::fs::OpenOptions::new().append(true).open(&path).unwrap().write_all(b"more").unwrap();
+            let progress = Arc::new(Progress::default());
+            source = source.watched_by(progress.clone());
             uploader.upload(&mut source).unwrap();
+            assert_eq!((progress.sent(), progress.size()), (3_000_000, 3_000_000));
             std::fs::write(&path, &content).unwrap();
 
             let request = server.join().unwrap();
@@ -736,6 +853,60 @@ mod tests {
         let uploader = Uploader { request_url: base, error_message: "{json:error}".into(), ..Uploader::default() };
         let error = uploader.upload(&mut small()).unwrap_err().to_string();
         assert_eq!(error, "HTTP 403: bad token");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn stopped_uploads_end_at_once() {
+        // The rest is never sent.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let uploader = |listener: &std::net::TcpListener, scheme: &str| Uploader {
+            request_url: format!("{scheme}://{}/", listener.local_addr().unwrap()),
+            body: "Binary".into(),
+            ..Uploader::default()
+        };
+        let own = uploader(&listener, "http");
+        let server = std::thread::spawn(move || {
+            let mut received = Vec::new();
+            let _ = listener.accept().unwrap().0.read_to_end(&mut received);
+            received.len()
+        });
+        assert_eq!(cancelled(|| own.upload(&mut stopping("film.mp4"))), Cancelled { remains: false });
+        assert!((1..3_000_000).contains(&server.join().unwrap()));
+
+        // Neither does it wait for a server that does nothing: one that does not
+        // take the file, and one that does not even greet.
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let large = Source::from_bytes("a", vec![0; 50_000_000]);
+        assert!(!cancelled(|| uploader(&silent, "http").upload(&mut stop_soon(large))).remains);
+        assert!(!cancelled(|| uploader(&silent, "https").upload(&mut stop_soon(small()))).remains);
+
+        // Stopped before the start, it does not even connect.
+        let mut source = small();
+        source.progress().stop();
+        let nowhere = Uploader { request_url: "http://127.0.0.1:9/".into(), ..Uploader::default() };
+        assert!(!cancelled(|| nowhere.upload(&mut source)).remains);
+    }
+
+    #[test]
+    fn it_can_be_too_late_to_stop() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let request_url = format!("http://{}/", listener.local_addr().unwrap());
+        let mut source = small();
+        let progress = source.progress();
+        // Has everything, and takes its time to answer.
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            while progress.stage() != Stage::Waiting {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            progress.stop();
+            std::thread::sleep(Duration::from_millis(200));
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 19\r\n\r\nhttps://i.example/1").unwrap();
+            std::thread::sleep(Duration::from_millis(200));
+        });
+        let uploader = Uploader { request_url, ..Uploader::default() };
+        assert_eq!(uploader.upload(&mut source).unwrap().url, "https://i.example/1");
         server.join().unwrap();
     }
 

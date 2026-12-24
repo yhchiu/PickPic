@@ -2,6 +2,7 @@
 
 use super::{encode, tls, Place, Problem, Protocol, Remote, Server};
 use crate::i18n::t;
+use crate::transfer::{Cancelled, Progress};
 use crate::upload::Source;
 use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use rustls::{ClientConnection, StreamOwned};
@@ -104,12 +105,21 @@ fn open(addresses: impl Iterator<Item = SocketAddr>) -> std::io::Result<TcpStrea
     result
 }
 
+/// Ends it at once, without sending what the system still holds. Other threads
+/// that are waiting for it notice as well.
+fn abort(socket: &TcpStream) {
+    let _ = socket2::SockRef::from(socket).set_linger(Some(Duration::ZERO));
+    let _ = socket.shutdown(Shutdown::Both);
+}
+
 impl Ftp {
-    pub fn connect(server: &Server, password: Option<&str>) -> Result<Self> {
+    pub fn connect(server: &Server, password: Option<&str>, progress: &Progress) -> Result<Self> {
         let (host, port) = server.host_and_port();
         let connected = (host.as_str(), port).to_socket_addrs().and_then(open);
         let stream = connected.map_err(|e| anyhow!("{host}:{port}: {e}"))?;
         let peer = stream.peer_addr()?.ip();
+        let socket = stream.try_clone()?;
+        let _watch = progress.on_stop(move |_| abort(&socket));
         let tls = match server.protocol {
             Protocol::Ftp => None,
             _ => Some(tls::Client::new(&host, &server.fingerprint)?),
@@ -230,9 +240,13 @@ impl Ftp {
     }
 
     fn store(&mut self, name: &str, source: &mut Source) -> Result<()> {
-        let stream = self.passive()?;
+        let (stream, progress) = (self.passive()?, source.progress());
+        // From here on, a file with this name that was there before is gone.
+        progress.check()?;
         let reply = self.command(&format!("STOR {name}"))?;
         ensure!((100..200).contains(&reply.code), "{} {}", reply.code, reply.text);
+        let socket = stream.try_clone()?;
+        let watch = progress.on_stop(move |_| abort(&socket));
         let send = || {
             let mut stream = match &self.tls {
                 Some(tls) => Stream::Tls(Box::new(tls.wrap(stream)?)),
@@ -248,12 +262,20 @@ impl Ftp {
             }
         };
         let sent = send();
+        drop(watch);
         // If it was interrupted, the server knows why.
-        let reply = self.reply();
-        match (sent, reply) {
-            (Ok(()), reply) => reply?.ok().map(drop),
-            (Err(_), Ok(reply)) if !reply.is_done() => bail!("{} {}", reply.code, reply.text),
+        let stored = match (sent, self.reply()) {
+            (Ok(()), reply) => reply.and_then(Reply::ok).map(drop),
+            (Err(_), Ok(reply)) if !reply.is_done() => Err(anyhow!("{} {}", reply.code, reply.text)),
             (Err(e), _) => Err(e),
+        };
+        match stored {
+            Err(reason) if progress.is_stopped() => {
+                let removed = self.command(&format!("DELE {name}")).and_then(Reply::ok);
+                log::info!("stopped: {reason:#}; removed: {:?}", removed.as_ref().map(|reply| reply.code));
+                bail!(Cancelled { remains: removed.is_err() })
+            }
+            stored => stored,
         }
     }
 }
@@ -313,8 +335,9 @@ mod tests {
                 let port = format!("{},{}", data_port >> 8, data_port & 255);
                 control.get_mut().write_all(format!("{}\r\n", reply.replace("PORT", &port)).as_bytes()).unwrap();
                 if word == "STOR" && reply.starts_with('1') {
-                    data.accept().unwrap().0.read_to_end(&mut content).unwrap();
-                    control.get_mut().write_all(b"226 Stored\r\n").unwrap();
+                    let end = data.accept().unwrap().0.read_to_end(&mut content);
+                    let reply: &[u8] = if end.is_ok() { b"226 Stored\r\n" } else { b"426 Broken\r\n" };
+                    control.get_mut().write_all(reply).unwrap();
                 }
                 commands.push(line);
             }
@@ -357,6 +380,26 @@ mod tests {
         let link = server(port).upload(None, &mut source, &context()).unwrap().url;
         assert_eq!(link, format!("ftp://127.0.0.1:{port}/a/b%20%22c/x.png"));
         assert_eq!(thread.join().unwrap().1, b"content");
+    }
+
+    #[test]
+    fn what_was_sent_before_a_stop_is_removed() {
+        use crate::upload::tests::{cancelled, stopping};
+        let attempt = |replies| {
+            let (port, thread) = serve(replies);
+            let reason = cancelled(|| server(port).upload(None, &mut stopping("x.mp4"), &context()));
+            let (commands, content) = thread.join().unwrap();
+            assert!(content.len() < 5_000_000, "{} bytes arrived", content.len());
+            (reason, commands[commands.len() - 3..].join(", "))
+        };
+        const EPSV: (&str, &str) = ("EPSV", "500 What?");
+        const PASV: (&str, &str) = ("PASV", "227 Entering Passive Mode (10,9,8,7,PORT)");
+        const STOR: (&str, &str) = ("STOR", "150 Go");
+        let clean = (Cancelled { remains: false }, "STOR x.mp4, DELE x.mp4, QUIT".into());
+        assert_eq!(attempt(&[EPSV, PASV, STOR]), clean);
+        // One that lets nobody remove anything.
+        let kept = attempt(&[EPSV, PASV, STOR, ("DELE", "550 No")]);
+        assert_eq!(kept, (Cancelled { remains: true }, clean.1));
     }
 
     #[test]

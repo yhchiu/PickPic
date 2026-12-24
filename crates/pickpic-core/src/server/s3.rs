@@ -2,7 +2,7 @@
 
 use super::{encode, Place, Problem, Remote, Server};
 use crate::i18n::t;
-use crate::upload::{agent, Source};
+use crate::upload::{agent, run, Source};
 use anyhow::{anyhow, bail, ensure, Result};
 use chrono::{DateTime, Utc};
 use ring::{digest, hmac};
@@ -102,7 +102,7 @@ impl S3 {
     fn request(&self, place: &Place, mut source: Option<&mut Source>) -> Result<String> {
         let (url, host, path) = self.locate(place);
         let hash = match &mut source {
-            Some(source) => sha256(&mut source.reader()?)?,
+            Some(source) => sha256(&mut source.preview()?)?,
             None => sha256(&mut std::io::empty())?,
         };
         let time = Utc::now();
@@ -124,14 +124,13 @@ impl S3 {
             request = request.header(*name, value);
         }
         request = request.header("Authorization", signature);
-        let reply = match source {
+        let mut reply = match source {
             Some(source) => {
-                let request = request.header("Content-Length", source.size);
-                agent().run(request.body(ureq::SendBody::from_reader(&mut source.reader()?))?)
+                let (request, progress) = (request.header("Content-Length", source.size), source.progress());
+                run(request.body(ureq::SendBody::from_reader(&mut source.reader()?))?, &host, &progress)?
             }
-            None => agent().run(request.body(())?),
+            None => agent().run(request.body(())?).map_err(|e| anyhow!("{host}: {e}"))?,
         };
-        let mut reply = reply.map_err(|e| anyhow!("{host}: {e}"))?;
         if reply.status().is_success() {
             return Ok(url);
         }

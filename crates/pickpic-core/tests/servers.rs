@@ -3,10 +3,13 @@
 use pickpic_core::naming::Context;
 use pickpic_core::server::{Login, Problem, Protocol, Server};
 use pickpic_core::timezone::Zone;
+use pickpic_core::transfer::{Cancelled, Progress, Stage};
 use pickpic_core::upload::Source;
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 fn context() -> Context {
     Context { counter: 7, ..Context::now(0, 0, Zone::System) }
@@ -187,6 +190,98 @@ fn sftp_explains_what_is_wrong() {
     // Something else that listens there.
     let web = failure(own(Protocol::Sftp, 7070));
     assert!(web.starts_with("127.0.0.1:7070: "), "{web}");
+}
+
+/// Leads to a port of this machine, but takes no more than 2 MB per second.
+fn slowly_to(port: u16) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let own = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for client in listener.incoming() {
+            let (mut client, mut server) = (client.unwrap(), TcpStream::connect(("127.0.0.1", port)).unwrap());
+            let (mut answers, mut back) = (server.try_clone().unwrap(), client.try_clone().unwrap());
+            std::thread::spawn(move || {
+                let _ = std::io::copy(&mut answers, &mut back);
+                let _ = back.shutdown(Shutdown::Both);
+            });
+            std::thread::spawn(move || {
+                let mut buffer = [0; 20_000];
+                while let Ok(n @ 1..) = client.read(&mut buffer) {
+                    if server.write_all(&buffer[..n]).is_err() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                let _ = server.shutdown(Shutdown::Both);
+            });
+        }
+    });
+    own
+}
+
+/// Stops the upload when it is that far, and returns how it ended.
+fn stopped_when(
+    server: &Server,
+    password: Option<&str>,
+    size: u32,
+    ready: impl Fn(&Progress) -> bool + Send + 'static,
+) -> (Cancelled, Arc<Progress>) {
+    let progress = Arc::new(Progress::default());
+    let mut source = Source::from_bytes("film.mp4", noise(size)).watched_by(progress.clone());
+    let own = progress.clone();
+    let watcher = std::thread::spawn(move || {
+        while !ready(&own) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        own.stop();
+        Instant::now()
+    });
+    let error = server.upload(password, &mut source, &context()).unwrap_err();
+    let took = watcher.join().unwrap().elapsed();
+    println!("{} {took:?} after {} bytes: {error:#}", server.name, progress.sent());
+    assert!(took < Duration::from_secs(6), "{}: {took:?}", server.name);
+    (*error.downcast_ref().unwrap_or_else(|| panic!("{error:#}")), progress)
+}
+
+#[test]
+#[ignore = "needs a server"]
+fn uploads_can_be_stopped() {
+    let ftp = Server { name: "FTPS".into(), folder: "/tmp/stop-ftp".into(), ..own(Protocol::Ftps, 2123) };
+    let ssh = Server { name: "SFTP".into(), folder: "/tmp/stop-ssh".into(), ..own(Protocol::Sftp, slowly_to(2222)) };
+    let store = format!("http://127.0.0.1:{}", slowly_to(7070));
+    let store = Server { name: "S3".into(), host: store, folder: "stop".into(), ..s3() };
+    std::thread::scope(|scope| {
+        for (server, password, folder) in [
+            (confirmed(ftp), PASSWORD, "/tmp/stop-ftp"),
+            (confirmed(ssh), PASSWORD, "/tmp/stop-ssh"),
+            (store, S3_SECRET, "/srv/s3/shots/stop"),
+        ] {
+            scope.spawn(move || {
+                let file = Path::new(folder).join("film.mp4");
+                send(&server, password, "film.mp4", b"older").unwrap();
+
+                // In the middle.
+                let (reason, progress) = stopped_when(&server, password, 30_000_000, |p| p.sent() > 5_000_000);
+                assert_eq!((reason, progress.stage()), (Cancelled { remains: false }, Stage::Sending));
+                if server.protocol == Protocol::S3 {
+                    // It only replaces something when it is complete.
+                    assert_eq!(std::fs::read(&file).unwrap(), b"older");
+                } else {
+                    assert!(!file.exists(), "{}", file.display());
+                }
+
+                // When everything is on its way.
+                let (reason, _) = stopped_when(&server, password, 3_000_000, |p| p.stage() == Stage::Waiting);
+                assert_eq!(reason, Cancelled { remains: false });
+                assert!(!file.exists(), "{}", file.display());
+
+                // And before anything is, which leaves alone what is there.
+                send(&server, password, "film.mp4", b"older").unwrap();
+                let (reason, _) = stopped_when(&server, password, 10, |_| true);
+                assert_eq!((reason, std::fs::read(&file).unwrap()), (Cancelled { remains: false }, b"older".into()));
+            });
+        }
+    });
 }
 
 #[test]
