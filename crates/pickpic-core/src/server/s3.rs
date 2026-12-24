@@ -161,7 +161,7 @@ impl Remote for S3 {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::context;
+    use super::super::{tests::context, Protocol};
     use super::*;
     use chrono::TimeZone;
 
@@ -199,6 +199,7 @@ mod tests {
     #[test]
     fn buckets_are_part_of_the_path_or_the_host() {
         let mut server = Server {
+            protocol: Protocol::S3,
             user: "id".into(),
             region: "ap-east-2".into(),
             bucket: "shots".into(),

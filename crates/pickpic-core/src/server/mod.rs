@@ -1,6 +1,8 @@
 //! Servers of the user's own to upload to.
 
+mod ftp;
 mod s3;
+mod tls;
 
 use crate::i18n::t;
 use crate::naming::{self, Context};
@@ -12,15 +14,23 @@ use std::fmt;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Protocol {
+    /// Encrypted after a command.
     #[default]
+    Ftps,
+    /// Encrypted from the start, on a port of its own.
+    FtpsImplicit,
+    Ftp,
     S3,
 }
 
 impl Protocol {
-    pub const ALL: [Self; 1] = [Self::S3];
+    pub const ALL: [Self; 4] = [Self::Ftps, Self::FtpsImplicit, Self::Ftp, Self::S3];
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::Ftps => "FTPS",
+            Self::FtpsImplicit => t("FTPS (implicit)", "FTPS（隱含式）"),
+            Self::Ftp => t("FTP (not encrypted)", "FTP（未加密）"),
             Self::S3 => t("S3 (Amazon and compatible)", "S3（Amazon 與相容服務）"),
         }
     }
@@ -28,7 +38,19 @@ impl Protocol {
     /// Also the name in the settings.
     fn id(self) -> &'static str {
         match self {
+            Self::Ftps => "ftps",
+            Self::FtpsImplicit => "ftps-implicit",
+            Self::Ftp => "ftp",
             Self::S3 => "s3",
+        }
+    }
+
+    /// The usual one.
+    pub fn port(self) -> u16 {
+        match self {
+            Self::Ftps | Self::Ftp => 21,
+            Self::FtpsImplicit => 990,
+            Self::S3 => 443,
         }
     }
 }
@@ -40,8 +62,12 @@ pub struct Server {
     pub protocol: Protocol,
     /// Of S3, the address of the service; empty for that of Amazon.
     pub host: String,
-    /// Of S3, the ID of the access key.
+    /// 0 for the usual one. That of S3 is part of the address.
+    pub port: u16,
+    /// Empty to log in to FTP as anybody. Of S3, the ID of the access key.
     pub user: String,
+    /// Of the certificate that the user has confirmed.
+    pub fingerprint: String,
     pub region: String,
     pub bucket: String,
     /// Names the bucket in the path instead of the host name.
@@ -63,7 +89,9 @@ impl Default for Server {
             name: String::new(),
             protocol: Protocol::default(),
             host: String::new(),
+            port: 0,
             user: String::new(),
+            fingerprint: String::new(),
             region: String::new(),
             bucket: String::new(),
             path_style: true,
@@ -81,6 +109,9 @@ impl Default for Server {
 pub enum Problem {
     /// There is no password, or the server does not take it.
     Password { refused: bool },
+    /// Nobody has confirmed yet that this is the right server, or it was another one
+    /// that was confirmed.
+    Identity { fingerprint: String, changed: bool },
 }
 
 impl fmt::Display for Problem {
@@ -88,6 +119,10 @@ impl fmt::Display for Problem {
         f.write_str(match self {
             Self::Password { refused: false } => t("the password is missing", "沒有密碼"),
             Self::Password { refused: true } => t("the password was refused", "密碼不正確"),
+            Self::Identity { changed: false, .. } => t("the server is not confirmed yet", "尚未確認伺服器的身分"),
+            Self::Identity { changed: true, .. } => {
+                t("the server identifies itself differently than before", "伺服器的身分與先前確認的不同")
+            }
         })
     }
 }
@@ -130,21 +165,53 @@ impl Server {
     /// What a password belongs to. It says to which server it may be sent, so it
     /// is never given to another one after a change of the settings.
     pub fn password_id(&self) -> Option<String> {
-        Some(format!("{}://{}@{}", self.protocol.id(), self.user.trim(), self.host.trim()))
+        let (user, protocol) = (self.user.trim(), self.protocol);
+        let place = if protocol == Protocol::S3 { self.host.trim().to_owned() } else { self.authority() };
+        (!user.is_empty()).then(|| format!("{}://{user}@{place}", protocol.id()))
+    }
+
+    /// The port may also be entered behind the host, as in an address.
+    fn host_and_port(&self) -> (String, u16) {
+        let host = self.host.trim();
+        let host = host.split_once("://").map_or(host, |(_, rest)| rest).trim_end_matches('/');
+        let usual = if self.port == 0 { self.protocol.port() } else { self.port };
+        let named = host.rsplit_once(':').filter(|(name, _)| !name.contains(':') || name.ends_with(']'));
+        let (host, port) = match named.and_then(|(name, port)| Some((name, port.parse().ok()?))) {
+            Some((name, port)) => (name, port),
+            None => (host, usual),
+        };
+        (host.trim_start_matches('[').trim_end_matches(']').to_owned(), port)
+    }
+
+    /// The host, and the port if it is not the usual one.
+    fn authority(&self) -> String {
+        let (host, port) = self.host_and_port();
+        let host = if host.contains(':') { format!("[{host}]") } else { host };
+        if port == self.protocol.port() {
+            host
+        } else {
+            format!("{host}:{port}")
+        }
     }
 
     /// For lists: where it is.
     pub fn summary(&self) -> String {
         match self.protocol {
             Protocol::S3 => format!("S3 · {}", self.bucket),
+            other => format!("{} · {}", other.label(), self.authority()),
         }
     }
 
     fn connect(&self, password: Option<&str>) -> Result<Box<dyn Remote>> {
-        ensure!(!self.user.trim().is_empty(), t("the user is missing", "沒有填寫使用者"));
-        let password = password.ok_or(Problem::Password { refused: false })?;
+        if self.protocol != Protocol::S3 {
+            ensure!(!self.host.trim().is_empty(), t("the host is missing", "沒有填寫主機"));
+        }
         match self.protocol {
-            Protocol::S3 => Ok(Box::new(s3::S3::new(self, password)?)),
+            Protocol::Ftps | Protocol::FtpsImplicit | Protocol::Ftp => Ok(Box::new(ftp::Ftp::connect(self, password)?)),
+            Protocol::S3 => {
+                ensure!(!self.user.trim().is_empty(), t("the ID of the access key is missing", "沒有填寫存取金鑰 ID"));
+                Ok(Box::new(s3::S3::new(self, password.ok_or(Problem::Password { refused: false })?)?))
+            }
         }
     }
 
@@ -274,13 +341,34 @@ mod tests {
         let server = Server { host: "files.example".into(), user: "me".into(), name: "A".into(), ..Server::default() };
         let renamed = Server { name: "B".into(), folder: "x".into(), ..server.clone() };
         assert_eq!(server.password_id(), renamed.password_id());
-        let moved = Server { host: "evil.example".into(), ..server.clone() };
-        assert_ne!(server.password_id(), moved.password_id());
+        for other in [
+            Server { host: "evil.example".into(), ..server.clone() },
+            Server { port: 2121, ..server.clone() },
+            Server { protocol: Protocol::Ftp, ..server.clone() },
+            Server { user: "you".into(), ..server.clone() },
+        ] {
+            assert_ne!(server.password_id(), other.password_id());
+        }
+        assert_eq!(Server { user: " ".into(), ..server }.password_id(), None);
+    }
+
+    #[test]
+    fn hosts_may_be_entered_as_addresses() {
+        let parts = |host: &str, port| {
+            let server = Server { host: host.into(), port, ..Server::default() };
+            (server.host_and_port(), server.authority())
+        };
+        let of = |host: &str, port, authority: &str| ((host.to_owned(), port), authority.to_owned());
+        assert_eq!(parts(" files.example ", 0), of("files.example", 21, "files.example"));
+        assert_eq!(parts("ftp://files.example:2121/", 0), of("files.example", 2121, "files.example:2121"));
+        assert_eq!(parts("files.example", 2121), of("files.example", 2121, "files.example:2121"));
+        assert_eq!(parts("2001:db8::1", 0), of("2001:db8::1", 21, "[2001:db8::1]"));
+        assert_eq!(parts("[2001:db8::1]:2121", 0), of("2001:db8::1", 2121, "[2001:db8::1]:2121"));
     }
 
     #[test]
     fn a_missing_password_is_told_apart() {
-        let server = Server { user: "me".into(), bucket: "b".into(), ..Server::default() };
+        let server = Server { protocol: Protocol::S3, user: "me".into(), bucket: "b".into(), ..Server::default() };
         let error = server.log_in(None).unwrap_err().context("Upload failed");
         assert_eq!(error.downcast_ref(), Some(&Problem::Password { refused: false }));
     }

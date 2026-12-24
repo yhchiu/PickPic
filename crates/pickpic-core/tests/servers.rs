@@ -65,6 +65,68 @@ fn s3_explains_what_is_wrong() {
     assert!(elsewhere.starts_with("127.0.0.1:9: "), "{elsewhere}");
 }
 
+const PASSWORD: Option<&str> = Some("correct horse");
+const HOME: &str = "/home/tester";
+
+fn ftp(protocol: Protocol, port: u16) -> Server {
+    Server { protocol, host: "127.0.0.1".into(), port, user: "tester".into(), ..Server::default() }
+}
+
+/// As the settings do after the user has compared the fingerprints.
+fn confirmed(server: Server) -> Server {
+    let Problem::Identity { fingerprint, changed: false } = problem(send(&server, PASSWORD, "a", b"")) else {
+        panic!("it was accepted without asking")
+    };
+    Server { fingerprint, ..server }
+}
+
+#[test]
+#[ignore = "needs a server"]
+fn ftp_takes_files_with_and_without_encryption() {
+    let content = noise(20_000_000);
+    let servers =
+        [confirmed(ftp(Protocol::Ftps, 2121)), confirmed(ftp(Protocol::FtpsImplicit, 2990)), ftp(Protocol::Ftp, 2122)];
+    for server in servers {
+        let id = server.port;
+        let server = Server { folder: format!("up {id}/deep"), subfolder: "%i".into(), ..server };
+        let link = send(&server, PASSWORD, "圖 1.png", &content).unwrap();
+        let scheme = if id == 2990 { "ftps" } else { "ftp" };
+        assert_eq!(link, format!("{scheme}://127.0.0.1:{id}/home/tester/up%20{id}/deep/7/%E5%9C%96%201.png"));
+        assert!(std::fs::read(format!("{HOME}/up {id}/deep/7/圖 1.png")).unwrap() == content);
+
+        let server = Server { folder: format!("/tmp/ftp-{id}"), subfolder: String::new(), ..server };
+        assert_eq!(
+            send(&server, PASSWORD, "empty", b"").unwrap(),
+            format!("{scheme}://127.0.0.1:{id}/tmp/ftp-{id}/empty")
+        );
+        let tested = server.test(PASSWORD, &context()).unwrap();
+        assert_eq!((tested.left, tested.unreachable), (None, None));
+        let names: Vec<_> =
+            std::fs::read_dir(format!("/tmp/ftp-{id}")).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names, ["empty"]);
+    }
+}
+
+#[test]
+#[ignore = "needs a server"]
+fn ftp_explains_what_is_wrong() {
+    let server = confirmed(ftp(Protocol::Ftps, 2121));
+    assert_eq!(problem(send(&server, None, "a", b"")), Problem::Password { refused: false });
+    assert_eq!(problem(send(&server, Some("wrong"), "a", b"")), Problem::Password { refused: true });
+    let other = Server { fingerprint: "00:11".into(), ..server.clone() };
+    assert!(matches!(problem(send(&other, PASSWORD, "a", b"")), Problem::Identity { changed: true, .. }));
+    let failure = |server: Server| format!("{:#}", send(&server, PASSWORD, "a", b"").unwrap_err());
+    let forbidden = failure(Server { folder: "/etc".into(), ..server.clone() });
+    assert!(forbidden.starts_with("553 "), "{forbidden}");
+    let nowhere = failure(Server { folder: "/etc/pickpic".into(), ..server.clone() });
+    assert!(nowhere.starts_with("pickpic: 550 "), "{nowhere}");
+    // One that insists on encryption, and one that does not offer any.
+    let open = failure(ftp(Protocol::Ftp, 2121));
+    assert!(open.starts_with("530 "), "{open}");
+    let closed = failure(ftp(Protocol::Ftps, 2122));
+    assert!(closed.starts_with("the server does not encrypt connections: 530 "), "{closed}");
+}
+
 #[test]
 #[ignore = "needs a server"]
 fn a_test_leaves_nothing_behind() {

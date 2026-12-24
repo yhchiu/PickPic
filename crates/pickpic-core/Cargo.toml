@@ -34,6 +34,7 @@ toml = "0.9"
 ttf-parser = "0.25"
 # ureq's default provider, aws-lc, aborts on Windows 7 for want of ProcessPrng.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
 webp = { version = "0.3", default-features = false }
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
 
