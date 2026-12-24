@@ -30,15 +30,30 @@
 
 ## 安裝
 
-**Debian、Ubuntu**
+安裝檔分成完整版與 lite 版。程式完全相同，差別只在有沒有附上辨識文字要用的模型；其他功能都一樣。
 
-```sh
-sudo apt install ./pickpic_0.6.0_amd64.deb
-```
+| 系統 | 完整版（約 35 MB） | lite 版（約 8～11 MB） |
+|---|---|---|
+| Windows | `pickpic-0.6.1-windows-x64.zip`、`…-x86.zip` | `pickpic-0.6.1-windows-x64-lite.zip`、`…-x86-lite.zip` |
+| Debian、Ubuntu | `pickpic_0.6.1_amd64.deb` 加上 `pickpic-ocr-models_0.6.1_all.deb` | 只裝 `pickpic_0.6.1_amd64.deb` |
+| 其他 Linux | `pickpic-0.6.1-linux-x86_64.tar.gz` | `pickpic-0.6.1-linux-x86_64-lite.tar.gz` |
 
 **Windows**：解壓縮 zip 後執行 `pickpic.exe`。設定與圖片預設放在同一個資料夾；刪除其中名為 `portable` 的檔案，就會改放在使用者設定檔。
 
-`models` 資料夾（約 31 MB）是辨識文字用的。用不到這項功能的話可以刪除，其他功能不受影響。
+**Debian、Ubuntu**
+
+```sh
+sudo apt install ./pickpic_0.6.1_amd64.deb ./pickpic-ocr-models_0.6.1_all.deb
+```
+
+從 0.6.0 升級時請兩個一起裝：0.6.0 的模型包在程式的套件裡，只升級程式就不能辨識文字了。
+
+**之後才想補裝模型**
+
+- Windows 與 tar.gz：解壓縮 `pickpic-0.6.1-models.zip`，把裡面的 `models` 資料夾放到程式旁邊。
+- Debian、Ubuntu：安裝 `pickpic-ocr-models_0.6.1_all.deb`。
+
+不必重新啟動 PickPic。不想要了，刪除 `models` 資料夾或移除套件即可。
 
 ## 使用
 
@@ -75,6 +90,8 @@ sudo apt install ./pickpic_0.6.0_amd64.deb
 - **插入圖片**：`Ctrl+V` 貼上；在編輯器裡也可以按 `I` 選檔案，或直接拖進視窗。
 
 ### 辨識文字
+
+需要模型，見[安裝](#安裝)；沒有模型時，程式會說明要下載哪個檔案。
 
 選擇「辨識文字」並框選範圍後，文字會直接複製，並開啟視窗供檢查與修改。
 
@@ -167,7 +184,8 @@ tools/package.sh                # 產生 dist/ 下的安裝檔
 | 瀏覽器長頁面（Chromium、Firefox） | `docker run --rm --init --shm-size 512m -v "$PWD:/work" pickpic-browser tools/e2e-browser.sh target/linux/release/pickpic` |
 | Windows 測試（Wine 模擬 Windows 7） | `docker run --rm --init -v "$PWD:/work" pickpic-windows tools/smoke-windows.sh 執行檔` |
 | Windows 7 相容性 | `python3 tools/check_win7_imports.py 執行檔`（封裝時也會自動執行） |
-| `.deb` 在乾淨的 Debian 上安裝 | `tools/test-deb.sh dist/pickpic_0.6.0_amd64.deb debian:buster-slim` |
+| `.deb` 在乾淨的 Debian 上安裝，有模型與沒有模型 | `tools/test-deb.sh dist/pickpic_0.6.1_amd64.deb dist/pickpic-ocr-models_0.6.1_all.deb debian:buster-slim`（後面再加舊版的 `.deb`，會一併測試升級） |
+| zip 與 tar.gz，完整版、lite 版與補裝模型 | `tools/test-archives.sh` |
 
 程式分成三個套件：`pickpic-core`（與平台無關的邏輯）、`pickpic-platform`（作業系統介面）、`pickpic`（介面與程式本體）。設計決策記錄在 [docs/adr](docs/adr)。
 
@@ -175,4 +193,4 @@ tools/package.sh                # 產生 dist/ 下的安裝檔
 
 PickPic 是自由軟體，依 [GNU 通用公共授權條款第 3 版](LICENSE)（GPL-3.0-only）發布，不提供任何擔保。
 
-內含的第三方函式庫各有其授權，全文附在安裝檔的 `THIRD-PARTY-LICENSES.txt`（`.deb` 則在 `/usr/share/doc/pickpic/`）。辨識文字使用 [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) 的 PP-OCRv6 模型，繁簡字對照取自 [OpenCC](https://github.com/BYVoid/OpenCC)，兩者都採用 Apache License 2.0。
+內含的第三方函式庫各有其授權，全文附在安裝檔的 `THIRD-PARTY-LICENSES.txt`（`.deb` 則在 `/usr/share/doc/pickpic/`），模型的授權則在 `models` 資料夾裡。辨識文字使用 [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) 的 PP-OCRv6 模型，繁簡字對照取自 [OpenCC](https://github.com/BYVoid/OpenCC)，兩者都採用 Apache License 2.0。
