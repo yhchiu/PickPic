@@ -154,7 +154,10 @@ impl fmt::Display for Problem {
             Self::Password { refused: true } => t("the password was refused", "密碼不正確"),
             Self::Identity { changed: false, .. } => t("the server is not confirmed yet", "尚未確認伺服器的身分"),
             Self::Identity { changed: true, .. } => {
-                t("the server identifies itself differently than before", "伺服器的身分與先前確認的不同")
+                t(
+                    "the server identifies itself differently than before. If you know why, forget its fingerprint in the settings",
+                    "伺服器的指紋與先前確認的不同。若確定沒有問題，請到設定裡清除舊指紋",
+                )
             }
         })
     }
@@ -208,6 +211,11 @@ impl Server {
         (!user.is_empty()).then(|| format!("{}://{user}@{place}", protocol.id()))
     }
 
+    /// What a fingerprint belongs to.
+    pub fn identity(&self) -> String {
+        format!("{}://{}", self.protocol.id(), self.authority())
+    }
+
     /// The port may also be entered behind the host, as in an address.
     fn host_and_port(&self) -> (String, u16) {
         let host = self.host.trim();
@@ -219,6 +227,14 @@ impl Server {
             None => (host, usual),
         };
         (host.trim_start_matches('[').trim_end_matches(']').to_owned(), port)
+    }
+
+    /// Takes apart what was entered as the host.
+    pub fn tidy(&mut self) {
+        if self.protocol != Protocol::S3 {
+            let (host, port) = self.host_and_port();
+            (self.host, self.port) = (host, if port == self.protocol.port() { 0 } else { port });
+        }
     }
 
     /// The host, and the port if it is not the usual one.
@@ -410,6 +426,14 @@ mod tests {
         assert_eq!(parts("files.example", 2121), of("files.example", 2121, "files.example:2121"));
         assert_eq!(parts("2001:db8::1", 0), of("2001:db8::1", 22, "[2001:db8::1]"));
         assert_eq!(parts("[2001:db8::1]:2121", 0), of("2001:db8::1", 2121, "[2001:db8::1]:2121"));
+
+        for host in ["sftp://files.example:2222/", "files.example:22", "[2001:db8::1]:2222", "2001:db8::1"] {
+            let entered = Server { host: host.into(), ..Server::default() };
+            let mut tidy = entered.clone();
+            tidy.tidy();
+            assert_eq!(tidy.identity(), entered.identity());
+            assert_eq!((tidy.host.contains('/'), tidy.port), (false, if host.contains("2222") { 2222 } else { 0 }));
+        }
     }
 
     #[test]

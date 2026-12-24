@@ -4,6 +4,8 @@ use pickpic_core::naming::Context;
 use pickpic_core::server::{Login, Problem, Protocol, Server};
 use pickpic_core::timezone::Zone;
 use pickpic_core::upload::Source;
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::path::Path;
 
 fn context() -> Context {
@@ -198,4 +200,22 @@ fn a_test_leaves_nothing_behind() {
     // Reading needs a signature there, so this is not a public address.
     server.address = "http://127.0.0.1:7070/shots/tested".into();
     assert_eq!(server.test(S3_SECRET, &context()).unwrap().unreachable.unwrap(), "HTTP 403");
+
+    // One that shows what is in the folder.
+    let web = TcpListener::bind("127.0.0.1:0").unwrap();
+    server.address = format!("http://{}", web.local_addr().unwrap());
+    server.subfolder = "%i".into();
+    let answers = std::thread::spawn(move || {
+        let (mut client, _) = web.accept().unwrap();
+        let mut request = [0; 4096];
+        let n = client.read(&mut request).unwrap();
+        let path = String::from_utf8_lossy(&request[..n]).split(' ').nth(1).unwrap().to_owned();
+        let content = std::fs::read(format!("/srv/s3/shots/tested{path}")).unwrap();
+        write!(client, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", content.len()).unwrap();
+        client.write_all(&content).unwrap();
+        path
+    });
+    let tested = server.test(S3_SECRET, &context()).unwrap();
+    assert_eq!((tested.left, tested.unreachable), (None, None));
+    assert_eq!(answers.join().unwrap(), "/7/pickpic-test.txt");
 }

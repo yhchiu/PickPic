@@ -1,12 +1,14 @@
 //! Captures at regular intervals, which go on beside everything else.
 
+use super::uploads::Next;
 use super::{App, Command};
-use crate::tasks::Meta;
+use crate::tasks::{Destination, Meta};
 use crate::views::small::Toast;
 use anyhow::{Context as _, Result};
 use pickpic_core::config::{Action, AfterCapture, Trigger, Workflow};
 use pickpic_core::i18n::t;
 use pickpic_core::schedule::Schedule;
+use pickpic_core::server::{Problem, Server};
 use pickpic_core::{Rect, RgbaImage};
 use pickpic_platform::{Desktop, Screen};
 use std::path::PathBuf;
@@ -48,16 +50,78 @@ impl App {
         if self.shared.auto.is_some() {
             return self.stop_auto(target);
         }
+        if self.preparing.take().is_some() {
+            let title = t("Auto capture was not started", "自動擷取未開始");
+            return self.show_toast(target, Toast::new(title, ""));
+        }
+        if self.adopt_auto(target).is_none() {
+            return;
+        }
+        self.auto_runs += 1;
+        let number = self.auto_runs;
+        self.preparing = Some(number);
+        let settings = self.active_settings();
+        let destination = settings.after_capture.unattended().upload.then(|| self.shared.destination(&settings.upload));
+        if let Some(Ok(Destination::Server(server))) = destination {
+            // Later nobody may be there to answer its questions.
+            self.show_toast(target, Toast::new(t("Connecting…", "連線中…"), server.name.clone()));
+            return self.log_in_for_auto(*server, number, hide);
+        }
+        self.launch_auto(target, number, hide);
+    }
+
+    /// What to do every time, unless that is impossible now.
+    fn adopt_auto(&mut self, target: &ActiveEventLoop) -> Option<Action> {
         // A recording or another capture still needs the settings it began with.
         if self.job.is_some() || self.is_choosing() {
-            return log::info!("auto capture cannot start now");
+            log::info!("auto capture cannot start now");
+            return None;
         }
-        let trigger = self.shared.settings.auto_trigger();
-        let Some(action) = self.adopt(target, trigger) else { return };
+        let action = self.adopt(target, self.shared.settings.auto_trigger())?;
         if !action.repeats() {
             let text = t("This cannot be done automatically:", "這個動作不能自動執行：");
-            return self.fail(target, format!("{text} {}", action.label()));
+            self.fail(target, format!("{text} {}", action.label()));
+            return None;
         }
+        Some(action)
+    }
+
+    /// Answers with [`Command::AutoLoggedIn`].
+    pub(super) fn log_in_for_auto(&mut self, server: Server, number: u32, hide: bool) {
+        let (secrets, proxy) = (self.shared.secrets.clone(), self.shared.proxy.clone());
+        std::thread::spawn(move || {
+            let result = secrets.using(&server, true, |password| server.log_in(password));
+            let _ = proxy.send_event(Command::AutoLoggedIn(number, hide, server.into(), result));
+        });
+    }
+
+    pub(super) fn auto_logged_in(
+        &mut self,
+        target: &ActiveEventLoop,
+        number: u32,
+        hide: bool,
+        server: Server,
+        result: Result<()>,
+    ) {
+        if self.preparing != Some(number) {
+            return;
+        }
+        if let Err(e) = result {
+            if let Some(problem) = e.downcast_ref::<Problem>() {
+                return self.ask(target, server, problem.clone(), Next::Auto(number, hide));
+            }
+            // It may work later, and until then the files are kept.
+            log::warn!("{}: {e:#}", server.name);
+        }
+        self.launch_auto(target, number, hide);
+    }
+
+    pub(super) fn launch_auto(&mut self, target: &ActiveEventLoop, number: u32, hide: bool) {
+        if self.preparing != Some(number) {
+            return;
+        }
+        self.preparing = None;
+        let Some(action) = self.adopt_auto(target) else { return };
         if hide {
             // It stays within reach in the task bar, as there may be no tray.
             self.hide_main(true);

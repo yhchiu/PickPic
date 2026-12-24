@@ -11,6 +11,7 @@ mod logging;
 mod raster;
 mod reading;
 mod recorder;
+mod secrets;
 mod select;
 mod tasks;
 mod tray;

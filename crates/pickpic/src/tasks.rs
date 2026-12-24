@@ -2,9 +2,11 @@
 
 use crate::app::{Command, Proxy};
 use crate::recorder::Recording;
+use crate::secrets::Secrets;
 use anyhow::{anyhow, Result};
 use pickpic_core::config::{AfterCapture, Paths, Settings, Workflow};
 use pickpic_core::i18n::t;
+use pickpic_core::server::Server;
 use pickpic_core::upload::{Source, Uploaded, Uploader};
 use pickpic_core::{naming, output, program, RgbaImage};
 use std::path::{Path, PathBuf};
@@ -41,16 +43,6 @@ pub struct Saved {
     pub tasks: AfterCapture,
     /// Why the effects, saving or one of the external programs did not work.
     pub failure: Option<String>,
-}
-
-pub struct Uploading {
-    pub result: Result<Uploaded>,
-    pub open_url: bool,
-    /// History entry the link belongs to.
-    pub entry: Option<i64>,
-    /// The file that was sent, and the automatic captures it belongs to.
-    pub file: Option<PathBuf>,
-    pub auto: Option<u32>,
 }
 
 pub fn context(settings: &Settings, meta: &Meta, width: u32, height: u32) -> naming::Context {
@@ -151,38 +143,63 @@ pub fn save_now(image: &RgbaImage, meta: &Meta, settings: &Settings, paths: &Pat
 
 pub enum Payload {
     File(PathBuf),
-    /// Name without extension is derived from the settings.
-    Image(Arc<RgbaImage>, Meta),
+    /// Its name is derived from the settings.
+    Image(Arc<RgbaImage>),
 }
 
-/// Sends to the chosen destination; answers with [`Command::Uploaded`].
-pub fn upload(
-    payload: Payload,
-    entry: Option<i64>,
-    auto: Option<u32>,
-    uploader: Uploader,
-    settings: &Settings,
-    proxy: Proxy,
-) {
-    let settings = settings.clone();
-    let file = if let Payload::File(path) = &payload { Some(path.clone()) } else { None };
+pub enum Destination {
+    /// One that takes files from anybody who fills in its form.
+    Web(Box<Uploader>),
+    Server(Box<Server>),
+}
+
+impl Destination {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Web(uploader) => &uploader.name,
+            Self::Server(server) => &server.name,
+        }
+    }
+}
+
+/// An upload with all it needs, so that it can be tried again.
+pub struct Delivery {
+    pub payload: Payload,
+    /// History entry the link belongs to.
+    pub entry: Option<i64>,
+    /// Number of the automatic captures it belongs to.
+    pub auto: Option<u32>,
+    pub destination: Destination,
+    /// For the names of the file and its folder.
+    pub names: naming::Context,
+    pub settings: Settings,
+}
+
+/// Answers with [`Command::Uploaded`].
+pub fn upload(delivery: Box<Delivery>, secrets: Arc<Secrets>, proxy: Proxy) {
     std::thread::spawn(move || {
-        let run = || {
-            let mut source = match payload {
-                Payload::File(path) => Source::open(&path)?,
-                Payload::Image(image, meta) => {
-                    let ctx = context(&settings, &meta, image.width(), image.height());
-                    let format = settings.output.format.or_png(image.width(), image.height());
-                    let stem = naming::file_stem(&settings.output.file_name, &ctx);
-                    let bytes = output::encode(&image, format, &settings.output.compression)?;
-                    Source::from_bytes(format!("{stem}.{}", format.extension()), bytes)
-                }
-            };
-            uploader.upload(&mut source)
-        };
-        let (result, open_url) = (run(), settings.upload.open_url);
-        let _ = proxy.send_event(Command::Uploaded(Uploading { result, open_url, entry, file, auto }));
+        let result = deliver(&delivery, &secrets);
+        let _ = proxy.send_event(Command::Uploaded(delivery, result));
     });
+}
+
+fn deliver(delivery: &Delivery, secrets: &Arc<Secrets>) -> Result<Uploaded> {
+    let Delivery { payload, auto, destination, names, settings, .. } = delivery;
+    let mut source = match payload {
+        Payload::File(path) => Source::open(path)?,
+        Payload::Image(image) => {
+            let format = settings.output.format.or_png(image.width(), image.height());
+            let stem = naming::file_stem(&settings.output.file_name, names);
+            let bytes = output::encode(image, format, &settings.output.compression)?;
+            Source::from_bytes(format!("{stem}.{}", format.extension()), bytes)
+        }
+    };
+    match destination {
+        Destination::Web(uploader) => uploader.upload(&mut source),
+        Destination::Server(server) => {
+            secrets.using(server, auto.is_none(), |password| server.upload(password, &mut source, names))
+        }
+    }
 }
 
 /// Opens a file, folder or link with the system's default program.

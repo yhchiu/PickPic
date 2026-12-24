@@ -1,7 +1,9 @@
 //! The main window: start captures, browse the history, change settings.
 
+use super::servers::Servers;
 use super::tools::Tools;
 use super::{card, effects, field, fit, heading, options, programs, workflows, FULL};
+use crate::app::uploads::is_web;
 use crate::app::{Command, Shared};
 use crate::gui::{Cx, View, ACCENT, DANGER, ON_ACCENT};
 use crate::tasks::{self, Payload};
@@ -76,6 +78,7 @@ pub struct Main {
     thumbnails: HashMap<i64, Thumbnail>,
     previews: effects::Previews,
     pub tools: Tools,
+    pub servers: Servers,
     autostart: bool,
 }
 
@@ -91,6 +94,7 @@ impl Main {
             thumbnails: HashMap::new(),
             previews: effects::Previews::default(),
             tools: Tools::default(),
+            servers: Servers::default(),
             autostart: pickpic_platform::autostart(),
         }
     }
@@ -302,7 +306,7 @@ impl Main {
                             cx.shared.clipboard.set_text(url);
                             ui.close();
                         }
-                        if ui.button(t("Open link", "開啟連結")).clicked() {
+                        if is_web(url) && ui.button(t("Open link", "開啟連結")).clicked() {
                             tasks::open_external(url);
                             ui.close();
                         }
@@ -420,6 +424,7 @@ impl Main {
                     ));
                 });
             }
+            self.servers.rows(ui, shared);
             let mut removed = None;
             for (path, uploader) in &shared.uploaders {
                 ui.horizontal(|ui| {
@@ -441,7 +446,9 @@ impl Main {
                 shared.uploaders = upload::list(&shared.paths.uploaders_dir());
             }
         });
+        self.servers.form(ui, shared);
         ui.horizontal(|ui| {
+            self.servers.add_button(ui, shared);
             if ui.button(t("Import ShareX uploader (.sxcu)…", "匯入 ShareX 上傳設定 (.sxcu)…")).clicked() {
                 let proxy = shared.proxy.clone();
                 std::thread::spawn(move || {
@@ -589,6 +596,9 @@ impl View for Main {
                 Page::History => {}
             });
         });
+        if self.page != Page::Upload {
+            std::mem::take(&mut self.servers).leave(cx.shared);
+        }
         // Wait for the end of a drag instead of writing the file at every step.
         if cx.shared.settings != self.saved && !ui.input(|i| i.pointer.any_down()) {
             cx.shared.send(Command::SettingsChanged(Box::new(self.saved.clone())));

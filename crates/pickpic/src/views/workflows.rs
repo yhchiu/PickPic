@@ -187,6 +187,9 @@ fn own_settings(ui: &mut egui::Ui, shared: &Shared, workflow: &mut Workflow) {
             ui.horizontal_wrapped(|ui| {
                 ui.selectable_value(chosen, String::new(), t("None", "不上傳"));
                 ui.selectable_value(chosen, "Imgur".to_owned(), "Imgur");
+                for server in &shared.settings.servers {
+                    ui.selectable_value(chosen, server.name.clone(), &server.name);
+                }
                 for (_, uploader) in &shared.uploaders {
                     ui.selectable_value(chosen, uploader.name.clone(), &uploader.name);
                 }

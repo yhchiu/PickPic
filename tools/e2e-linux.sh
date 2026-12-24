@@ -8,13 +8,14 @@
 # light theme and MP4 recording, "edit" the tools of the editor and what can be done
 # while selecting, "flows" external programs and workflows, "sound" recordings with
 # sound, "effects" image effects, "tools" the ruler and the page of tools, "text"
-# reading text, which needs the models: run tools/fetch-models.sh first.
+# reading text, which needs the models: run tools/fetch-models.sh first, "servers"
+# uploads to servers.
 set -u
 if [ -z "${PICKPIC_E2E_PART:-}" ]; then
     logs=$(mktemp -d)
     trap 'rm -rf "$logs"' EXIT
     run() { PICKPIC_E2E_PART=$1 "$(dirname "$0")/with-xvfb.sh" dbus-run-session -- "$0" "$2" "${3:-}" > "$logs/$1" 2>&1; }
-    parts="main zh edit flows sound effects text tools" status=0 jobs=()
+    parts="main zh edit flows sound effects text tools servers" status=0 jobs=()
     for part in $parts; do run "$part" "$@" & jobs+=($!); done
     for job in "${jobs[@]}"; do wait "$job" || status=1; done
     for part in $parts; do
@@ -674,6 +675,278 @@ PERL
     send quit
     until_true sh -c '! kill -0 "$0"' "$app"
     sed -i '/Upload failed/d' "$log"
+    finish
+fi
+
+if [ "$PICKPIC_E2E_PART" = servers ]; then
+    # Programs find it on the bus; its password is given here.
+    mkdir -p "$HOME/.local/share/keyrings"
+    keyring() { printf 'secret' | gnome-keyring-daemon --unlock --components=secrets > /dev/null 2>&1; }
+    keyring
+    # Where it is started again when something asks for it.
+    dbus-update-activation-environment HOME XDG_RUNTIME_DIR DISPLAY
+    . "$(dirname "$0")/servers.sh"
+    home=/home/tester log=$HOME/.local/share/pickpic/pickpic.log
+    cat >> "$settings" <<'TOML'
+[[workflows]]
+name = "Watch"
+action = "fullscreen"
+destination = "Backup"
+[workflows.output]
+subfolder = "watch"
+file_name = "watch-%i"
+[workflows.after_capture]
+upload = true
+[[servers]]
+name = "Backup"
+protocol = "ftps"
+host = "127.0.0.1"
+port = 2121
+user = "tester"
+folder = "backup"
+subfolder = "%i"
+file_name = "screen"
+TOML
+    start() {
+        "$bin" "$@" & app=$!
+        pids+=("$app")
+        until_true test -S "$XDG_RUNTIME_DIR/pickpic.sock"
+        sleep 0.5
+    }
+    stop() {
+        send quit
+        until_true sh -c '! kill -0 "$0"' "$app"
+    }
+    picture() { convert -size "$1" xc:'#C02020' "$work/$2"; }
+    question() { xdotool search --onlyvisible --name "$1\$" 2>/dev/null; }
+    questions_are() { [ "$(question "$1" | wc -l)" = "$2" ]; }
+    answer() { # answer SERVER [KEY...] types into the window, or accepts what it asks
+        until_true questions_are "$1" 1
+        local window
+        window=$(question "$1")
+        xdotool windowfocus "$window" sleep 0.4
+        "${@:2}" "$window"
+        until_true sh -c '! xdotool getwindowname "$0"' "$window"
+    }
+    password() { xdotool type --delay 15 "$password" && xdotool sleep 0.1 key Return; }
+    trust() { # The button on the right.
+        local X Y WIDTH HEIGHT
+        eval "$(xdotool getwindowgeometry --shell "$1" | grep -E '^(X|Y|WIDTH|HEIGHT)=')"
+        xdotool mousemove --window "$1" $((WIDTH - 70)) $((HEIGHT - 28)) click 1
+    }
+    dismiss() { xdotool key Escape; }
+    kept() { secret-tool lookup application pickpic server "$1"; }
+    kept_is() { [ "$(kept "$1")" = "$2" ]; }
+    logged() { test "$(grep -c "$1" "$log")" = "$2"; }
+
+    start
+    until_true xdotool search --name '^PickPic$'
+    main=$(xdotool search --name '^PickPic$' | tail -1)
+    xdotool windowmove "$main" 150 60 windowfocus "$main" sleep 1.2 mousemove 232 392 click 1 sleep 0.6
+    look page
+    xdotool mousemove 480 294 click 1 sleep 0.6
+    fill() { # fill Y TEXT [X]
+        xdotool mousemove "${3:-560}" "$1" click 1 sleep 0.15 key ctrl+a type --delay 15 "$2"
+        sleep 0.15
+    }
+    look added
+    fill 454 127.0.0.1
+    fill 454 2222 780
+    fill 488 tester
+    fill 591 shots
+    fill 626 '%i'
+    xdotool mousemove 700 500 click --repeat 20 5 sleep 0.5
+    look filled
+    bottom=$((743 - 122))
+    xdotool mousemove 426 $bottom click 1
+    check "an unknown host has to be confirmed" until_true questions_are 'Server 1' 1
+    sleep 0.4
+    look question-host
+    answer 'Server 1' trust
+    until_true grep -q '^fingerprint = "SHA256' "$settings"
+    fingerprint=$(sed -n 's/^fingerprint = "\(SHA256.*\)"/\1/p' "$settings")
+    echo "      fingerprint: $fingerprint"
+    check "with the fingerprint that the host has" sh -c \
+        'cat /etc/ssh/ssh_host_*.pub | ssh-keygen -lf - | grep -qF " $0 "' "${fingerprint:-none}"
+    password="wrong horse"
+    until_true questions_are 'Server 1' 1
+    sleep 0.4
+    look question-password
+    answer 'Server 1' password
+    password="correct horse"
+    until_true questions_are 'Server 1' 1
+    sleep 0.4
+    look question-refused
+    answer 'Server 1' password
+    sleep 1
+    look tested
+    check "the test leaves no file behind" test -d $home/shots -a -z "$(find $home/shots -type f)"
+    ssh_id=sftp://tester@127.0.0.1:2222
+    check "the keyring has the password" until_true kept_is $ssh_id "correct horse"
+    check "which is not in the settings" sh -c '! grep -r "correct horse" "$0"' "$HOME/.config/pickpic"
+
+    # The new one is chosen as the destination.
+    picture 64x48 first.png
+    send upload "$work/first.png"
+    check "a file is uploaded" until_true cmp "$work/first.png" $home/shots/0/first.png
+    check "its place is copied" until_true clipboard_is sftp://127.0.0.1:2222$home/shots/0/first.png
+    sleep 0.3
+    look uploaded
+    stop
+    start --hidden
+    picture 65x48 second.png
+    send upload "$work/second.png"
+    check "after a restart the password is still known" until_true cmp "$work/second.png" $home/shots/0/second.png
+    check "nobody was asked again" logged 'the password is missing' 0
+
+    # Two uploads while the server has another password.
+    echo 'tester:battery staple' | chpasswd
+    picture 66x48 third.png
+    picture 67x48 fourth.png
+    send upload "$work/third.png"
+    send upload "$work/fourth.png"
+    check "both uploads notice a new password" until_true logged 'Server 1: the password was refused' 2
+    sleep 0.4
+    check "but ask only once" questions_are 'Server 1' 1
+    look question-again
+    password="battery staple"
+    answer 'Server 1' password
+    check "the answer is for both" until_true cmp "$work/third.png" $home/shots/0/third.png
+    check "of them" until_true cmp "$work/fourth.png" $home/shots/0/fourth.png
+    check "the keyring has the new one" until_true kept_is $ssh_id "battery staple"
+    echo 'tester:correct horse' | chpasswd
+    picture 68x48 fifth.png
+    send upload "$work/fifth.png"
+    answer 'Server 1' dismiss
+    check "an upload can be cancelled" until_true logged 'ERROR.*Upload failed: the password was refused' 1
+    sleep 0.3
+    look cancelled
+    stop
+
+    # Started anew, the keyring is locked. It has a window of its own to ask for its
+    # password.
+    unlocking() { xdotool search --onlyvisible --class gcr-prompter; }
+    pkill gnome-keyring
+    sleep 0.3
+    start --hidden
+    picture 70x48 locked.png
+    send upload "$work/locked.png"
+    check "a locked keyring can be opened" until_true unlocking
+    sleep 0.8
+    look unlock-keyring
+    xdotool type --delay 15 secret
+    xdotool sleep 0.2 key Return
+    sleep 1
+    questions_are 'Server 1' 1 && password="correct horse" && answer 'Server 1' password
+    check "and has the password" until_true cmp "$work/locked.png" $home/shots/0/locked.png
+    stop
+
+    # With another host than before.
+    sed -i 's/^fingerprint = "SHA256:.*/fingerprint = "SHA256:other"/' "$settings"
+    start --hidden
+    send upload "$work/fifth.png"
+    check "another fingerprint is refused" until_true logged 'ERROR.*identifies itself differently' 1
+    check "without a question" questions_are 'Server 1' 0
+    sleep 0.3
+    look changed
+    stop
+    sed -i "s|^fingerprint = \"SHA256:.*|fingerprint = \"$fingerprint\"|" "$settings"
+
+    # Without a keyring, or if the user does not want to open it.
+    pkill gnome-keyring
+    sleep 0.3
+    start --hidden
+    password="correct horse"
+    send upload "$work/fifth.png"
+    until_true unlocking
+    xdotool sleep 0.8 key Escape
+    answer 'Server 1' password
+    check "without a keyring a password works, too" until_true cmp "$work/fifth.png" $home/shots/0/fifth.png
+    check "but is not kept" until_true logged 'only known until the program ends' 1
+    picture 69x48 sixth.png
+    send upload "$work/sixth.png"
+    check "until the end it is not asked for" until_true cmp "$work/sixth.png" $home/shots/0/sixth.png
+    stop
+    # The one that was started by itself would stay locked.
+    pkill gcr-prompter
+    pkill gnome-keyring
+    sleep 0.3
+    keyring
+
+    # Everything is asked before the first automatic capture.
+    sed -i 's/^workflow = .*/workflow = "Watch"/; s/^limit = .*/limit = 2/; s/^interval_seconds = .*/interval_seconds = 1/' "$settings"
+    echo untouched | xclip -selection clipboard
+    start --hidden
+    send auto-capture
+    until_true questions_are Backup 1
+    sleep 0.4
+    look question-certificate
+    sleep 1.5
+    check "auto capture waits for the answer" test ! -e "$pictures/watch"
+    answer Backup trust
+    until_true grep -q '^fingerprint = "[0-9A-Fa-f]*:' "$settings"
+    confirmed=$(sed -n 's/^fingerprint = "\([0-9A-Fa-f:]*\)"/\1/p' "$settings" | grep :)
+    check "a certificate is confirmed by its fingerprint" sh -c \
+        'openssl x509 -in /srv/cert.pem -noout -fingerprint -sha256 | grep -qi "=$0\$"' "${confirmed:-none}"
+    answer Backup password
+    check "then it starts" until_true test -s "$pictures/watch/watch-1.png"
+    check "pictures are uploaded over FTP" until_true cmp "$pictures/watch/watch-1.png" $home/backup/1/screen.png
+    check "all of them" until_true cmp "$pictures/watch/watch-2.png" $home/backup/2/screen.png
+    until_true logged 'auto capture ended: 2 taken, 0 failed' 1
+    check "it takes as many as it should" logged 'auto capture ended: 2 taken, 0 failed' 1
+    check "and leaves the clipboard alone" clipboard_is untouched
+    stop
+
+    # In Chinese, with a key and with storage like S3.
+    sed -i 's/^language = .*/language = "traditional-chinese"/; s/^theme = .*/theme = "light"/; s/^destination = "Server 1"/destination = "Store"/' "$settings"
+    cat >> "$settings" <<'TOML'
+[[servers]]
+name = "Store"
+protocol = "s3"
+host = "http://127.0.0.1:7070"
+user = "tester"
+bucket = "shots"
+subfolder = "2026/中文"
+[[servers]]
+name = "Web"
+protocol = "sftp"
+host = "127.0.0.1:2222"
+user = "tester"
+login = "key"
+key_file = "/srv/key-locked"
+folder = "public_html/shots"
+subfolder = "%y-%mo"
+address = "https://img.example/shots"
+TOML
+    start
+    send upload "$work/first.png"
+    until_true questions_are Store 1
+    sleep 0.4
+    look zh-question-secret
+    password="top/secret+key"
+    answer Store password
+    check "a file is stored like in S3" until_true cmp "$work/first.png" /srv/s3/shots/2026/中文/first.png
+    check "and its address is copied" until_true clipboard_is http://127.0.0.1:7070/shots/2026/%E4%B8%AD%E6%96%87/first.png
+    main=$(xdotool search --name '^PickPic$' | tail -1)
+    xdotool windowmove "$main" 150 60 windowfocus "$main" sleep 1 mousemove 232 392 click 1 sleep 0.6
+    look zh-page
+    xdotool mousemove 573 364 click 1 sleep 0.8
+    look zh-key
+    xdotool mousemove 700 500 click --repeat 20 5 sleep 0.5
+    look zh-key-below
+    xdotool click --repeat 20 4 sleep 0.4 mousemove 503 330 click 1 sleep 0.8
+    look zh-store
+    xdotool mousemove 700 500 click --repeat 20 5 sleep 0.5
+    look zh-store-below
+
+    # A password goes with the last server that needs it.
+    check "the password is still there" kept_is $ssh_id "correct horse"
+    xdotool click --repeat 20 4 sleep 0.4 mousemove 596 296 click 1 sleep 0.8 \
+        mousemove 700 500 click --repeat 20 5 sleep 0.5 mousemove 517 621 click 1 sleep 0.4
+    look zh-remove
+    xdotool click 1
+    check "a server can be removed" until_true sh -c '! grep -q "Server 1" "$0"' "$settings"
+    check "and its password is forgotten" until_true kept_is $ssh_id ""
     finish
 fi
 

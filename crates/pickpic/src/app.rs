@@ -1,21 +1,23 @@
 //! The event loop: owns all windows and turns commands into actions.
 
 pub mod auto;
+pub mod uploads;
 
 use crate::clipboard::Clipboard;
 use crate::gui::{Gui, View};
 use crate::hotkeys::Hotkeys;
 use crate::reading;
 use crate::recorder::{self, Control, Ending, Recording};
+use crate::secrets::Secrets;
 use crate::select::beside;
-use crate::tasks::{self, Job, Meta, Payload, Saved, Uploading};
+use crate::tasks::{self, Delivery, Job, Meta, Payload, Saved};
 use crate::tray::Tray;
 use crate::views::editor::Editor;
 use crate::views::main::{Main, Page};
 use crate::views::overlay::{diagonal, hex, Choice, Overlay, Selection};
 use crate::views::small::{Bar, Edge, Pin, Toast};
 use crate::views::text::TextWindow;
-use anyhow::{ensure, Context as _, Result};
+use anyhow::{Context as _, Result};
 use auto::Auto;
 use pickpic_core::annotate::Document;
 use pickpic_core::config::{Action, AfterCapture, Language, Paths, RecordFormat, Settings, Trigger, Workflow};
@@ -23,8 +25,9 @@ use pickpic_core::history::{Entry, History};
 use pickpic_core::i18n::{self, t};
 use pickpic_core::ocr::Progress;
 use pickpic_core::output::{self, Format};
+use pickpic_core::server::{Server, Tested};
 use pickpic_core::stamps::{self, Stamp};
-use pickpic_core::upload::{self, Uploader};
+use pickpic_core::upload::{self, Uploaded, Uploader};
 use pickpic_core::{naming, Rect, RgbaImage};
 use pickpic_platform::{Desktop, Screen, Session};
 use std::cell::RefCell;
@@ -33,6 +36,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use uploads::Answer;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::WindowEvent;
@@ -86,7 +90,14 @@ pub enum Command {
     SaveAs(Arc<RgbaImage>, Meta, String),
     Upload(Payload, Option<i64>),
     Saved(Saved),
-    Uploaded(Uploading),
+    Uploaded(Box<Delivery>, Result<Uploaded>),
+    /// To a question about a server.
+    Answered(Box<Answer>),
+    /// The start of automatic captures with this number, whether it hides the main
+    /// window, and whether the server that they are uploaded to lets us in.
+    AutoLoggedIn(u32, bool, Box<Server>, Result<()>),
+    TestServer(Box<Server>),
+    ServerTested(Box<Server>, Result<Tested>),
     Failed(String),
     Notify(String, String),
 
@@ -128,6 +139,7 @@ pub struct Shared {
     pub paths: Paths,
     pub history: History,
     pub uploaders: Vec<(PathBuf, Uploader)>,
+    pub secrets: Arc<Secrets>,
     pub stamps: Stamps,
     pub hotkey_errors: BTreeMap<Trigger, String>,
     pub clipboard: Clipboard,
@@ -162,18 +174,6 @@ impl Shared {
         // Fails only while the application is shutting down.
         let _ = self.proxy.send_event(command);
     }
-
-    fn uploader(&self, upload: &pickpic_core::config::Upload) -> Result<Uploader> {
-        let name = upload.destination.as_str();
-        ensure!(!name.is_empty(), t("No upload destination is chosen", "尚未選擇上傳目的地").to_owned());
-        if name == "Imgur" {
-            let id = upload.imgur_client_id.trim();
-            ensure!(!id.is_empty(), t("The Imgur Client ID is missing", "尚未填寫 Imgur Client ID").to_owned());
-            return Ok(Uploader::imgur(id));
-        }
-        let found = self.uploaders.iter().find(|(_, u)| u.name == name);
-        found.map(|(_, u)| u.clone()).with_context(|| format!("no uploader is named {name}"))
-    }
 }
 
 /// How a window is presented.
@@ -204,6 +204,8 @@ pub struct App {
     capturing: bool,
     /// How many times automatic captures were started.
     auto_runs: u32,
+    /// The number of the automatic captures that wait for a server.
+    preparing: Option<u32>,
     main_hidden: bool,
     /// Usually a single rectangle.
     last_region: Vec<Rect>,
@@ -222,6 +224,7 @@ impl App {
         let shared = Shared {
             history: History::load(&paths.history_file()),
             uploaders: upload::list(&paths.uploaders_dir()),
+            secrets: Secrets::new(&paths.config),
             stamps: Stamps::default(),
             hotkey_errors: BTreeMap::new(),
             clipboard: Clipboard::start(),
@@ -246,6 +249,7 @@ impl App {
             workflow: None,
             capturing: false,
             auto_runs: 0,
+            preparing: None,
             main_hidden: false,
             last_region: Vec::new(),
             previous_focus: None,
@@ -325,7 +329,11 @@ impl App {
     }
 
     fn close(&mut self, target: &ActiveEventLoop, id: WindowId) {
-        self.windows.remove(&id);
+        let mut gui = self.windows.remove(&id);
+        let main = gui.as_mut().and_then(|gui| gui.view.as_any().downcast_mut::<Main>());
+        if let Some(main) = main {
+            std::mem::take(&mut main.servers).leave(&self.shared);
+        }
         if self.main == Some(id) {
             self.main = None;
             let stay = self.background || (self.shared.tray && self.shared.settings.general.close_to_tray);
@@ -797,10 +805,12 @@ impl App {
         if let Some(run) = meta.auto {
             let settings = self.shared.settings.with(meta.workflow.as_deref());
             let file = path.clone().filter(|_| tasks.upload && failure.is_none());
-            let failure = match file.map(|file| (file, self.shared.uploader(&settings.upload))) {
-                Some((file, Ok(uploader))) => {
-                    let proxy = self.shared.proxy.clone();
-                    return tasks::upload(Payload::File(file), entry, Some(run), uploader, &settings, proxy);
+            let failure = match file.map(|file| (file, self.shared.destination(&settings.upload))) {
+                Some((file, Ok(destination))) => {
+                    let names = tasks::context(&settings, &meta, image.width(), image.height());
+                    let payload = Payload::File(file);
+                    let delivery = Delivery { payload, entry, auto: Some(run), destination, names, settings };
+                    return tasks::upload(delivery.into(), self.shared.secrets.clone(), self.shared.proxy.clone());
                 }
                 Some((_, Err(e))) => Some(format!("{e:#}")),
                 None => failure,
@@ -831,44 +841,10 @@ impl App {
         }
         if tasks.upload {
             let settings = self.shared.settings.with(meta.workflow.as_deref());
-            let payload = path.map_or(Payload::Image(image, meta), Payload::File);
-            self.upload(target, payload, entry, &settings);
+            let names = tasks::context(&settings, &meta, image.width(), image.height());
+            let payload = path.map_or(Payload::Image(image), Payload::File);
+            self.upload(target, payload, entry, names, settings);
         }
-    }
-
-    fn upload(&mut self, target: &ActiveEventLoop, payload: Payload, entry: Option<i64>, settings: &Settings) {
-        match self.shared.uploader(&settings.upload) {
-            Ok(uploader) => {
-                let toast = Toast::new(t("Uploading…", "上傳中…"), uploader.name.clone());
-                self.show_toast(target, toast);
-                tasks::upload(payload, entry, None, uploader, settings, self.shared.proxy.clone());
-            }
-            Err(e) => self.fail(target, format!("{e:#}")),
-        }
-    }
-
-    fn uploaded(&mut self, target: &ActiveEventLoop, uploading: Uploading) {
-        let failed = |e| format!("{}: {e:#}", t("Upload failed", "上傳失敗"));
-        let uploaded = match (uploading.result, uploading.auto) {
-            (Ok(uploaded), _) => uploaded,
-            (Err(e), None) => return self.fail(target, failed(e)),
-            (Err(e), Some(run)) => return self.auto_done(target, run, uploading.file, Some(failed(e))),
-        };
-        if let Some(entry) = uploading.entry {
-            if let Err(e) = self.shared.history.set_url(entry, uploaded.url.clone(), uploaded.deletion_url) {
-                log::error!("cannot update the history: {e:#}");
-            }
-        }
-        if let Some(run) = uploading.auto {
-            return self.auto_done(target, run, uploading.file, None);
-        }
-        self.shared.clipboard.set_text(&uploaded.url);
-        if uploading.open_url {
-            tasks::open_external(&uploaded.url);
-        }
-        let mut toast = Toast::new(t("Uploaded, link copied", "上傳完成，已複製連結"), &uploaded.url);
-        toast.target = Some(uploaded.url.into());
-        self.show_toast(target, toast);
     }
 
     fn remember(&mut self, entry: Entry) -> Option<i64> {
@@ -897,7 +873,8 @@ impl App {
         if let Some(failure) = failure {
             self.fail(target, failure);
         } else if settings.after_capture.upload {
-            self.upload(target, Payload::File(path), entry, &settings);
+            let names = tasks::context(&settings, &meta, rect.w, rect.h);
+            self.upload(target, Payload::File(path), entry, names, settings);
         } else if settings.after_capture.notify {
             let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
             let toast = Toast { target: Some(path), ..Toast::new(t("Recording saved", "錄影已儲存"), name) };
@@ -1238,12 +1215,15 @@ impl App {
             },
             Command::TextRead(window, copy, text) => self.text_read(target, window, copy, text),
             Command::SaveAs(image, meta, effects) => self.save_as(image, meta, effects),
-            Command::Upload(payload, entry) => {
-                let settings = self.shared.settings.clone();
-                self.upload(target, payload, entry, &settings);
-            }
+            Command::Upload(payload, entry) => self.upload_again(target, payload, entry),
             Command::Saved(saved) => self.saved(target, saved),
-            Command::Uploaded(uploading) => self.uploaded(target, uploading),
+            Command::Uploaded(delivery, result) => self.uploaded(target, delivery, result),
+            Command::Answered(answer) => self.answered(target, *answer),
+            Command::AutoLoggedIn(number, hide, server, result) => {
+                self.auto_logged_in(target, number, hide, *server, result);
+            }
+            Command::TestServer(server) => self.test_server(*server),
+            Command::ServerTested(server, result) => self.server_tested(target, *server, result),
             Command::Failed(message) => self.fail(target, message),
             Command::Notify(title, detail) => self.show_toast(target, Toast::new(title, detail)),
             Command::SettingsChanged(before) => self.settings_changed(&before),
@@ -1256,6 +1236,13 @@ impl App {
                 let dir = self.shared.paths.uploaders_dir();
                 match upload::import(&file, &dir) {
                     Ok(uploader) => {
+                        // Names of destinations have to be different.
+                        let settings = &mut self.shared.settings;
+                        if let Some(index) = settings.servers.iter().position(|s| s.name == uploader.name) {
+                            let name =
+                                settings.free_name(&uploader.name, |s, name| s.servers.iter().any(|o| o.name == name));
+                            settings.rename_server(index, name);
+                        }
                         self.shared.uploaders = upload::list(&dir);
                         self.shared.settings.upload.destination = uploader.name;
                         self.redraw_main();

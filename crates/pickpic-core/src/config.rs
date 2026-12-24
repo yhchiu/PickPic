@@ -592,6 +592,14 @@ impl Settings {
         self.all_destinations().filter(|chosen| **chosen == old).for_each(|chosen| chosen.clone_from(&name));
     }
 
+    /// Its fingerprint holds for every other one at the same place.
+    pub fn confirm_server(&mut self, server: &Server) {
+        let identity = server.identity();
+        for own in self.servers.iter_mut().filter(|own| own.identity() == identity) {
+            own.fingerprint.clone_from(&server.fingerprint);
+        }
+    }
+
     pub fn remove_server(&mut self, index: usize) -> Server {
         let removed = self.servers.remove(index);
         self.all_destinations().filter(|chosen| **chosen == removed.name).for_each(String::clear);
