@@ -10,7 +10,7 @@ use crate::tasks::{self, Job, Meta, Payload, Saved, Uploading};
 use crate::tray::Tray;
 use crate::views::editor::Editor;
 use crate::views::main::Main;
-use crate::views::overlay::{hex, Choice, Overlay, Selection};
+use crate::views::overlay::{diagonal, hex, Choice, Overlay, Selection};
 use crate::views::small::{Bar, Edge, Pin, Toast};
 use crate::views::text::TextWindow;
 use anyhow::{ensure, Context as _, Result};
@@ -501,8 +501,9 @@ impl App {
 
     fn open_overlays(&mut self, target: &ActiveEventLoop, action: Action, desktop: Desktop) {
         let options = self.active_settings().capture;
-        // Recording and scrolling start at once, so allow adjusting first.
-        let quick = options.quick_select && !matches!(action, Action::Record | Action::Scrolling);
+        // Recording and scrolling start at once, so allow adjusting first. The
+        // ruler is there to be adjusted.
+        let quick = options.quick_select && !matches!(action, Action::Record | Action::Scrolling | Action::Ruler);
         let monitors: Vec<Rect> = desktop.monitors.iter().map(|m| m.rect).collect();
         let selection = Selection::new(action, desktop, quick, options.detect_windows, options.show_magnifier);
         let selection = Rc::new(RefCell::new(selection));
@@ -584,6 +585,12 @@ impl App {
                 self.show_toast(target, Toast { image: Some(Arc::new(swatch)), ..Toast::new(title, detail) });
             }
             return;
+        }
+        if purpose == Action::Ruler {
+            let size = format!("{} × {}", rect.w, rect.h);
+            self.shared.clipboard.set_text(&size);
+            let title = format!("{size} {}", t("copied", "已複製"));
+            return self.show_toast(target, Toast::new(title, diagonal(rect)));
         }
         let pin = purpose == Action::PinRegion && tasks.is_none();
         let usual = self.active_settings().after_capture;

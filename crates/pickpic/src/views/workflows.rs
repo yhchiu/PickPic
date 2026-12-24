@@ -124,7 +124,10 @@ fn own_settings(ui: &mut egui::Ui, shared: &Shared, workflow: &mut Workflow) {
     let general = &shared.settings;
     let recording = workflow.action == Action::Record;
     // The others leave no file behind.
-    let files = !matches!(workflow.action, Action::ColorPicker | Action::ScanQr | Action::ReadText | Action::PinRegion);
+    let files = !matches!(
+        workflow.action,
+        Action::ColorPicker | Action::ScanQr | Action::ReadText | Action::PinRegion | Action::Ruler
+    );
     let names = [
         t("After a capture", "擷取之後"),
         t("Options", "選項"),

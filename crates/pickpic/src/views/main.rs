@@ -693,6 +693,16 @@ fn draw_action(painter: &egui::Painter, r: egui::Rect, action: Action, color: Co
             painter.circle_stroke(at(0.5, 0.3), r.height() * 0.28, line);
             path(&[(0.5, 0.58), (0.5, 1.0)]);
         }
+        Action::Ruler => {
+            // Lies across the tile, with its marks on the upper edge.
+            let along = |t: f32, across: f32| at(0.86 * t + 0.14 * across, 0.78 - 0.78 * t + 0.22 * across);
+            let corners = [along(0.0, 0.0), along(1.0, 0.0), along(1.0, 1.0), along(0.0, 1.0)];
+            painter.add(egui::Shape::closed_line(corners.to_vec(), line));
+            for (i, t) in [0.2, 0.4, 0.6, 0.8].into_iter().enumerate() {
+                let depth = if i % 2 == 0 { 0.4 } else { 0.6 };
+                painter.line_segment([along(t, 0.0), along(t, depth)], line);
+            }
+        }
         // Has no tile.
         Action::Pause => {}
     }

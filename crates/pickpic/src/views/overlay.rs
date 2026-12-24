@@ -94,6 +94,15 @@ impl Selection {
         matches!(self.purpose, Action::Region | Action::PinRegion)
     }
 
+    fn measures(&self) -> bool {
+        self.purpose == Action::Ruler
+    }
+
+    /// Whether the pointer is being put on an exact pixel.
+    fn is_aiming(&self) -> bool {
+        !self.selector.is_adjusting() || (self.measures() && self.held == Held::Region)
+    }
+
     /// The annotations, while they can be changed.
     fn annotator(&mut self) -> Option<&mut Annotator> {
         if !self.has_notes() || !self.selector.is_adjusting() {
@@ -207,8 +216,9 @@ impl Overlay {
     pub fn new(selection: Rc<RefCell<Selection>>, area: Rect) -> Self {
         let bright = selection.borrow().desktop.crop(area).unwrap_or_else(|| RgbaImage::new(area.w, area.h));
         let mut dim = bright.clone();
-        // Picking a colour needs the true colours everywhere.
-        if selection.borrow().purpose != Action::ColorPicker {
+        // Picking a colour needs the true colours everywhere, and what is measured
+        // has to be seen well.
+        if !matches!(selection.borrow().purpose, Action::ColorPicker | Action::Ruler) {
             for p in dim.as_chunks_mut::<4>().0 {
                 p[..3].iter_mut().for_each(|c| *c = (*c as u32 * 140 / 255) as u8);
             }
@@ -236,6 +246,10 @@ impl Overlay {
                     return finish(s.selector.confirm(), Some(tasks));
                 }
             }
+        }
+
+        if s.measures() && ui.input(|i| i.events.iter().any(|e| matches!(e, Event::Copy))) {
+            return finish(s.selector.confirm(), None);
         }
 
         let ctx = ui.ctx();
@@ -322,10 +336,25 @@ impl Overlay {
                     painter.circle(p, 4.5, Color32::WHITE, Stroke::new(1.5, ACCENT));
                 }
             }
+            let mut text = format!("{} × {}", rect.w, rect.h);
+            let mut gap = 4.0;
+            if s.measures() {
+                marks(painter, outline, rect, place);
+                let (a, b) = if s.selector.is_rising() {
+                    (outline.left_bottom(), outline.right_top())
+                } else {
+                    (outline.left_top(), outline.right_bottom())
+                };
+                if s.selector.is_adjusting() || s.selector.is_dragging() {
+                    painter.line_segment([a, b], Stroke::new(1.0, ACCENT));
+                    text = format!("{text} · {}", diagonal(rect));
+                }
+                gap += MARK;
+            }
             // Label above the selection, or inside when there is no room.
-            let above = outline.top() - 28.0 > screen.top();
-            let at = pos2(outline.left().max(4.0), if above { outline.top() - 26.0 } else { outline.top() + 6.0 });
-            label(painter, at, &format!("{} × {}", rect.w, rect.h));
+            let above = outline.top() - gap - 24.0 > screen.top();
+            let y = if above { outline.top() - gap - 22.0 } else { outline.top() + 6.0 };
+            label(painter, pos2(outline.left().max(4.0), y), screen.right(), &text);
         }
     }
 
@@ -421,6 +450,16 @@ impl Overlay {
     fn hint(&self, painter: &egui::Painter, screen: egui::Rect, s: &Selection, pointer: Pos2) {
         let hint = match s.purpose {
             Action::ColorPicker => t("Click to copy the color · Esc to cancel", "點一下複製顏色 · Esc 取消").to_owned(),
+            Action::Ruler if s.selector.is_adjusting() => t(
+                "Enter to copy the size · drag the edges or use the arrows to adjust · Esc to start over",
+                "Enter 複製尺寸 · 拖曳邊框或用方向鍵微調 · Esc 重新測量",
+            )
+            .to_owned(),
+            Action::Ruler => t(
+                "Drag to measure or click a window · M for the magnifier · Esc to close",
+                "拖曳測量，或點一下測量視窗 · M 切換放大鏡 · Esc 關閉",
+            )
+            .to_owned(),
             _ if s.selector.is_adjusting() => t(
                 "Enter or double-click to finish · arrows to nudge · Esc to reselect",
                 "Enter 或雙擊完成 · 方向鍵微調 · Esc 重新選取",
@@ -554,7 +593,9 @@ fn feed(
             Event::PointerButton { button: PointerButton::Secondary, pressed: true, .. } => step_back(s),
             Event::Key { key: Key::Escape, pressed: true, .. } if keyboard => step_back(s),
             Event::Key { key: Key::Enter | Key::Space, pressed: true, .. } if keyboard => s.selector.confirm(),
-            Event::Key { key: Key::M, pressed: true, repeat: false, .. } if !s.selector.is_adjusting() => {
+            Event::Key { key: Key::M, pressed: true, repeat: false, .. }
+                if s.measures() || !s.selector.is_adjusting() =>
+            {
                 s.magnifier = !s.magnifier;
                 Outcome::Continue
             }
@@ -655,7 +696,7 @@ impl View for Overlay {
             return;
         }
         let pointer = place.to_ui(px, py);
-        if !s.selector.is_adjusting() {
+        if s.is_aiming() {
             let p = pointer + vec2(0.5, 0.5) / scale.x;
             let line = Stroke::new(1.0, Color32::from_white_alpha(90));
             painter.line_segment([pos2(screen.left(), p.y), pos2(screen.right(), p.y)], line);
@@ -742,9 +783,44 @@ impl Overlay {
     }
 }
 
-fn label(painter: &egui::Painter, at: Pos2, text: &str) {
+/// Length and angle, for the ruler.
+pub fn diagonal(rect: Rect) -> String {
+    let (length, degrees) = rect.diagonal();
+    format!("{} {length:.1} · {degrees:.1}°", t("diagonal", "對角線"))
+}
+
+/// Length of the longest marks of the ruler, in points.
+const MARK: f32 = 10.0;
+
+/// Marks along the upper and the left side, every 10, 50 and 100 pixels.
+fn marks(painter: &egui::Painter, outline: egui::Rect, rect: Rect, place: Place) {
+    let visible = painter.clip_rect();
+    let mark = |from: Pos2, direction: egui::Vec2, pixels: u32| {
+        let length = match pixels {
+            p if p % 100 == 0 => MARK,
+            p if p % 50 == 0 => 0.7 * MARK,
+            _ => 0.4 * MARK,
+        };
+        let line = [from, from + direction * length];
+        if visible.contains(line[0]) {
+            painter.line_segment(line, Stroke::new(3.0, Color32::from_black_alpha(110)));
+            painter.line_segment(line, Stroke::new(1.0, Color32::WHITE));
+        }
+    };
+    for x in (0..=rect.w).step_by(10) {
+        mark(pos2(outline.left() + x as f32 / place.scale.x, outline.top() - 1.5), vec2(0.0, -1.0), x);
+    }
+    for y in (0..=rect.h).step_by(10) {
+        mark(pos2(outline.left() - 1.5, outline.top() + y as f32 / place.scale.y), vec2(-1.0, 0.0), y);
+    }
+}
+
+/// Text that ends before `right`.
+fn label(painter: &egui::Painter, at: Pos2, right: f32, text: &str) {
     let galley = painter.layout_no_wrap(text.to_owned(), FontId::proportional(13.0), ON_ACCENT);
-    let area = egui::Rect::from_min_size(at, galley.size() + vec2(14.0, 6.0));
+    let size = galley.size() + vec2(14.0, 6.0);
+    let at = pos2(at.x.min(right - size.x - 4.0).max(4.0), at.y);
+    let area = egui::Rect::from_min_size(at, size);
     painter.rect_filled(area, 4.0, ACCENT);
     painter.galley(at + vec2(7.0, 3.0), galley, ON_ACCENT);
 }

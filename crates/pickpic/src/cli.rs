@@ -25,7 +25,7 @@ Usage:
                               effects are only applied if they are named here
 Actions:
   region fullscreen monitor window last-region scrolling record
-  color-picker scan-qr read-text pin-region
+  color-picker scan-qr read-text pin-region ruler
 Areas:
   fullscreen (default), monitor, window, or X,Y,WIDTHxHEIGHT
 ";

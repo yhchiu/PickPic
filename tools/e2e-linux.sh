@@ -7,28 +7,17 @@
 # "main" covers the whole program in English, "zh" the Chinese interface, the
 # light theme and MP4 recording, "edit" the tools of the editor and what can be done
 # while selecting, "flows" external programs and workflows, "sound" recordings with
-# sound, "effects" image effects, "text" reading text, which needs the models: run
-# tools/fetch-models.sh first.
+# sound, "effects" image effects, "tools" the ruler and the page of tools, "text"
+# reading text, which needs the models: run tools/fetch-models.sh first.
 set -u
 if [ -z "${PICKPIC_E2E_PART:-}" ]; then
     logs=$(mktemp -d)
     trap 'rm -rf "$logs"' EXIT
     run() { PICKPIC_E2E_PART=$1 "$(dirname "$0")/with-xvfb.sh" dbus-run-session -- "$0" "$2" "${3:-}" > "$logs/$1" 2>&1; }
-    run zh "$@" & zh=$!
-    run edit "$@" & edit=$!
-    run flows "$@" & flows=$!
-    run sound "$@" & sound=$!
-    run effects "$@" & effects=$!
-    run text "$@" & text=$!
-    run main "$@"
-    status=$?
-    wait $zh || status=1
-    wait $edit || status=1
-    wait $flows || status=1
-    wait $sound || status=1
-    wait $effects || status=1
-    wait $text || status=1
-    for part in main zh edit flows sound effects text; do
+    parts="main zh edit flows sound effects text tools" status=0 jobs=()
+    for part in $parts; do run "$part" "$@" & jobs+=($!); done
+    for job in "${jobs[@]}"; do wait "$job" || status=1; done
+    for part in $parts; do
         echo "--- $part"
         cat "$logs/$part"
     done
@@ -454,6 +443,50 @@ TOML
     gone() { ! kill -0 "$app"; }
     until_true gone
     sed -i '/ERROR.*nowhere/d; /ERROR.*Nothing$/d' "$log"
+    finish
+fi
+
+if [ "$PICKPIC_E2E_PART" = tools ]; then
+    "$bin" & app=$!
+    pids+=("$app")
+    until_true xdotool search --name '^PickPic$'
+    sleep 1.5
+    look main
+
+    # The ruler.
+    convert -size 220x130 xc:'#C02020' "$work/red.png"
+    display -geometry +300+500 "$work/red.png" & pids+=($!)
+    until_true xdotool search --name red.png
+    sleep 0.3
+    send ruler
+    until_true overlay_open
+    xdotool mousemove 400 560 sleep 0.4
+    look ruler-window
+    drag 200 420 499 221
+    sleep 0.4
+    look ruler
+    # One pixel to the left with the mouse, two down with the keyboard.
+    drag 500 300 499 300
+    xdotool key Down key Down key ctrl+c
+    check "the ruler closes" until_true overlay_closed
+    check "the measured size is copied" until_true clipboard_is "299 × 200"
+    sleep 0.3
+    look ruler-copied
+    send ruler
+    until_true overlay_open
+    xdotool mousemove 400 560 sleep 0.2 click 1 sleep 0.4 key Return
+    until_true overlay_closed
+    frame=$(xprop -id "$(xdotool search --name red.png | tail -1)" _NET_FRAME_EXTENTS | cut -d= -f2 |
+        awk -F, '{ print 220 + $1 + $2, "×", 130 + $3 + $4 }')
+    echo "      window with its frame: $frame"
+    check "a click measures a window" until_true clipboard_is "$frame"
+    echo untouched | xclip -selection clipboard
+    send ruler
+    until_true overlay_open
+    drag 200 420 499 221
+    xdotool key Escape sleep 0.2 key Escape
+    check "Escape leaves the ruler" until_true overlay_closed
+    check "without copying" clipboard_is untouched
     finish
 fi
 

@@ -61,12 +61,13 @@ pub enum Action {
     ScanQr,
     ReadText,
     PinRegion,
+    Ruler,
     /// Pauses or resumes the recording in progress.
     Pause,
 }
 
 impl Action {
-    pub const ALL: [Action; 12] = [
+    pub const ALL: [Action; 13] = [
         Action::Region,
         Action::Fullscreen,
         Action::Monitor,
@@ -78,6 +79,7 @@ impl Action {
         Action::ScanQr,
         Action::ReadText,
         Action::PinRegion,
+        Action::Ruler,
         Action::Pause,
     ];
 
@@ -100,6 +102,7 @@ impl Action {
             Action::ScanQr => "scan-qr",
             Action::ReadText => "read-text",
             Action::PinRegion => "pin-region",
+            Action::Ruler => "ruler",
             Action::Pause => "pause",
         }
     }
@@ -121,6 +124,7 @@ impl Action {
             Action::ScanQr => t("Scan QR code", "掃描 QR Code"),
             Action::ReadText => t("Read text (OCR)", "辨識文字"),
             Action::PinRegion => t("Pin region to screen", "將區域釘選在螢幕上"),
+            Action::Ruler => t("Ruler", "螢幕尺規"),
             Action::Pause => t("Pause or resume the recording", "暫停或繼續錄影"),
         }
     }

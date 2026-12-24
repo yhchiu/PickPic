@@ -30,6 +30,15 @@ impl Rect {
         self.y + self.h as i32
     }
 
+    /// Length of the line between two opposite corners, and its angle from 0 to
+    /// 90 degrees. A row or column of single pixels counts as a line without a
+    /// width.
+    pub fn diagonal(&self) -> (f64, f64) {
+        let side = |v: u32| if v == 1 { 0.0 } else { v as f64 };
+        let (w, h) = (side(self.w), side(self.h));
+        (w.hypot(h), h.atan2(w).to_degrees())
+    }
+
     pub fn is_empty(&self) -> bool {
         self.w == 0 || self.h == 0
     }
@@ -80,6 +89,16 @@ mod tests {
         assert_eq!(Rect::from_corners((-5, 2), (5, 5)), expected);
         assert_eq!(Rect::from_corners((5, 5), (-5, 2)), expected);
         assert_eq!(Rect::from_corners((3, 3), (3, 3)), Rect::new(3, 3, 1, 1));
+    }
+
+    #[test]
+    fn diagonals_have_a_length_and_an_angle() {
+        assert_eq!(Rect::new(7, 9, 300, 400).diagonal().0, 500.0);
+        assert_eq!(Rect::new(0, 0, 50, 50).diagonal().1, 45.0);
+        // A line one pixel wide is not slightly crooked.
+        assert_eq!(Rect::new(0, 0, 300, 1).diagonal(), (300.0, 0.0));
+        assert_eq!(Rect::new(0, 0, 1, 300).diagonal(), (300.0, 90.0));
+        assert_eq!(Rect::new(0, 0, 1, 1).diagonal(), (0.0, 0.0));
     }
 
     #[test]

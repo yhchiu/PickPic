@@ -77,6 +77,9 @@ pub struct Selector {
     pub settled: bool,
     /// The region before a new one is dragged.
     before: Option<Rect>,
+    /// Whether the region was dragged from the lower left to the upper right, or
+    /// back, rather than along the other diagonal.
+    rising: bool,
     phase: Phase,
     pub pointer: (i32, i32),
 }
@@ -94,6 +97,7 @@ impl Selector {
             others: Vec::new(),
             settled: false,
             before: None,
+            rising: false,
             phase: Phase::Hover,
             pointer,
         }
@@ -126,6 +130,10 @@ impl Selector {
         matches!(self.phase, Phase::Adjust { .. })
     }
 
+    pub fn is_rising(&self) -> bool {
+        self.rising
+    }
+
     pub fn is_dragging(&self) -> bool {
         matches!(self.phase, Phase::Drag { from } if !self.is_click(from))
     }
@@ -150,12 +158,15 @@ impl Selector {
 
     pub fn moved(&mut self, x: i32, y: i32) {
         self.pointer = (x, y);
+        if let Phase::Drag { from } = self.phase {
+            self.rising = (x > from.0) != (y > from.1) && x != from.0 && y != from.1;
+        }
         let bounds = self.bounds;
         let Phase::Adjust { rect, grab: Some(grab) } = &mut self.phase else { return };
         match grab {
             Grab::Move { dx, dy } => *rect = Rect::new(x - *dx, y - *dy, rect.w, rect.h).clamp_into(&bounds),
             Grab::Resize { h, v } => {
-                let axis = |side: &mut i8, p: i32, low: i32, high: i32| {
+                let mut axis = |side: &mut i8, p: i32, low: i32, high: i32| {
                     let (low, high) = match *side {
                         -1 => (p, high),
                         1 => (low, p),
@@ -166,6 +177,7 @@ impl Selector {
                     } else {
                         // Dragged past the opposite edge: it takes over.
                         *side = -*side;
+                        self.rising = !self.rising;
                         (high, low)
                     }
                 };
@@ -381,6 +393,27 @@ mod tests {
         s.moved(420, 250);
         s.released();
         assert_eq!(s.current(), Some(Rect::new(300, 200, 120, 100)));
+    }
+
+    #[test]
+    fn knows_along_which_diagonal_the_mouse_went() {
+        let mut s = selector(false);
+        for (from, to, rising) in [
+            ((200, 200), (299, 299), false),
+            ((299, 299), (200, 200), false),
+            ((600, 299), (699, 200), true),
+            ((299, 600), (200, 699), true),
+            ((800, 200), (899, 200), false),
+        ] {
+            drag(&mut s, from, to);
+            assert_eq!(s.is_rising(), rising, "{from:?} to {to:?}");
+        }
+        drag(&mut s, (200, 600), (299, 699));
+        // The right edge past the left one mirrors it, the corner past both does not.
+        drag(&mut s, (300, 650), (100, 650));
+        assert!(s.is_rising());
+        drag(&mut s, (100, 600), (400, 780));
+        assert!(s.is_rising());
     }
 
     #[test]
