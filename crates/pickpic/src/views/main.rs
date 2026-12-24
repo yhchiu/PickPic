@@ -1,6 +1,6 @@
 //! The main window: start captures, browse the history, change settings.
 
-use super::{card, field, fit, heading, options, programs, workflows, FULL};
+use super::{card, effects, field, fit, heading, options, programs, workflows, FULL};
 use crate::app::{Command, Shared};
 use crate::gui::{Cx, View, ACCENT, DANGER, ON_ACCENT};
 use crate::tasks::{self, Payload};
@@ -21,6 +21,7 @@ pub enum Page {
     Capture,
     History,
     Output,
+    Effects,
     Hotkeys,
     Workflows,
     Upload,
@@ -29,10 +30,11 @@ pub enum Page {
 }
 
 impl Page {
-    const ALL: [Page; 8] = [
+    const ALL: [Page; 9] = [
         Page::Capture,
         Page::History,
         Page::Output,
+        Page::Effects,
         Page::Hotkeys,
         Page::Workflows,
         Page::Upload,
@@ -45,6 +47,7 @@ impl Page {
             Page::Capture => t("Capture", "擷取"),
             Page::History => t("History", "歷史紀錄"),
             Page::Output => t("Saving", "儲存"),
+            Page::Effects => t("Image effects", "圖片效果"),
             Page::Hotkeys => t("Hotkeys", "快速鍵"),
             Page::Workflows => t("Workflows", "工作流程"),
             Page::Upload => t("Upload", "上傳"),
@@ -67,6 +70,7 @@ pub struct Main {
     search: String,
     zone_search: String,
     thumbnails: HashMap<i64, Thumbnail>,
+    previews: effects::Previews,
     autostart: bool,
 }
 
@@ -80,6 +84,7 @@ impl Main {
             search: String::new(),
             zone_search: String::new(),
             thumbnails: HashMap::new(),
+            previews: effects::Previews::default(),
             autostart: pickpic_platform::autostart(),
         }
     }
@@ -568,6 +573,7 @@ impl View for Main {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| match self.page {
                 Page::Capture => self.capture(ui, cx),
                 Page::Output => self.output(ui, cx),
+                Page::Effects => effects::page(ui, cx, &mut self.previews),
                 Page::Hotkeys => self.hotkeys(ui, cx),
                 Page::Upload => self.upload(ui, cx),
                 Page::Workflows => workflows::page(ui, cx.shared),

@@ -127,14 +127,31 @@ finish() {
 }
 
 if [ "$PICKPIC_E2E_PART" = zh ]; then
-    cat >> "$settings" <<'TOML'
+    cat >> "$settings" <<TOML
 [general]
 language = "traditional-chinese"
 theme = "light"
 [record]
 format = "mp4"
 fps = 15
+[[effects]]
+name = "全部效果"
+steps = [
+    { kind = "text", text = "範例文字 © %y", size = 36, place = "everywhere", opacity = 30 },
+    { kind = "picture", path = "$work/logo.png" },
+    { kind = "border" },
+    { kind = "shadow", background = [255, 255, 255] },
+    { kind = "scale", percent = 80 },
+    { kind = "fit", width = 500 },
+]
+[[effects]]
+name = "網站"
+steps = [{ kind = "text", place = "bottom-right" }, { kind = "shadow" }]
+[[effects]]
+name = "少了圖片"
+steps = [{ kind = "picture" }]
 TOML
+    convert -size 160x60 xc:'#C02020' "$work/logo.png"
     "$bin" & app=$!
     pids+=("$app")
     check "main window opens without a command" until_true xdotool search --name '^PickPic$'
@@ -216,15 +233,21 @@ TOML
     send show
     until_true xdotool search --name '^PickPic$'
     main=$(xdotool search --name '^PickPic$' | tail -1)
-    xdotool windowmove "$main" 150 60 windowfocus "$main" sleep 0.8 mousemove 232 424 click 1 sleep 0.5
+    xdotool windowmove "$main" 150 60 windowfocus "$main" sleep 0.8 mousemove 232 464 click 1 sleep 0.5
     look zone
     xdotool mousemove 650 321 click 1 sleep 0.4 type 'asia ta'
     sleep 0.4
     look zones
     xdotool key Escape sleep 0.3 mousemove 232 224 click 1 sleep 0.4 mousemove 700 500 click --repeat 10 5 sleep 0.5
     look saving
-    xdotool mousemove 232 304 click 1 sleep 0.5 mousemove 390 180 click 1 sleep 0.5
+    xdotool mousemove 232 344 click 1 sleep 0.5 mousemove 390 180 click 1 sleep 0.5
     look workflows
+    xdotool mousemove 232 264 click 1 sleep 0.8
+    look effects
+    xdotool mousemove 700 500 click --repeat 5 5 sleep 0.5
+    look effects-middle
+    xdotool click --repeat 15 5 sleep 0.5
+    look effects-end
     send quit
     finish
 fi
@@ -357,6 +380,29 @@ TOML
     check "by their name" size_is "$work/framed.png" 220x120
     wrong() { "$bin" capture 0,0,50x50 -o "$work/wrong.png" --effects Nothing 2>&1 | grep -q 'Nothing' && [ ! -e "$work/wrong.png" ]; }
     check "and refuses unknown ones" wrong
+    send show
+    until_true xdotool search --name '^PickPic$'
+    main=$(xdotool search --name '^PickPic$' | tail -1)
+    xdotool windowmove "$main" 150 60 windowfocus "$main" sleep 0.8
+    look options
+    xdotool mousemove 232 264 click 1 sleep 0.8
+    look page
+    has() { grep -qF "$1" "$settings"; }
+    lacks() { ! has "$1"; }
+    xdotool mousemove 406 382 click 1 sleep 0.4
+    look page-add
+    xdotool mousemove 390 517 click 1 sleep 0.4
+    check "an effect can be added" until_true has 'kind = "shadow"'
+    sleep 0.3
+    look page-added
+    # 24 more pixels on every side for the shadow.
+    send last-region
+    next
+    check "the next capture has it" until_true size_is "$file" 268x168
+    xdotool windowfocus "$main" sleep 0.3 mousemove 614 240 click 1 sleep 0.4
+    send last-region
+    next
+    check "the effects can be switched off" until_true size_is "$file" 200x100
     send quit
     gone() { ! kill -0 "$app"; }
     until_true gone
@@ -951,9 +997,9 @@ TOML
     main=$(xdotool search --name '^PickPic$' | tail -1)
     xdotool windowmove "$main" 150 60 windowfocus "$main" sleep 0.8
     look workflow-buttons
-    xdotool mousemove 232 384 click 1 sleep 0.6
+    xdotool mousemove 232 424 click 1 sleep 0.6
     look programs
-    xdotool mousemove 232 304 click 1 sleep 0.6
+    xdotool mousemove 232 344 click 1 sleep 0.6
     look workflows
     has() { grep -qF "$1" "$settings"; }
     lacks() { ! has "$1"; }
@@ -1174,7 +1220,7 @@ look main
 X=$(xwininfo -id "$main" | awk '/Absolute upper-left X/ {print $NF}')
 Y=$(xwininfo -id "$main" | awk '/Absolute upper-left Y/ {print $NF}')
 i=0
-for page in history saving hotkeys workflows upload programs general; do
+for page in history saving effects hotkeys workflows upload programs general; do
     i=$((i + 1))
     xdotool mousemove $((X + 80)) $((Y + 79 + i * 40)) click 1
     sleep 0.7

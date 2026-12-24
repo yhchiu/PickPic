@@ -2,6 +2,7 @@
 
 pub mod annotator;
 pub mod editor;
+pub mod effects;
 pub mod main;
 pub mod options;
 pub mod overlay;
