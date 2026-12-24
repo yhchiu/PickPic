@@ -15,8 +15,10 @@ use crate::tray::Tray;
 use crate::views::editor::Editor;
 use crate::views::main::{Main, Page};
 use crate::views::overlay::{diagonal, hex, Choice, Overlay, Selection};
+use crate::views::question::Question;
 use crate::views::small::{Bar, Edge, Pin, Toast};
 use crate::views::text::TextWindow;
+use crate::views::transfers::Transfers;
 use anyhow::{Context as _, Result};
 use auto::Auto;
 use pickpic_core::annotate::Document;
@@ -36,7 +38,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use uploads::Answer;
+use uploads::{Answer, Transfer};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::WindowEvent;
@@ -91,6 +93,7 @@ pub enum Command {
     Upload(Payload, Option<i64>),
     Saved(Saved),
     Uploaded(Box<Delivery>, Result<Uploaded>),
+    CancelUpload(u64),
     /// To a question about a server.
     Answered(Box<Answer>),
     /// The start of automatic captures with this number, whether it hides the main
@@ -147,6 +150,8 @@ pub struct Shared {
     pub session: Session,
     pub tray: bool,
     pub auto: Option<Auto>,
+    /// Uploads in progress, in the order in which they started.
+    pub transfers: Vec<Transfer>,
 }
 
 /// The user's own stamps, read when they are first needed.
@@ -186,12 +191,27 @@ enum Style {
     Popup,
 }
 
+/// What the end of the program still waits for.
+enum Leaving {
+    /// The uploads, as only the main window was closed.
+    Uploads,
+    /// Until then, for cancelled uploads that remove what they have sent.
+    Cancelled(Instant),
+}
+
 pub struct App {
     shared: Shared,
     windows: HashMap<WindowId, Gui>,
     main: Option<WindowId>,
     overlays: Vec<WindowId>,
     toast: Option<WindowId>,
+    /// Shows the uploads, and for how many it has room.
+    panel: Option<(WindowId, usize)>,
+    /// Until the next upload starts.
+    panel_hidden: bool,
+    /// How many uploads were started.
+    deliveries: u64,
+    leaving: Option<Leaving>,
     /// Controls and frame of the running job.
     job_windows: Vec<WindowId>,
     job: Option<Control>,
@@ -231,6 +251,7 @@ impl App {
             session: pickpic_platform::session(),
             tray: false,
             auto: None,
+            transfers: Vec::new(),
             settings,
             paths,
             proxy,
@@ -241,6 +262,10 @@ impl App {
             main: None,
             overlays: Vec::new(),
             toast: None,
+            panel: None,
+            panel_hidden: false,
+            deliveries: 0,
+            leaving: None,
             job_windows: Vec::new(),
             job: None,
             remark: None,
@@ -338,16 +363,28 @@ impl App {
             self.main = None;
             let stay = self.background || (self.shared.tray && self.shared.settings.general.close_to_tray);
             if !stay && self.job.is_none() {
-                return target.exit();
+                if self.shared.transfers.is_empty() {
+                    return target.exit();
+                }
+                log::info!("the program ends when everything is uploaded");
+                self.leaving.get_or_insert(Leaving::Uploads);
             }
         }
         if self.toast == Some(id) {
             self.toast = None;
         }
+        if self.panel.is_some_and(|(panel, _)| panel == id) {
+            self.panel = None;
+            self.panel_hidden = true;
+            self.move_toast(target);
+        }
     }
 
     fn show_main(&mut self, target: &ActiveEventLoop) {
         self.main_hidden = false;
+        if matches!(self.leaving, Some(Leaving::Uploads)) {
+            self.leaving = None;
+        }
         if let Some(gui) = self.main.and_then(|id| self.windows.get(&id)) {
             gui.window.set_visible(true);
             gui.window.set_minimized(false);
@@ -400,20 +437,110 @@ impl App {
         if let Some(old) = self.toast.take() {
             self.windows.remove(&old);
         }
-        let monitor = target.primary_monitor().or_else(|| target.available_monitors().next());
-        let Some(monitor) = monitor else { return };
-        let scale = monitor.scale_factor();
-        let size = LogicalSize::new(Toast::SIZE.0, Toast::SIZE.1).to_physical::<u32>(scale);
-        let margin = |points: f64| (points * scale) as i32;
-        let x = monitor.position().x + monitor.size().width as i32 - size.width as i32 - margin(16.0);
-        // Leave room for a panel at the bottom.
-        let y = monitor.position().y + monitor.size().height as i32 - size.height as i32 - margin(60.0);
+        self.arrange_transfers(target);
+        let Some((place, size)) = self.corner(target, Toast::SIZE, true) else { return };
         let attributes = self
             .attributes("PickPic notification", Style::Popup)
             .with_active(false)
             .with_inner_size(size)
-            .with_position(PhysicalPosition::new(x, y));
+            .with_position(place);
         self.toast = self.open(target, attributes, Box::new(toast));
+    }
+
+    /// The place for a window of this size in the corner, or `above` the uploads.
+    fn corner(
+        &self,
+        target: &ActiveEventLoop,
+        size: (f64, f64),
+        above: bool,
+    ) -> Option<(PhysicalPosition<i32>, PhysicalSize<u32>)> {
+        let monitor = target.primary_monitor().or_else(|| target.available_monitors().next())?;
+        let scale = monitor.scale_factor();
+        let size = LogicalSize::new(size.0, size.1).to_physical::<u32>(scale);
+        // Leaves room for a panel of the desktop at the bottom.
+        let mut below = 60.0;
+        if let Some((_, count)) = self.panel.filter(|_| above) {
+            below += Transfers::size(count).1 + 8.0;
+        }
+        let margin = |points: f64| (points * scale) as i32;
+        let x = monitor.position().x + monitor.size().width as i32 - size.width as i32 - margin(16.0);
+        let y = monitor.position().y + monitor.size().height as i32 - size.height as i32 - margin(below);
+        Some((PhysicalPosition::new(x, y), size))
+    }
+
+    /// Shows the uploads in the corner, unless something is being captured there.
+    fn arrange_transfers(&mut self, target: &ActiveEventLoop) {
+        // Wayland windows cannot choose a corner.
+        let covers = self.is_choosing() || self.job.is_some() || self.shared.auto.is_some();
+        let hidden = covers || self.panel_hidden || self.shared.session == Session::Wayland;
+        let count = if hidden { 0 } else { self.shared.watched() };
+        if self.panel.map_or(0, |(_, count)| count) == count {
+            return;
+        }
+        let place = self.corner(target, Transfers::size(count), false);
+        let old = self.panel.take();
+        match (old, place) {
+            (Some((id, _)), Some((place, size))) if count > 0 => {
+                if let Some(gui) = self.windows.get(&id) {
+                    let _ = gui.window.request_inner_size(size);
+                    gui.window.set_outer_position(place);
+                    gui.window.request_redraw();
+                }
+                self.panel = Some((id, count));
+            }
+            (Some((id, _)), _) => drop(self.windows.remove(&id)),
+            (None, Some((place, size))) => {
+                let attributes = self
+                    .attributes("PickPic uploads", Style::Popup)
+                    .with_active(false)
+                    .with_inner_size(size)
+                    .with_position(place);
+                self.panel = self.open(target, attributes, Box::new(Transfers)).map(|id| (id, count));
+            }
+            (None, None) => {}
+        }
+        self.move_toast(target);
+    }
+
+    /// To where it belongs, now that the uploads take more or less room.
+    fn move_toast(&self, target: &ActiveEventLoop) {
+        let place = self.corner(target, Toast::SIZE, true);
+        if let (Some(gui), Some((place, _))) = (self.toast.and_then(|id| self.windows.get(&id)), place) {
+            gui.window.set_outer_position(place);
+        }
+    }
+
+    /// Returns whether there was anything that is about to be captured.
+    fn clear_corner(&mut self) -> bool {
+        let windows = self.toast.take().into_iter().chain(self.panel.take().map(|(id, _)| id));
+        windows.filter_map(|id| self.windows.remove(&id)).count() > 0
+    }
+
+    fn quit(&mut self, target: &ActiveEventLoop) {
+        if let Some(job) = &self.job {
+            job.discard();
+        }
+        // Asked again, it does not wait.
+        if matches!(self.leaving, Some(Leaving::Cancelled(_))) {
+            return target.exit();
+        }
+        self.leaving = Some(Leaving::Cancelled(Instant::now() + Duration::from_secs(5)));
+        self.cancel_uploads(target);
+    }
+
+    /// Whether nothing is left to do before the program ends, or when to look again.
+    fn has_left(&mut self, now: Instant) -> Result<bool, Instant> {
+        let settled = self.shared.transfers.is_empty();
+        match self.leaving {
+            None => Ok(false),
+            Some(Leaving::Cancelled(until)) if settled || until <= now => Ok(true),
+            Some(Leaving::Cancelled(until)) => Err(until),
+            // The result should be seen, and questions be answered.
+            Some(Leaving::Uploads) => {
+                let asks = self.windows.values_mut().any(|gui| gui.view.as_any().is::<Question>());
+                Ok(settled && self.toast.is_none() && !asks)
+            }
+        }
     }
 
     // ---- Capturing ----
@@ -449,8 +576,7 @@ impl App {
             return self.explain_missing_models(target, &e);
         }
         let mut delay = Duration::from_secs(self.active_settings().capture.delay_seconds as u64);
-        if let Some(toast) = self.toast.take() {
-            self.windows.remove(&toast);
+        if self.clear_corner() {
             // What was below it has to be painted again.
             delay += Duration::from_millis(150);
         }
@@ -809,8 +935,8 @@ impl App {
                 Some((file, Ok(destination))) => {
                     let names = tasks::context(&settings, &meta, image.width(), image.height());
                     let payload = Payload::File(file);
-                    let delivery = Delivery { payload, entry, auto: Some(run), destination, names, settings };
-                    return tasks::upload(delivery.into(), self.shared.secrets.clone(), self.shared.proxy.clone());
+                    let delivery = Delivery::new(payload, entry, Some(run), destination, names, settings);
+                    return self.deliver(target, delivery.into());
                 }
                 Some((_, Err(e))) => Some(format!("{e:#}")),
                 None => failure,
@@ -1129,12 +1255,7 @@ impl App {
                 let _ = std::fs::create_dir_all(&dir);
                 tasks::open_external(dir);
             }
-            Command::Quit => {
-                if let Some(job) = &self.job {
-                    job.discard();
-                }
-                target.exit();
-            }
+            Command::Quit => self.quit(target),
             Command::Captured(action, desktop) => {
                 self.capturing = false;
                 match desktop {
@@ -1218,6 +1339,7 @@ impl App {
             Command::Upload(payload, entry) => self.upload_again(target, payload, entry),
             Command::Saved(saved) => self.saved(target, saved),
             Command::Uploaded(delivery, result) => self.uploaded(target, delivery, result),
+            Command::CancelUpload(id) => self.cancel_upload(target, id),
             Command::Answered(answer) => self.answered(target, *answer),
             Command::AutoLoggedIn(number, hide, server, result) => {
                 self.auto_logged_in(target, number, hide, *server, result);
@@ -1334,7 +1456,15 @@ impl ApplicationHandler<Command> for App {
                 self.begin(target, action);
             }
         }
-        let mut next = self.tick_auto(now).into_iter().chain(self.pending.map(|(due, _)| due)).min();
+        let transfers = self.tick_transfers(target, now);
+        self.arrange_transfers(target);
+        let leaving = match self.has_left(now) {
+            Ok(true) => return target.exit(),
+            Ok(false) => None,
+            Err(until) => Some(until),
+        };
+        let pending = self.pending.map(|(due, _)| due);
+        let mut next = [self.tick_auto(now), pending, transfers, leaving].into_iter().flatten().min();
         for gui in self.windows.values_mut() {
             match gui.repaint_at {
                 Some(at) if at <= now => {

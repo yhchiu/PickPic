@@ -1,5 +1,6 @@
 //! Shows the text that was read in a picture, to check, change and copy it.
 
+use super::bar;
 use crate::gui::{Cx, View, ACCENT, DANGER, ON_ACCENT};
 use egui::{Event, Key, RichText};
 use pickpic_core::i18n::t;
@@ -94,7 +95,7 @@ impl View for TextWindow {
                     ui.label(t("Reading the text…", "辨識文字中…"));
                     ui.add_space(8.0);
                     let share = self.progress.share().unwrap_or_default();
-                    ui.add(egui::ProgressBar::new(share).desired_width(240.0).desired_height(8.0).fill(ACCENT));
+                    bar(ui, 240.0, share, ACCENT);
                 });
                 ui.ctx().request_repaint_after(Duration::from_millis(100));
             }

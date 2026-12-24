@@ -7,6 +7,7 @@ use anyhow::{anyhow, Result};
 use pickpic_core::config::{AfterCapture, Paths, Settings, Workflow};
 use pickpic_core::i18n::t;
 use pickpic_core::server::Server;
+use pickpic_core::transfer::Progress;
 use pickpic_core::upload::{Source, Uploaded, Uploader};
 use pickpic_core::{naming, output, program, RgbaImage};
 use std::path::{Path, PathBuf};
@@ -164,6 +165,9 @@ impl Destination {
 
 /// An upload with all it needs, so that it can be tried again.
 pub struct Delivery {
+    /// These two are new for every try.
+    pub id: u64,
+    pub progress: Arc<Progress>,
     pub payload: Payload,
     /// History entry the link belongs to.
     pub entry: Option<i64>,
@@ -175,6 +179,19 @@ pub struct Delivery {
     pub settings: Settings,
 }
 
+impl Delivery {
+    pub fn new(
+        payload: Payload,
+        entry: Option<i64>,
+        auto: Option<u32>,
+        destination: Destination,
+        names: naming::Context,
+        settings: Settings,
+    ) -> Self {
+        Self { id: 0, progress: Arc::default(), payload, entry, auto, destination, names, settings }
+    }
+}
+
 /// Answers with [`Command::Uploaded`].
 pub fn upload(delivery: Box<Delivery>, secrets: Arc<Secrets>, proxy: Proxy) {
     std::thread::spawn(move || {
@@ -184,8 +201,8 @@ pub fn upload(delivery: Box<Delivery>, secrets: Arc<Secrets>, proxy: Proxy) {
 }
 
 fn deliver(delivery: &Delivery, secrets: &Arc<Secrets>) -> Result<Uploaded> {
-    let Delivery { payload, auto, destination, names, settings, .. } = delivery;
-    let mut source = match payload {
+    let Delivery { payload, auto, destination, names, settings, progress, .. } = delivery;
+    let source = match payload {
         Payload::File(path) => Source::open(path)?,
         Payload::Image(image) => {
             let format = settings.output.format.or_png(image.width(), image.height());
@@ -194,6 +211,7 @@ fn deliver(delivery: &Delivery, secrets: &Arc<Secrets>) -> Result<Uploaded> {
             Source::from_bytes(format!("{stem}.{}", format.extension()), bytes)
         }
     };
+    let mut source = source.watched_by(progress.clone());
     match destination {
         Destination::Web(uploader) => uploader.upload(&mut source),
         Destination::Server(server) => {

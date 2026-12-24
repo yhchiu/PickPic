@@ -183,7 +183,7 @@ impl App {
         auto.schedule.begin();
         let run = auto.run;
         let cursor = self.shared.settings.with(auto.workflow.as_deref()).capture.include_cursor;
-        let covered = self.toast.take().is_some_and(|toast| self.windows.remove(&toast).is_some());
+        let covered = self.clear_corner();
         let proxy = self.shared.proxy.clone();
         std::thread::spawn(move || {
             if covered {

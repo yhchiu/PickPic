@@ -1,7 +1,7 @@
 //! The page with small tools: auto capture, making QR codes and checking files.
 
 use super::main::supported;
-use super::{card, fit, heading, FULL};
+use super::{bar, card, fit, heading, FULL};
 use crate::app::auto::spoken;
 use crate::app::{Command, Proxy, Shared};
 use crate::gui::{Cx, ACCENT, DANGER, ON_ACCENT};
@@ -206,8 +206,7 @@ impl Work {
             .on_hover_text(self.file.display().to_string());
         match self.result.get() {
             None => {
-                let bar = egui::ProgressBar::new(self.progress.share());
-                ui.add(bar.desired_width(240.0).desired_height(8.0).fill(ACCENT));
+                bar(ui, 240.0, self.progress.share(), ACCENT);
                 ui.ctx().request_repaint_after(Duration::from_millis(50));
             }
             Some(Err(reason)) => {

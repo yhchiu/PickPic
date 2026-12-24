@@ -1,6 +1,6 @@
 //! Uploads, and the questions that have to be answered before some of them work.
 
-use super::{App, Command, Shared, Style};
+use super::{App, Command, Leaving, Shared, Style};
 use crate::tasks::{self, Delivery, Destination, Meta, Payload};
 use crate::views::question::{Question, Reply};
 use crate::views::small::Toast;
@@ -8,8 +8,12 @@ use anyhow::{ensure, Context as _, Result};
 use pickpic_core::config::{Settings, Upload};
 use pickpic_core::i18n::t;
 use pickpic_core::naming;
-use pickpic_core::server::{Problem, Server, Tested};
+use pickpic_core::server::{Problem, Protocol, Server, Tested};
+use pickpic_core::transfer::{Cancelled, Pace, Progress, Stage};
 use pickpic_core::upload::{Uploaded, Uploader};
+use pickpic_platform::Session;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event_loop::ActiveEventLoop;
 use winit::window::WindowLevel;
@@ -32,12 +36,77 @@ pub struct Answer {
     pub next: Vec<Next>,
 }
 
+/// How long an upload may take to end after it was cancelled. It may be waiting for
+/// something that cannot be interrupted.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// An upload in progress.
+pub struct Transfer {
+    pub id: u64,
+    pub name: String,
+    pub destination: String,
+    pub progress: Arc<Progress>,
+    pub pace: Pace,
+    /// Not shown, as it belongs to automatic captures.
+    pub quiet: bool,
+    /// Whether what was sent stays on the server if the connection just ends.
+    leaves_parts: bool,
+    /// Once it was cancelled, when to stop waiting for it.
+    until: Option<Instant>,
+}
+
+impl Transfer {
+    fn new(delivery: &Delivery) -> Self {
+        let name = match &delivery.payload {
+            Payload::File(path) => path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+            Payload::Image(_) => t("Picture", "圖片").to_owned(),
+        };
+        let leaves_parts =
+            matches!(&delivery.destination, Destination::Server(server) if server.protocol != Protocol::S3);
+        Self {
+            id: delivery.id,
+            name,
+            destination: delivery.destination.name().to_owned(),
+            progress: delivery.progress.clone(),
+            pace: Pace::default(),
+            quiet: delivery.auto.is_some(),
+            leaves_parts,
+            until: None,
+        }
+    }
+
+    /// What to say after it was cancelled.
+    fn farewell(&self, remains: bool) -> Toast {
+        let Self { name, destination, .. } = self;
+        log::info!(
+            "the upload of {name} to {destination} was cancelled{}",
+            if remains { ", but may be there" } else { "" }
+        );
+        let detail = match (remains, self.progress.stage()) {
+            (false, _) => name.clone(),
+            (true, Stage::Waiting) => {
+                format!("{name} {} {destination}", t("was sent already, and may be on", "已全部送出，可能已存到"))
+            }
+            (true, _) => {
+                let place = t("An incomplete file may be left on", "不完整的檔案可能還留在");
+                format!("{place} {destination}{}{name}", t(": ", "："))
+            }
+        };
+        Toast::new(t("Upload cancelled", "已取消上傳"), detail)
+    }
+}
+
 /// Others would open a program that the user does not expect, or none at all.
 pub fn is_web(link: &str) -> bool {
     link.starts_with("https://") || link.starts_with("http://")
 }
 
 impl Shared {
+    /// How many uploads there are to be seen.
+    pub fn watched(&self) -> usize {
+        self.transfers.iter().filter(|transfer| !transfer.quiet).count()
+    }
+
     pub fn destination(&self, upload: &Upload) -> Result<Destination> {
         let name = upload.destination.as_str();
         ensure!(!name.is_empty(), t("No upload destination is chosen", "尚未選擇上傳目的地").to_owned());
@@ -67,17 +136,67 @@ impl App {
     ) {
         match self.shared.destination(&settings.upload) {
             Ok(destination) => {
-                let delivery = Delivery { payload, entry, auto: None, destination, names, settings };
-                self.deliver(target, delivery.into());
+                self.deliver(target, Delivery::new(payload, entry, None, destination, names, settings).into());
             }
             Err(e) => self.fail(target, format!("{e:#}")),
         }
     }
 
-    fn deliver(&mut self, target: &ActiveEventLoop, delivery: Box<Delivery>) {
-        let name = delivery.destination.name().to_owned();
-        self.show_toast(target, Toast::new(t("Uploading…", "上傳中…"), name));
+    pub(super) fn deliver(&mut self, target: &ActiveEventLoop, mut delivery: Box<Delivery>) {
+        self.deliveries += 1;
+        delivery.id = self.deliveries;
+        delivery.progress = Arc::default();
+        let transfer = Transfer::new(&delivery);
+        if !transfer.quiet {
+            self.panel_hidden = false;
+            if self.shared.session == Session::Wayland {
+                self.show_toast(target, Toast::new(t("Uploading…", "上傳中…"), &transfer.destination));
+            }
+        }
+        self.shared.transfers.push(transfer);
+        self.redraw_main();
         tasks::upload(delivery, self.shared.secrets.clone(), self.shared.proxy.clone());
+    }
+
+    /// It ends soon, but not before what was sent is removed again.
+    pub(super) fn cancel_upload(&mut self, target: &ActiveEventLoop, id: u64) {
+        let Some(transfer) = self.shared.transfers.iter_mut().find(|transfer| transfer.id == id) else { return };
+        transfer.progress.stop();
+        // Before anything was sent, there is nothing to wait for.
+        let patience = if transfer.progress.stage() == Stage::Connecting { Duration::ZERO } else { PATIENCE };
+        transfer.until = Some(Instant::now() + patience);
+        self.tick_transfers(target, Instant::now());
+        self.redraw_main();
+    }
+
+    /// Forgets cancelled uploads that do not end. Returns when to look again.
+    pub(super) fn tick_transfers(&mut self, target: &ActiveEventLoop, now: Instant) -> Option<Instant> {
+        while let Some(i) = self.shared.transfers.iter().position(|t| t.until.is_some_and(|until| until <= now)) {
+            let transfer = self.shared.transfers.remove(i);
+            let remains = match transfer.progress.stage() {
+                Stage::Connecting => false,
+                Stage::Sending => transfer.leaves_parts,
+                Stage::Waiting => true,
+            };
+            self.take_leave(target, &transfer, remains);
+        }
+        self.shared.transfers.iter().filter_map(|transfer| transfer.until).min()
+    }
+
+    fn take_leave(&mut self, target: &ActiveEventLoop, transfer: &Transfer, remains: bool) {
+        let toast = transfer.farewell(remains);
+        if !transfer.quiet && !matches!(self.leaving, Some(Leaving::Cancelled(_))) {
+            self.show_toast(target, toast);
+        }
+        self.redraw_main();
+    }
+
+    /// Cancels all of them.
+    pub(super) fn cancel_uploads(&mut self, target: &ActiveEventLoop) {
+        let all: Vec<u64> = self.shared.transfers.iter().map(|transfer| transfer.id).collect();
+        for id in all {
+            self.cancel_upload(target, id);
+        }
     }
 
     /// Of a file that is already known, for example from the history.
@@ -91,6 +210,20 @@ impl App {
     }
 
     pub(super) fn uploaded(&mut self, target: &ActiveEventLoop, delivery: Box<Delivery>, result: Result<Uploaded>) {
+        let own = self.shared.transfers.iter().position(|transfer| transfer.id == delivery.id);
+        let transfer = own.map(|i| self.shared.transfers.remove(i));
+        self.redraw_main();
+        if delivery.progress.is_stopped() {
+            return match (result, transfer) {
+                (Ok(uploaded), _) => self.uploaded_anyway(target, &delivery, uploaded),
+                (Err(e), Some(transfer)) => {
+                    let remains = e.downcast_ref::<Cancelled>().is_some_and(|reason| reason.remains);
+                    self.take_leave(target, &transfer, remains);
+                }
+                // It was forgotten already.
+                (Err(_), None) => {}
+            };
+        }
         let problem = result.as_ref().err().and_then(|e| e.downcast_ref::<Problem>()).cloned();
         match (problem, &delivery.destination) {
             // Nobody may be there to answer if it was captured automatically.
@@ -102,6 +235,22 @@ impl App {
         }
     }
 
+    /// It was too late to cancel it. The link may be needed to remove the file.
+    fn uploaded_anyway(&mut self, target: &ActiveEventLoop, delivery: &Delivery, uploaded: Uploaded) {
+        log::info!("too late to cancel the upload to {}", delivery.destination.name());
+        let mut toast = Toast::new(t("Too late to cancel, it is uploaded", "來不及取消，檔案已上傳"), &uploaded.url);
+        toast.target = is_web(&uploaded.url).then(|| uploaded.url.clone().into());
+        self.remember_link(delivery, uploaded);
+        self.show_toast(target, toast);
+    }
+
+    fn remember_link(&mut self, delivery: &Delivery, uploaded: Uploaded) {
+        let Some(entry) = delivery.entry else { return };
+        if let Err(e) = self.shared.history.set_url(entry, uploaded.url, uploaded.deletion_url) {
+            log::error!("cannot update the history: {e:#}");
+        }
+    }
+
     fn upload_ended(&mut self, target: &ActiveEventLoop, delivery: &Delivery, result: Result<Uploaded>) {
         let file = if let Payload::File(path) = &delivery.payload { Some(path.clone()) } else { None };
         let failed = |e| format!("{}: {e:#}", t("Upload failed", "上傳失敗"));
@@ -110,11 +259,7 @@ impl App {
             (Err(e), None) => return self.fail(target, failed(e)),
             (Err(e), Some(run)) => return self.auto_done(target, run, file, Some(failed(e))),
         };
-        if let Some(entry) = delivery.entry {
-            if let Err(e) = self.shared.history.set_url(entry, uploaded.url.clone(), uploaded.deletion_url) {
-                log::error!("cannot update the history: {e:#}");
-            }
-        }
+        self.remember_link(delivery, uploaded.clone());
         if let Some(run) = delivery.auto {
             return self.auto_done(target, run, file, None);
         }

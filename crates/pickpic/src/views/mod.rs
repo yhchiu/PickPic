@@ -12,10 +12,11 @@ pub mod servers;
 pub mod small;
 pub mod text;
 pub mod tools;
+pub mod transfers;
 pub mod workflows;
 
 use crate::gui::DANGER;
-use egui::{pos2, Pos2, Rect, RichText};
+use egui::{pos2, vec2, Color32, Pos2, Rect, RichText, Sense};
 use pickpic_core::i18n::t;
 
 /// Texture coordinates of a whole image.
@@ -48,6 +49,14 @@ pub(crate) fn card(ui: &mut egui::Ui, title: &str, contents: impl FnOnce(&mut eg
         ui.add_space(2.0);
         contents(ui);
     });
+}
+
+/// How far something is. That of egui cannot be seen on white.
+pub(crate) fn bar(ui: &mut egui::Ui, width: f32, share: f32, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 6.0), Sense::hover());
+    ui.painter().rect_filled(rect, 3.0, ui.visuals().widgets.inactive.bg_fill);
+    let done = rect.with_max_x(egui::lerp(rect.left()..=rect.right(), share.clamp(0.0, 1.0)));
+    ui.painter().rect_filled(done, 3.0, color);
 }
 
 pub(crate) fn field(ui: &mut egui::Ui, label: &str, text: &mut String) {

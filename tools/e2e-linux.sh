@@ -9,13 +9,13 @@
 # while selecting, "flows" external programs and workflows, "sound" recordings with
 # sound, "effects" image effects, "tools" the ruler and the page of tools, "text"
 # reading text, which needs the models: run tools/fetch-models.sh first, "servers"
-# uploads to servers.
+# uploads to servers, "uploads" their progress and how they are cancelled.
 set -u
 if [ -z "${PICKPIC_E2E_PART:-}" ]; then
     logs=$(mktemp -d)
     trap 'rm -rf "$logs"' EXIT
     run() { PICKPIC_E2E_PART=$1 "$(dirname "$0")/with-xvfb.sh" dbus-run-session -- "$0" "$2" "${3:-}" > "$logs/$1" 2>&1; }
-    parts="main zh edit flows sound effects text tools servers" status=0 jobs=()
+    parts="main zh edit flows sound effects text tools servers uploads" status=0 jobs=()
     for part in $parts; do run "$part" "$@" & jobs+=($!); done
     for job in "${jobs[@]}"; do wait "$job" || status=1; done
     for part in $parts; do
@@ -947,6 +947,203 @@ TOML
     xdotool click 1
     check "a server can be removed" until_true sh -c '! grep -q "Server 1" "$0"' "$settings"
     check "and its password is forgotten" until_true kept_is $ssh_id ""
+    finish
+fi
+
+if [ "$PICKPIC_E2E_PART" = uploads ]; then
+    mkdir -p "$HOME/.local/share/keyrings"
+    printf 'secret' | gnome-keyring-daemon --unlock --components=secrets > /dev/null 2>&1
+    . "$(dirname "$0")/servers.sh"
+    home=/home/tester log=$HOME/.local/share/pickpic/pickpic.log history=$HOME/.local/share/pickpic/history.jsonl
+    # Nothing has to be asked for the one that takes 1 MB per second.
+    printf 'correct horse' | secret-tool store --label=PickPic application pickpic server ftps://tester@127.0.0.1:2123
+    cat >> "$settings" <<TOML
+[upload]
+destination = "Backup"
+[[servers]]
+name = "Backup"
+protocol = "ftps"
+host = "127.0.0.1"
+port = 2123
+user = "tester"
+folder = "backup"
+fingerprint = "$(openssl x509 -in /srv/cert.pem -noout -fingerprint -sha256 | cut -d= -f2)"
+[[servers]]
+name = "Mute"
+protocol = "ftp"
+host = "127.0.0.1"
+port = 8098
+TOML
+    # One takes everything, but needs a while to answer. The other never does.
+    mkdir -p "$HOME/.config/pickpic/uploaders"
+    echo '{"Name": "Slow", "RequestURL": "http://127.0.0.1:8099/", "FileFormName": "file"}' > "$HOME/.config/pickpic/uploaders/slow.sxcu"
+    echo '{"Name": "Silent", "RequestURL": "http://127.0.0.1:8098/", "FileFormName": "file"}' > "$HOME/.config/pickpic/uploaders/silent.sxcu"
+    cat > "$work/server.pl" <<'PERL'
+use IO::Socket::INET;
+my $silent = IO::Socket::INET->new(LocalAddr => "127.0.0.1:8098", Listen => 5, ReuseAddr => 1) or die;
+my $server = IO::Socket::INET->new(LocalAddr => "127.0.0.1:8099", Listen => 5, ReuseAddr => 1) or die;
+while (my $client = $server->accept) {
+    my $length = 0;
+    while (<$client>) {
+        $length = $1 if /^content-length: (\d+)/i;
+        last if /^\r?$/;
+    }
+    read $client, my $body, $length;
+    sleep 3;
+    print $client "HTTP/1.1 200 OK\r\nContent-Length: 26\r\nConnection: close\r\n\r\nhttps://pictures.example/1";
+    close $client;
+}
+PERL
+    perl "$work/server.pl" & pids+=($!)
+    film() { head -c "$1" /dev/urandom > "$work/$2"; }
+    film 14000000 long.mp4
+    film 3000000 short.mp4
+    panel() { xdotool search --onlyvisible --name '^PickPic uploads$' 2>/dev/null; }
+    no_panel() { [ -z "$(panel)" ]; }
+    panel_has_rows() { [ "$(xdotool getwindowgeometry --shell "$(panel)" | sed -n 's/^HEIGHT=//p')" = $((38 + 65 * $1)) ]; }
+    logged() { test "$(grep -c "$1" "$log")" = "$2"; }
+    gone() { ! kill -0 "$app"; }
+    nothing_in() { [ -z "$(ls -A "$1")" ]; }
+    # In the row with this number, counted from 0.
+    cancel() { xdotool mousemove --window "$(panel)" 306 $((55 + 65 * $1)) click 1 mousemove 640 790; }
+    start() {
+        "$bin" "$@" & app=$!
+        pids+=("$app")
+        until_true test -S "$XDG_RUNTIME_DIR/pickpic.sock"
+        sleep 0.5
+    }
+    echo untouched | xclip -selection clipboard
+
+    start
+    until_true xdotool search --onlyvisible --name '^PickPic$'
+    main=$(xdotool search --name '^PickPic$' | tail -1)
+    xdotool windowmove "$main" 20 20 windowfocus "$main" sleep 0.8
+    send upload "$work/long.mp4"
+    check "an upload is shown in the corner" until_true panel
+    until_true test -s $home/backup/long.mp4
+    # A point of the bar that is reached after two thirds.
+    filled() { "$bin" capture 1144,712,6x3 -o "$work/bar.png" && pixel_is "$work/bar.png" 2 1 2EC4B6; }
+    check "the bar is not full at first" sh -c '! "$@"' - filled
+    sleep 1
+    look sending
+    # The windows of this program stay out of pictures, and come back.
+    send fullscreen
+    check "a capture works meanwhile" until_true test -s "$pictures/shot-1.png"
+    check "without the uploads in it" pixel_is "$pictures/shot-1.png" 1100 700 2040C0
+    check "they return afterwards" until_true panel
+    send region
+    until_true overlay_open
+    check "nor are they in the way of a selection" no_panel
+    xdotool key Escape
+    until_true overlay_closed
+    until_true panel
+    until_true filled
+    check "the bar grows" filled
+    size() { stat -c %s $home/backup/long.mp4; }
+    echo "      $(size) bytes have arrived"
+    cancel 0
+    check "it can be cancelled" until_true logged 'the upload of long.mp4 to Backup was cancelled$' 1
+    check "which leaves nothing on the server" nothing_in $home/backup
+    check "nor in the corner" until_true no_panel
+    sleep 0.3
+    look cancelled
+
+    # Two at the same time. One ends while the other is still going on.
+    send upload "$work/long.mp4"
+    send upload "$work/short.mp4"
+    check "two uploads are shown" until_true panel_has_rows 2
+    sleep 1
+    look two
+    check "the small one arrives" until_true cmp "$work/short.mp4" $home/backup/short.mp4
+    check "its place is copied" until_true clipboard_is ftp://127.0.0.1:2123/home/tester/backup/short.mp4
+    check "the other goes on" until_true panel_has_rows 1
+    sleep 0.3
+    look one-left
+    xdotool mousemove --window "$(panel)" 304 21 click 1 mousemove 640 790
+    check "it can be hidden" until_true no_panel
+    sleep 0.5
+    look hidden
+    # At the bottom of the main window.
+    xdotool mousemove 916 664 click 1 mousemove 640 790
+    check "and be cancelled in the main window" until_true logged 'the upload of long.mp4 to Backup was cancelled$' 2
+    check "without touching the other file" test "$(ls -A $home/backup)" = short.mp4
+
+    # Everything was sent, so only the server knows what becomes of it.
+    sed -i 's/^destination = "Backup"/destination = "Slow"/; s/^upload = false/upload = true/' "$settings"
+    send quit
+    until_true gone
+    start --hidden
+    send fullscreen
+    until_true panel
+    echo untouched | xclip -selection clipboard
+    sleep 0.5
+    look waiting
+    cancel 0
+    sleep 0.3
+    look cancelling
+    check "it can be too late" until_true logged 'too late to cancel the upload to Slow' 1
+    check "then the history has the link" until_true grep -q '"url":"https://pictures.example/1"' "$history"
+    check "which is not copied" clipboard_is untouched
+    sleep 0.3
+    look too-late
+
+    # Servers that do not answer cannot hold it up.
+    choose() { # choose DESTINATION
+        send quit
+        until_true gone
+        sed -i "s/^destination = .*/destination = \"$1\"/" "$settings"
+        start --hidden
+    }
+    choose Mute
+    send upload "$work/short.mp4"
+    until_true panel
+    sleep 0.3
+    look connecting
+    cancel 0
+    sleep 0.5
+    check "while it connects, it ends at once" logged 'the upload of short.mp4 to Mute was cancelled$' 1
+    choose Silent
+    send upload "$settings"
+    until_true panel
+    sleep 0.3
+    cancel 0
+    sleep 4
+    check "once everything is sent, it waits for a while" panel
+    check "but not forever" until_true logged 'the upload of settings.toml to Silent was cancelled, but may be there$' 1
+    sleep 0.3
+    look may-be-there
+
+    # The end of the program does not leave half a file behind.
+    sed -i 's/^upload = true/upload = false/; s/^\[general\]/&\nlanguage = "traditional-chinese"\ntheme = "light"/; s/^language = "auto"//; s/^theme = "dark"//' "$settings"
+    choose Backup
+    rm $home/backup/short.mp4
+    for i in $(seq 6); do
+        ln "$work/long.mp4" "$work/$i 會議錄影 2026-12-25 完整版（未剪輯）.mp4"
+        send upload "$work/$i 會議錄影 2026-12-25 完整版（未剪輯）.mp4"
+    done
+    started() { [ "$(find $home/backup -size +2000k | wc -l)" = 6 ]; }
+    until_true started
+    look zh-many
+    send show
+    until_true xdotool search --onlyvisible --name '^PickPic$'
+    sleep 0.8
+    look zh-main
+    send quit
+    check "quitting ends all uploads" until_true gone
+    check "and removes what was sent" nothing_in $home/backup
+    # Without a tray, the program ends with its window, but not before the file is there.
+    start
+    until_true xdotool search --onlyvisible --name '^PickPic$'
+    send upload "$work/short.mp4"
+    until_true test -s $home/backup/short.mp4
+    xdotool windowfocus "$(xdotool search --name '^PickPic$' | tail -1)" sleep 0.3 key alt+F4
+    sleep 0.5
+    check "closing the window does not end an upload" kill -0 "$app"
+    look closed
+    check "the file arrives" until_true cmp "$work/short.mp4" $home/backup/short.mp4
+    sleep 0.3
+    check "the result is shown" kill -0 "$app"
+    check "then the program ends" until_true gone
     finish
 fi
 

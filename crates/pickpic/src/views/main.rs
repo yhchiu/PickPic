@@ -2,7 +2,7 @@
 
 use super::servers::Servers;
 use super::tools::Tools;
-use super::{card, effects, field, fit, heading, options, programs, workflows, FULL};
+use super::{card, effects, field, fit, heading, options, programs, transfers, workflows, FULL};
 use crate::app::uploads::is_web;
 use crate::app::{Command, Shared};
 use crate::gui::{Cx, View, ACCENT, DANGER, ON_ACCENT};
@@ -577,6 +577,7 @@ impl View for Main {
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let side = egui::Frame::NONE.fill(ui.visuals().faint_bg_color).inner_margin(egui::Margin::symmetric(12, 0));
         egui::Panel::left("pages").exact_size(168.0).resizable(false).frame(side).show(ui, |ui| self.sidebar(ui, cx));
+        transfers::strip(ui, cx.shared);
         let page = egui::Frame::NONE.fill(ui.visuals().panel_fill).inner_margin(egui::Margin::same(20));
         egui::CentralPanel::default().frame(page).show(ui, |ui| {
             // The history scrolls by itself.
