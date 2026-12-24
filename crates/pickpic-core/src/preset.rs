@@ -5,9 +5,9 @@ use crate::annotate::contrast;
 use crate::effects::{premultiply, unpremultiply};
 use crate::i18n::t;
 use crate::naming::{self, Context};
-use crate::{output, text};
+use crate::{output, scale, text};
 use anyhow::{ensure, Context as _, Result};
-use image::imageops::{self, FilterType};
+use image::imageops;
 use image::{Rgba, RgbaImage};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -267,10 +267,7 @@ fn ensure_size(before: &RgbaImage, w: u32, h: u32) -> Result<()> {
 }
 
 fn resize(image: RgbaImage, w: u32, h: u32) -> RgbaImage {
-    if image.dimensions() == (w, h) {
-        return image;
-    }
-    let mut image = imageops::resize(&image, w, h, FilterType::CatmullRom);
+    let mut image = scale::resize(image, w, h);
     // The filter sharpens, which must not make colours brighter than their alpha.
     for p in image.pixels_mut().filter(|p| p[3] != 255) {
         (0..3).for_each(|c| p[c] = p[c].min(p[3]));

@@ -17,6 +17,7 @@ pub mod preset;
 pub mod program;
 pub mod qr;
 pub mod record;
+pub mod scale;
 pub mod sound;
 pub mod stamps;
 pub mod stitch;
