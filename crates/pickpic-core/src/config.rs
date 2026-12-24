@@ -3,6 +3,7 @@
 
 use crate::i18n::t;
 use crate::output::{Compression, Format};
+use crate::preset::Preset;
 use crate::program::Program;
 use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
@@ -233,6 +234,8 @@ pub struct AfterCapture {
     pub pin: bool,
     pub read_text: bool,
     pub notify: bool,
+    /// Name of the image effects to apply first; empty for none.
+    pub effects: String,
     /// Names of the external programs to run on the saved file. They run in the
     /// order of [`Settings::programs`].
     pub programs: Vec<String>,
@@ -249,6 +252,7 @@ impl AfterCapture {
         pin: false,
         read_text: false,
         notify: false,
+        effects: String::new(),
         programs: Vec::new(),
     };
 
@@ -272,6 +276,7 @@ impl Default for AfterCapture {
             pin: false,
             read_text: false,
             notify: true,
+            effects: String::new(),
             programs: Vec::new(),
         }
     }
@@ -377,6 +382,7 @@ pub struct Settings {
     pub upload: Upload,
     pub record: Record,
     pub hotkeys: BTreeMap<Action, String>,
+    pub effects: Vec<Preset>,
     pub programs: Vec<Program>,
     pub workflows: Vec<Workflow>,
 }
@@ -397,6 +403,7 @@ impl Default for Settings {
             upload: Upload::default(),
             record: Record::default(),
             hotkeys: hotkeys.into_iter().map(|(a, k)| (a, k.to_owned())).collect(),
+            effects: Vec::new(),
             programs: Vec::new(),
             workflows: Vec::new(),
         }
@@ -488,6 +495,28 @@ impl Settings {
     pub fn remove_program(&mut self, index: usize) {
         let removed = self.programs.remove(index);
         self.all_tasks().for_each(|tasks| tasks.programs.retain(|name| *name != removed.name));
+    }
+
+    /// The image effects of this name, if it is one. As with programs, it is an
+    /// error if they no longer exist: a watermark may be a must.
+    pub fn preset(&self, name: &str) -> Result<Option<&Preset>> {
+        if name.is_empty() {
+            return Ok(None);
+        }
+        let found = self.effects.iter().find(|preset| preset.name == name);
+        let missing = || format!("{}: {name}", t("These image effects do not exist", "找不到這組圖片效果"));
+        found.map(Some).with_context(missing)
+    }
+
+    /// Keeps the tasks that refer to the effects intact.
+    pub fn rename_preset(&mut self, index: usize, name: String) {
+        let old = std::mem::replace(&mut self.effects[index].name, name.clone());
+        self.all_tasks().filter(|tasks| tasks.effects == old).for_each(|tasks| tasks.effects.clone_from(&name));
+    }
+
+    pub fn remove_preset(&mut self, index: usize) {
+        let removed = self.effects.remove(index);
+        self.all_tasks().filter(|tasks| tasks.effects == removed.name).for_each(|tasks| tasks.effects.clear());
     }
 
     /// The first of "base 1", "base 2" and so on that is not taken.
@@ -701,6 +730,38 @@ mod tests {
         assert_eq!(settings.workflows[0].after_capture.as_ref().unwrap().programs, ["q"]);
         settings.save(&path).unwrap();
         assert_eq!(Settings::load(&path), settings);
+    }
+
+    #[test]
+    fn image_effects_are_kept_and_found_by_their_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        let mut settings = Settings::default();
+        assert_eq!(settings.preset("").unwrap(), None);
+        let steps = crate::preset::Effect::all().to_vec();
+        settings.effects = vec![Preset { name: "Web".into(), steps }, Preset { name: "Print".into(), steps: vec![] }];
+        settings.after_capture.effects = "Print".into();
+        let own = AfterCapture { effects: "Web".into(), ..AfterCapture::default() };
+        settings.workflows = vec![Workflow { after_capture: Some(own), ..Workflow::default() }];
+        settings.save(&path).unwrap();
+        assert_eq!(Settings::load(&path), settings, "{}", std::fs::read_to_string(&path).unwrap());
+
+        settings.rename_preset(0, "Site".into());
+        let used = |s: &Settings| s.workflows[0].after_capture.as_ref().unwrap().effects.clone();
+        assert_eq!((used(&settings).as_str(), settings.after_capture.effects.as_str()), ("Site", "Print"));
+        assert_eq!(settings.preset("Site").unwrap().unwrap().steps.len(), 6);
+        assert!(settings.preset("Web").is_err());
+        settings.remove_preset(0);
+        assert_eq!((used(&settings).as_str(), settings.after_capture.effects.as_str()), ("", "Print"));
+    }
+
+    #[test]
+    fn effects_written_by_hand_may_leave_things_out() {
+        let text = "[[effects]]\nname = \"Mine\"\n[[effects.steps]]\nkind = \"text\"\ntext = \"Hi\"\nplace = \"top\"";
+        let settings: Settings = toml::from_str(text).unwrap();
+        let [crate::preset::Effect::Text(mark)] = &settings.effects[0].steps[..] else { panic!() };
+        assert_eq!((mark.text.as_str(), mark.size, mark.layout.margin), ("Hi", 28, 16));
+        assert_eq!(mark.layout.place, crate::preset::Place::Top);
     }
 
     #[test]

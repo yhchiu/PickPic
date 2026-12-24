@@ -160,7 +160,7 @@ impl Item {
     /// A picture around `center`, moved and made smaller as needed to stay
     /// `within` an area.
     pub fn image(mut picture: RgbaImage, center: Pt, within: Rect) -> Self {
-        premultiply(&mut picture);
+        effects::premultiply(&mut picture);
         let (w, h) = (picture.width().max(1) as f32, picture.height().max(1) as f32);
         let scale = (within.w as f32 / w).min(within.h as f32 / h).min(1.0);
         let (w, h) = ((w * scale).round().max(1.0), (h * scale).round().max(1.0));
@@ -529,7 +529,7 @@ fn draw_centered(pixmap: &mut PixmapMut, words: &str, size: f32, center: Pt, pai
 }
 
 /// Black or white, whichever is easier to read on a colour.
-fn contrast([r, g, b]: [u8; 3]) -> [u8; 3] {
+pub(crate) fn contrast([r, g, b]: [u8; 3]) -> [u8; 3] {
     let luma = (r as u32 * 299 + g as u32 * 587 + b as u32 * 114) / 1000;
     if luma > 160 {
         [0; 3]
@@ -561,7 +561,7 @@ pub struct Document {
 
 impl Document {
     pub fn new(mut image: RgbaImage) -> Self {
-        premultiply(&mut image);
+        effects::premultiply(&mut image);
         Self {
             state: State { base: Arc::new(image), items: Vec::new() },
             undo: Vec::new(),
@@ -781,18 +781,8 @@ impl Document {
 
     pub fn export(&mut self) -> RgbaImage {
         let mut image = self.render();
-        for p in image.pixels_mut().filter(|p| p[3] != 255 && p[3] != 0) {
-            let a = p[3] as u32;
-            (0..3).for_each(|c| p[c] = ((p[c] as u32 * 255 + a / 2) / a).min(255) as u8);
-        }
+        effects::unpremultiply(&mut image);
         image
-    }
-}
-
-fn premultiply(image: &mut RgbaImage) {
-    for p in image.pixels_mut().filter(|p| p[3] != 255) {
-        let a = p[3] as u32;
-        (0..3).for_each(|c| p[c] = ((p[c] as u32 * a + 127) / 255) as u8);
     }
 }
 

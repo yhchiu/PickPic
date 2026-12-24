@@ -7,6 +7,20 @@ use tiny_skia::{
     FillRule, FilterQuality, Mask, Paint, PathBuilder, Pattern, PixmapMut, PixmapRef, SpreadMode, Transform,
 };
 
+pub(crate) fn premultiply(image: &mut RgbaImage) {
+    for p in image.pixels_mut().filter(|p| p[3] != 255) {
+        let a = p[3] as u32;
+        (0..3).for_each(|c| p[c] = ((p[c] as u32 * a + 127) / 255) as u8);
+    }
+}
+
+pub(crate) fn unpremultiply(image: &mut RgbaImage) {
+    for p in image.pixels_mut().filter(|p| p[3] != 255 && p[3] != 0) {
+        let a = p[3] as u32;
+        (0..3).for_each(|c| p[c] = ((p[c] as u32 * 255 + a / 2) / a).min(255) as u8);
+    }
+}
+
 pub fn pixelate(canvas: &mut RgbaImage, area: Rect, block: u32) {
     let block = block.max(2);
     for by in (0..area.h).step_by(block as usize) {
