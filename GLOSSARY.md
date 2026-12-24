@@ -18,4 +18,5 @@
 | 密碼保管 | `Vault`、`Secrets` | `Vault` 是系統提供的保存處（DPAPI、Secret Service）；`Secrets` 記住這次執行用過的密碼，成功後才交給 `Vault`。 |
 | 詢問 | `Question`、`Problem`、`Next` | 上傳前必須由使用者解決的問題（`Problem`）、詢問用的視窗，以及回答後接著做的事（`Next`）。 |
 | 傳輸 | `Transfer`、`Progress` | 進行中的上傳。`Progress` 記錄送出多少，也用來中止；`Transfer` 是畫面上的一列。重試是新的傳輸。 |
+| 分享 | `Cast` | 使用者在 Wayland 桌面同意讓程式看到的螢幕或視窗，錄影的畫面由此而來。桌面隨時可以收回。 |
 | 尺規 | `Action::Ruler` | 用選取畫面測量大小，不留下圖片。 |

@@ -20,7 +20,7 @@
 - **編輯器**：另有裁切、剪掉中段、插入圖片（選檔案、貼上或拖放）
 - **圖形與圖章**：29 種幾何圖形（多邊形、星形、箭號、對話框等，可設定填滿色並在裡面寫字）、35 種圖章（打勾、警告、手指、表情等）、可改字的文字章，也能用自己的圖片當圖章
 - **圖片效果**：文字或圖片浮水印、邊框、陰影、縮放與限制大小。存成一組就能在擷取後自動套用，設定時有預覽
-- **錄影**：GIF（內建），或 MP4（需要 [ffmpeg](#錄影)）。MP4 可錄下電腦播放的聲音與麥克風；可暫停、倒數，或錄滿指定時間自動停止
+- **錄影**：GIF（內建），或 MP4（需要 [ffmpeg](#錄影)）。MP4 可錄下電腦播放的聲音與麥克風；可暫停、倒數，或錄滿指定時間自動停止。[Wayland 下也能錄](#在-wayland-下錄影)
 - **文字辨識（OCR）**：框選畫面就能複製裡面的文字，支援中文、英文、日文等，不必選擇語言。完全在本機處理，不需要網路
 - **擷取後動作**：存檔、複製圖片或路徑、開啟編輯器、釘選在螢幕上、辨識文字、上傳、通知
 - **工作流程**：每個工作流程有自己的快速鍵，擷取後動作、圖片效果、存檔位置、檔名、格式、錄影與上傳目的地都能各自設定
@@ -38,24 +38,24 @@
 
 | 系統 | 完整版（約 35～39 MB） | lite 版（約 9～13 MB） |
 |---|---|---|
-| Windows | `pickpic-0.10.0-windows-x64.zip`、`…-x86.zip` | `pickpic-0.10.0-windows-x64-lite.zip`、`…-x86-lite.zip` |
-| Debian、Ubuntu | `pickpic_0.10.0_amd64.deb` 加上 `pickpic-ocr-models_0.10.0_all.deb` | 只裝 `pickpic_0.10.0_amd64.deb` |
-| 其他 Linux | `pickpic-0.10.0-linux-x86_64.tar.gz` | `pickpic-0.10.0-linux-x86_64-lite.tar.gz` |
+| Windows | `pickpic-0.11.0-windows-x64.zip`、`…-x86.zip` | `pickpic-0.11.0-windows-x64-lite.zip`、`…-x86-lite.zip` |
+| Debian、Ubuntu | `pickpic_0.11.0_amd64.deb` 加上 `pickpic-ocr-models_0.11.0_all.deb` | 只裝 `pickpic_0.11.0_amd64.deb` |
+| 其他 Linux | `pickpic-0.11.0-linux-x86_64.tar.gz` | `pickpic-0.11.0-linux-x86_64-lite.tar.gz` |
 
 **Windows**：解壓縮 zip 後執行 `pickpic.exe`。設定與圖片預設放在同一個資料夾；刪除其中名為 `portable` 的檔案，就會改放在使用者設定檔。
 
 **Debian、Ubuntu**
 
 ```sh
-sudo apt install ./pickpic_0.10.0_amd64.deb ./pickpic-ocr-models_0.10.0_all.deb
+sudo apt install ./pickpic_0.11.0_amd64.deb ./pickpic-ocr-models_0.11.0_all.deb
 ```
 
 從 0.6.0 升級時請兩個一起裝：0.6.0 的模型包在程式的套件裡，只升級程式就不能辨識文字了。從 0.6.1 以後的版本升級時只裝程式即可，模型沒有改變。
 
 **之後才想補裝模型**
 
-- Windows 與 tar.gz：解壓縮 `pickpic-0.10.0-models.zip`，把裡面的 `models` 資料夾放到程式旁邊。
-- Debian、Ubuntu：安裝 `pickpic-ocr-models_0.10.0_all.deb`。
+- Windows 與 tar.gz：解壓縮 `pickpic-0.11.0-models.zip`，把裡面的 `models` 資料夾放到程式旁邊。
+- Debian、Ubuntu：安裝 `pickpic-ocr-models_0.11.0_all.deb`。
 
 不必重新啟動 PickPic。不想要了，刪除 `models` 資料夾或移除套件即可。
 
@@ -191,6 +191,16 @@ sudo apt install ./pickpic_0.10.0_amd64.deb ./pickpic-ocr-models_0.10.0_all.deb
 
 MP4 需要 ffmpeg：Debian 與 Ubuntu 請執行 `sudo apt install ffmpeg`；Windows 可下載 [gyan.dev 的 essentials 版](https://www.gyan.dev/ffmpeg/builds/)，把 `ffmpeg.exe` 放到 `pickpic.exe` 旁邊。這個版本以 Windows 10 為準，在 Windows 7 上至少要先安裝通用 C 執行階段更新（KB2999226），而且不保證能用。
 
+#### 在 Wayland 下錄影
+
+1. 桌面會先詢問要分享哪個螢幕或視窗。選視窗會直接錄下整個視窗；選螢幕則接著框選範圍。
+2. 錄螢幕時，控制列可能剛好擋在畫面中，因為 Wayland 不讓程式決定視窗的位置。請先把它拖到範圍外，再按「開始」。錄整個螢幕時沒有空位，它會自己縮小。
+3. 要停止，可以按控制列的「停止」、再執行一次 `pickpic record`，或按桌面本身的停止分享按鈕。
+
+- 在桌面的對話框勾選「記住」後，下次就不再詢問。想改選別的，請到「擷取」頁的「錄影」按「下次重新選擇」。
+- 錄視窗時，影片維持開始時的大小；視窗改變大小，畫面會等比例縮放。關閉視窗就會停止並存檔。
+- 需要 PipeWire 0.3 以上，Debian 11 與 Ubuntu 22.04 起都有。Debian 10 的版本太舊，請在登入畫面改選 Xorg 工作階段。
+
 ### 捲動長截圖
 
 用來擷取瀏覽器長頁面、聊天紀錄等超出畫面的內容。選擇「捲動擷取」後，點一下視窗或拖曳選出會捲動的部分，按 `Enter`，程式就會自動往下捲並接成一張圖，到底時自動完成。
@@ -238,7 +248,7 @@ pickpic --help
 
 ## 限制
 
-- **Wayland** 不讓程式讀取其他視窗，所以錄影、捲動截圖、作用中視窗與全域快速鍵只能在 X11 使用。請在桌面環境的設定裡，把快速鍵指定給 `pickpic region`、`pickpic workflow "名稱"` 等命令。
+- **Wayland** 不讓程式讀取其他視窗，所以捲動截圖、作用中視窗與全域快速鍵只能在 X11 使用。請在桌面環境的設定裡，把快速鍵指定給 `pickpic region`、`pickpic record`、`pickpic workflow "名稱"` 等命令。[錄影](#在-wayland-下錄影)一次只能錄一個螢幕。
 - **上傳**到 S3 的單一檔案上限是 5 GB。在 Wayland 下，進度只顯示在主視窗。
 - **GNOME** 沒有系統匣，需安裝 AppIndicator 擴充功能；沒有系統匣時，關閉視窗就會結束程式（正在上傳的話，傳完才結束）。
 - **辨識文字**在 32 位元版本，或不支援 AVX2 的處理器（多為 2013 年以前的機型）上，需要兩到三倍的時間。
@@ -253,6 +263,10 @@ docker build -t pickpic-linux   -f tools/docker/linux.Dockerfile   tools/docker
 docker build -t pickpic-windows -f tools/docker/windows.Dockerfile tools/docker
 docker build -t pickpic-browser -f tools/docker/browser.Dockerfile tools/docker   # 只有瀏覽器測試需要
 
+# 只有 Wayland 測試需要
+docker build -t pickpic-sway    --target sway  -f tools/docker/wayland.Dockerfile tools/docker
+docker build -t pickpic-gnome   --target gnome -f tools/docker/wayland.Dockerfile tools/docker
+
 tools/fetch-models.sh           # 下載辨識文字的模型到 models/，測試與封裝都需要
 tools/build-linux.sh build --locked --release -p pickpic
 tools/build-windows.sh x86_64
@@ -264,11 +278,13 @@ tools/package.sh                # 產生 dist/ 下的安裝檔
 |---|---|
 | 單元與整合測試 | `tools/with-xvfb.sh cargo test`（需本機 Rust 與 Xvfb） |
 | Debian 10 端對端測試 | `docker run --rm -v "$PWD:/work" pickpic-linux tools/e2e-linux.sh target/linux/release/pickpic` |
+| Wayland 端對端測試（Sway） | `docker run --rm --init -v "$PWD:/work" pickpic-sway tools/e2e-wayland.sh target/linux/release/pickpic` |
+| Wayland 端對端測試（GNOME） | `docker run --rm --init -v "$PWD:/work" pickpic-gnome tools/e2e-wayland.sh target/linux/release/pickpic` |
 | 瀏覽器長頁面（Chromium、Firefox） | `docker run --rm --init --shm-size 512m -v "$PWD:/work" pickpic-browser tools/e2e-browser.sh target/linux/release/pickpic` |
 | 上傳到真正的伺服器（OpenSSH、vsftpd、S3 閘道）與鑰匙圈 | `tools/test-servers.sh` |
 | Windows 測試（Wine 模擬 Windows 7） | `docker run --rm --init -v "$PWD:/work" pickpic-windows tools/smoke-windows.sh 執行檔` |
 | Windows 7 相容性 | `python3 tools/check_win7_imports.py 執行檔`（封裝時也會自動執行） |
-| `.deb` 在乾淨的 Debian 上安裝，有模型與沒有模型 | `tools/test-deb.sh dist/pickpic_0.10.0_amd64.deb dist/pickpic-ocr-models_0.10.0_all.deb debian:buster-slim`（後面再加舊版的 `.deb`，會一併測試升級） |
+| `.deb` 在乾淨的 Debian 上安裝，有模型與沒有模型 | `tools/test-deb.sh dist/pickpic_0.11.0_amd64.deb dist/pickpic-ocr-models_0.11.0_all.deb debian:buster-slim`（後面再加舊版的 `.deb`，會一併測試升級） |
 | zip 與 tar.gz，完整版、lite 版與補裝模型 | `tools/test-archives.sh` |
 
 程式分成三個套件：`pickpic-core`（與平台無關的邏輯）、`pickpic-platform`（作業系統介面）、`pickpic`（介面與程式本體）。另有 `pageant`，用來取代不能在 Windows 7 執行的同名程式庫。設計決策記錄在 [docs/adr](docs/adr)。
