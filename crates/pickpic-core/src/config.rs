@@ -62,12 +62,14 @@ pub enum Action {
     ReadText,
     PinRegion,
     Ruler,
+    /// Starts or ends captures at regular intervals.
+    AutoCapture,
     /// Pauses or resumes the recording in progress.
     Pause,
 }
 
 impl Action {
-    pub const ALL: [Action; 13] = [
+    pub const ALL: [Action; 14] = [
         Action::Region,
         Action::Fullscreen,
         Action::Monitor,
@@ -80,12 +82,19 @@ impl Action {
         Action::ReadText,
         Action::PinRegion,
         Action::Ruler,
+        Action::AutoCapture,
         Action::Pause,
     ];
 
-    /// Those that start something, and can be the action of a workflow.
+    /// Those that take a picture or do something with one place on the screen.
+    /// They have a tile and can be the action of a workflow.
     pub fn starting() -> impl Iterator<Item = Action> {
-        Self::ALL.into_iter().filter(|action| *action != Action::Pause)
+        Self::ALL.into_iter().filter(|action| !matches!(action, Action::Pause | Action::AutoCapture))
+    }
+
+    /// Whether it can be done again and again without anybody around.
+    pub fn repeats(self) -> bool {
+        matches!(self, Action::Fullscreen | Action::Monitor | Action::Window | Action::Region | Action::LastRegion)
     }
 
     /// Stable identifier used on the command line and in the settings file.
@@ -103,6 +112,7 @@ impl Action {
             Action::ReadText => "read-text",
             Action::PinRegion => "pin-region",
             Action::Ruler => "ruler",
+            Action::AutoCapture => "auto-capture",
             Action::Pause => "pause",
         }
     }
@@ -125,6 +135,7 @@ impl Action {
             Action::ReadText => t("Read text (OCR)", "辨識文字"),
             Action::PinRegion => t("Pin region to screen", "將區域釘選在螢幕上"),
             Action::Ruler => t("Ruler", "螢幕尺規"),
+            Action::AutoCapture => t("Start or stop auto capture", "開始或停止自動擷取"),
             Action::Pause => t("Pause or resume the recording", "暫停或繼續錄影"),
         }
     }
@@ -267,6 +278,13 @@ impl AfterCapture {
     pub fn save_only() -> Self {
         Self { save_file: true, notify: true, ..Self::NOTHING }
     }
+
+    /// For captures nobody asked for at this moment: they are kept in any case,
+    /// but nothing gets in the way of what the user is doing.
+    pub fn unattended(self) -> Self {
+        let Self { upload, effects, programs, .. } = self;
+        Self { save_file: true, upload, effects, programs, ..Self::NOTHING }
+    }
 }
 
 impl Default for AfterCapture {
@@ -330,6 +348,30 @@ impl Default for Record {
     }
 }
 
+/// Captures at regular intervals.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AutoCapture {
+    /// One that [repeats](Action::repeats).
+    pub action: Action,
+    /// Name of a workflow to run instead; empty for none.
+    pub workflow: String,
+    pub interval_seconds: u32,
+    /// Number of captures after which it ends; 0 for no limit.
+    pub limit: u32,
+}
+
+impl AutoCapture {
+    /// A day.
+    pub const LONGEST: u32 = 24 * 60 * 60;
+}
+
+impl Default for AutoCapture {
+    fn default() -> Self {
+        Self { action: Action::Fullscreen, workflow: String::new(), interval_seconds: 60, limit: 0 }
+    }
+}
+
 /// A named way to capture, with a hotkey and settings of its own. The parts
 /// that are absent follow the general settings.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -385,6 +427,7 @@ pub struct Settings {
     pub after_capture: AfterCapture,
     pub upload: Upload,
     pub record: Record,
+    pub auto_capture: AutoCapture,
     pub hotkeys: BTreeMap<Action, String>,
     pub effects: Vec<Preset>,
     pub programs: Vec<Program>,
@@ -406,6 +449,7 @@ impl Default for Settings {
             after_capture: AfterCapture::default(),
             upload: Upload::default(),
             record: Record::default(),
+            auto_capture: AutoCapture::default(),
             hotkeys: hotkeys.into_iter().map(|(a, k)| (a, k.to_owned())).collect(),
             effects: Vec::new(),
             programs: Vec::new(),
@@ -479,6 +523,16 @@ impl Settings {
         }
     }
 
+    /// What is captured at regular intervals.
+    pub fn auto_trigger(&self) -> Trigger {
+        let AutoCapture { action, workflow, .. } = &self.auto_capture;
+        if workflow.is_empty() {
+            Trigger::Action(*action)
+        } else {
+            Trigger::Workflow(workflow.clone())
+        }
+    }
+
     /// The programs these tasks ask for. One that no longer exists is an error
     /// rather than skipped, as it may have been there to hide something.
     pub fn programs_for(&self, tasks: &AfterCapture) -> Result<Vec<Program>> {
@@ -544,6 +598,8 @@ impl Settings {
             capture.delay_seconds = capture.delay_seconds.min(60);
             capture.scroll_delay_ms = capture.scroll_delay_ms.clamp(50, 5000);
         }
+        let auto = &mut self.auto_capture;
+        auto.interval_seconds = auto.interval_seconds.clamp(1, AutoCapture::LONGEST);
         self
     }
 }
@@ -629,6 +685,41 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unattended_captures_are_kept_and_disturb_nobody() {
+        let usual = AfterCapture {
+            open_editor: true,
+            save_file: false,
+            pin: true,
+            read_text: true,
+            copy_path: true,
+            upload: true,
+            effects: "Web".into(),
+            programs: vec!["Shrink".into()],
+            ..AfterCapture::default()
+        };
+        let expected = AfterCapture {
+            save_file: true,
+            upload: true,
+            effects: "Web".into(),
+            programs: vec!["Shrink".into()],
+            ..AfterCapture::NOTHING
+        };
+        assert_eq!(usual.unattended(), expected);
+    }
+
+    #[test]
+    fn auto_capture_runs_an_action_or_a_workflow() {
+        let mut settings: Settings =
+            toml::from_str("[auto_capture]\ninterval_seconds = 0\naction = \"monitor\"").unwrap();
+        settings = settings.clamped();
+        assert_eq!(settings.auto_capture.interval_seconds, 1);
+        assert_eq!(settings.auto_trigger(), Trigger::Action(Action::Monitor));
+        settings.auto_capture.workflow = "Watch".into();
+        assert_eq!(settings.auto_trigger(), Trigger::Workflow("Watch".into()));
+        assert!(Action::ALL.into_iter().filter(|a| a.repeats()).all(|a| Action::starting().any(|b| a == b)));
+    }
 
     #[test]
     fn round_trips_through_toml() {

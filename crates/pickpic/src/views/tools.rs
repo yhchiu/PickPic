@@ -1,18 +1,20 @@
-//! The page with small tools: making QR codes and checking files.
+//! The page with small tools: auto capture, making QR codes and checking files.
 
+use super::main::supported;
 use super::{card, fit, heading, FULL};
+use crate::app::auto::spoken;
 use crate::app::{Command, Proxy, Shared};
-use crate::gui::{Cx, ACCENT, DANGER};
+use crate::gui::{Cx, ACCENT, DANGER, ON_ACCENT};
 use crate::raster::Pictures;
 use crate::tasks::Meta;
 use egui::{vec2, Color32, FontId, RichText, Sense, StrokeKind};
 use pickpic_core::checksum::{Checksums, Kind, Progress, Verdict};
-use pickpic_core::config::AfterCapture;
+use pickpic_core::config::{Action, AfterCapture, AutoCapture, Settings, Trigger};
 use pickpic_core::i18n::t;
 use pickpic_core::{qr, RgbaImage};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Kept while the main window is open.
 #[derive(Default)]
@@ -24,6 +26,8 @@ pub struct Tools {
 impl Tools {
     pub fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         heading(ui, t("Tools", "小工具"));
+        card(ui, t("Auto capture", "定時自動擷取"), |ui| auto_capture(ui, cx.shared));
+        ui.add_space(6.0);
         card(ui, t("Make a QR code", "產生 QR Code"), |ui| self.code.ui(ui, cx.shared, cx.pictures));
         ui.add_space(6.0);
         card(ui, t("Checksums of a file", "檔案雜湊"), |ui| self.checks.ui(ui, cx.shared));
@@ -32,6 +36,74 @@ impl Tools {
     /// `other` for the file to compare with.
     pub fn check(&mut self, file: PathBuf, other: bool) {
         self.checks.start(file, other);
+    }
+}
+
+fn auto_capture(ui: &mut egui::Ui, shared: &mut Shared) {
+    let trigger = Trigger::Action(Action::AutoCapture);
+    if let Some(auto) = &shared.auto {
+        ui.horizontal(|ui| {
+            if ui.button(t("Stop", "停止")).clicked() {
+                shared.send(Command::RunAsIs(trigger));
+            }
+            let schedule = &auto.schedule;
+            let count = format!("{} {}", schedule.taken(), t("pictures", "張圖片"));
+            let mut text = format!("{} · {count}", auto.label());
+            if let Some(due) = schedule.due() {
+                let left = due.saturating_duration_since(Instant::now()).as_secs_f32().ceil() as u32;
+                if left > 0 {
+                    text += &format!(" · {} {}", t("next in", "下一張："), spoken(left));
+                }
+            }
+            ui.label(text);
+        });
+        if let Some(failure) = &auto.failure {
+            ui.colored_label(DANGER, failure);
+        }
+        return ui.ctx().request_repaint_after(Duration::from_millis(500));
+    }
+    let Settings { auto_capture: auto, workflows, .. } = &mut shared.settings;
+    let label = |action: Action| match action {
+        Action::Region => t("Region, chosen at the start", "區域，開始時選取"),
+        other => other.label(),
+    };
+    ui.horizontal(|ui| {
+        ui.label(t("Capture", "擷取"));
+        let chosen = if auto.workflow.is_empty() { label(auto.action).to_owned() } else { auto.workflow.clone() };
+        egui::ComboBox::from_id_salt("what").width(210.0).selected_text(chosen).show_ui(ui, |ui| {
+            for action in Action::ALL.into_iter().filter(|a| a.repeats() && *a != Action::LastRegion) {
+                let selected = auto.workflow.is_empty() && auto.action == action;
+                let able = supported(action, shared.session);
+                let entry = egui::Button::selectable(selected, label(action));
+                if ui.add_enabled(able, entry).clicked() {
+                    (auto.action, auto.workflow) = (action, String::new());
+                }
+            }
+            for workflow in workflows.iter().filter(|w| w.action.repeats()) {
+                ui.selectable_value(&mut auto.workflow, workflow.name.clone(), &workflow.name);
+            }
+        });
+        ui.add_space(10.0);
+        ui.label(t("every", "每隔"));
+        let range = 1..=AutoCapture::LONGEST;
+        ui.add(egui::DragValue::new(&mut auto.interval_seconds).range(range).suffix(t(" s", " 秒")));
+        if auto.interval_seconds >= 60 {
+            ui.weak(format!("= {}", spoken(auto.interval_seconds)));
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.label(t("End after", "張數上限"));
+        let limit = egui::DragValue::new(&mut auto.limit).range(0..=100_000);
+        ui.add(limit.suffix(t(" pictures", " 張")));
+        ui.weak(t("0 goes on until you stop it", "0 表示直到手動停止"));
+    });
+    ui.weak(t(
+        "Captures are saved with image effects, external programs and uploads as set. They are not copied, and no window or notification appears.",
+        "會存檔，並照設定套用圖片效果、執行外部程式與上傳；不會複製，也不會開視窗或通知。",
+    ));
+    let start = egui::Button::new(RichText::new(t("Start", "開始")).color(ON_ACCENT).strong()).fill(ACCENT);
+    if ui.add(start).clicked() {
+        shared.send(Command::Run(trigger));
     }
 }
 

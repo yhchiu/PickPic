@@ -1,5 +1,7 @@
 //! The event loop: owns all windows and turns commands into actions.
 
+pub mod auto;
+
 use crate::clipboard::Clipboard;
 use crate::gui::{Gui, View};
 use crate::hotkeys::Hotkeys;
@@ -14,6 +16,7 @@ use crate::views::overlay::{diagonal, hex, Choice, Overlay, Selection};
 use crate::views::small::{Bar, Edge, Pin, Toast};
 use crate::views::text::TextWindow;
 use anyhow::{ensure, Context as _, Result};
+use auto::Auto;
 use pickpic_core::annotate::Document;
 use pickpic_core::config::{Action, AfterCapture, Language, Paths, RecordFormat, Settings, Trigger, Workflow};
 use pickpic_core::history::{Entry, History};
@@ -51,6 +54,8 @@ pub enum Command {
     Quit,
 
     Captured(Action, Result<Box<Desktop>>),
+    /// For the automatic captures with this number.
+    AutoCaptured(u32, Result<Box<Desktop>>),
     Selected(Option<Choice>),
     RedrawOverlays(WindowId),
     FocusOverlay(WindowId),
@@ -129,6 +134,7 @@ pub struct Shared {
     pub proxy: Proxy,
     pub session: Session,
     pub tray: bool,
+    pub auto: Option<Auto>,
 }
 
 /// The user's own stamps, read when they are first needed.
@@ -196,6 +202,8 @@ pub struct App {
     /// That of the capture in progress, of which there is one at a time.
     workflow: Option<Arc<Workflow>>,
     capturing: bool,
+    /// How many times automatic captures were started.
+    auto_runs: u32,
     main_hidden: bool,
     /// Usually a single rectangle.
     last_region: Vec<Rect>,
@@ -219,6 +227,7 @@ impl App {
             clipboard: Clipboard::start(),
             session: pickpic_platform::session(),
             tray: false,
+            auto: None,
             settings,
             paths,
             proxy,
@@ -236,6 +245,7 @@ impl App {
             pending: None,
             workflow: None,
             capturing: false,
+            auto_runs: 0,
             main_hidden: false,
             last_region: Vec::new(),
             previous_focus: None,
@@ -345,9 +355,10 @@ impl App {
         self.main = self.open(target, attributes, view);
     }
 
-    fn hide_main(&mut self) -> bool {
+    /// `minimize` keeps it in the task bar.
+    fn hide_main(&mut self, minimize: bool) -> bool {
         let Some(gui) = self.main.and_then(|id| self.windows.get(&id)) else { return false };
-        if self.shared.session == Session::Wayland {
+        if minimize || self.shared.session == Session::Wayland {
             gui.window.set_minimized(true);
         } else {
             gui.window.set_visible(false);
@@ -405,6 +416,9 @@ impl App {
     }
 
     fn run(&mut self, target: &ActiveEventLoop, trigger: Trigger, hide: bool) {
+        if trigger == Trigger::Action(Action::AutoCapture) {
+            return self.toggle_auto(target, hide);
+        }
         let pause = trigger == Trigger::Action(Action::Pause);
         if let Some(job) = &self.job {
             // The same hotkey that started a recording ends it.
@@ -418,24 +432,10 @@ impl App {
         if pause {
             return;
         }
-        if self.selection.is_some() || self.capturing || self.pending.is_some() {
+        if self.is_choosing() {
             return;
         }
-        let action = match trigger {
-            Trigger::Action(action) => {
-                self.workflow = None;
-                action
-            }
-            Trigger::Workflow(name) => {
-                let Some(workflow) = self.shared.settings.workflow(&name).cloned() else {
-                    let text = t("There is no workflow with this name:", "找不到這個工作流程：");
-                    return self.fail(target, format!("{text} {name}"));
-                };
-                let action = workflow.action;
-                self.workflow = Some(Arc::new(workflow));
-                action
-            }
-        };
+        let Some(action) = self.adopt(target, trigger) else { return };
         // Better now than after a region was selected.
         if let Some(Err(e)) = (action == Action::ReadText).then(reading::models) {
             return self.explain_missing_models(target, &e);
@@ -446,7 +446,7 @@ impl App {
             // What was below it has to be painted again.
             delay += Duration::from_millis(150);
         }
-        if hide && self.hide_main() {
+        if hide && self.hide_main(false) {
             // Give the desktop time to finish its closing animation.
             delay += Duration::from_millis(250);
         }
@@ -499,6 +499,7 @@ impl App {
             workflow: self.workflow.clone(),
             fresh: true,
             open: false,
+            auto: None,
         }
     }
 
@@ -577,6 +578,9 @@ impl App {
                 self.fail(target, format!("{e:#}"));
             }
             return;
+        }
+        if purpose == Action::AutoCapture {
+            return self.start_auto(regions);
         }
         self.restore_main(target);
         if purpose == Action::ColorPicker {
@@ -790,6 +794,19 @@ impl App {
                 ..Entry::default()
             });
         }
+        if let Some(run) = meta.auto {
+            let settings = self.shared.settings.with(meta.workflow.as_deref());
+            let file = path.clone().filter(|_| tasks.upload && failure.is_none());
+            let failure = match file.map(|file| (file, self.shared.uploader(&settings.upload))) {
+                Some((file, Ok(uploader))) => {
+                    let proxy = self.shared.proxy.clone();
+                    return tasks::upload(Payload::File(file), entry, Some(run), uploader, &settings, proxy);
+                }
+                Some((_, Err(e))) => Some(format!("{e:#}")),
+                None => failure,
+            };
+            return self.auto_done(target, run, path, failure);
+        }
         if let Some(path) = path.as_ref().filter(|_| tasks.copy_path) {
             self.shared.clipboard.set_text(path.display().to_string());
         }
@@ -824,23 +841,28 @@ impl App {
             Ok(uploader) => {
                 let toast = Toast::new(t("Uploading…", "上傳中…"), uploader.name.clone());
                 self.show_toast(target, toast);
-                tasks::upload(payload, entry, uploader, settings, self.shared.proxy.clone());
+                tasks::upload(payload, entry, None, uploader, settings, self.shared.proxy.clone());
             }
             Err(e) => self.fail(target, format!("{e:#}")),
         }
     }
 
     fn uploaded(&mut self, target: &ActiveEventLoop, uploading: Uploading) {
-        let uploaded = match uploading.result {
-            Ok(uploaded) => uploaded,
-            Err(e) => return self.fail(target, format!("{}: {e:#}", t("Upload failed", "上傳失敗"))),
+        let failed = |e| format!("{}: {e:#}", t("Upload failed", "上傳失敗"));
+        let uploaded = match (uploading.result, uploading.auto) {
+            (Ok(uploaded), _) => uploaded,
+            (Err(e), None) => return self.fail(target, failed(e)),
+            (Err(e), Some(run)) => return self.auto_done(target, run, uploading.file, Some(failed(e))),
         };
-        self.shared.clipboard.set_text(&uploaded.url);
         if let Some(entry) = uploading.entry {
             if let Err(e) = self.shared.history.set_url(entry, uploaded.url.clone(), uploaded.deletion_url) {
                 log::error!("cannot update the history: {e:#}");
             }
         }
+        if let Some(run) = uploading.auto {
+            return self.auto_done(target, run, uploading.file, None);
+        }
+        self.shared.clipboard.set_text(&uploaded.url);
         if uploading.open_url {
             tasks::open_external(&uploaded.url);
         }
@@ -1146,6 +1168,7 @@ impl App {
                     }
                 }
             }
+            Command::AutoCaptured(run, desktop) => self.auto_captured(target, run, desktop),
             Command::Selected(choice) => self.selected(target, choice),
             Command::FocusOverlay(id) => {
                 self.focus_overlay(id);
@@ -1324,7 +1347,7 @@ impl ApplicationHandler<Command> for App {
                 self.begin(target, action);
             }
         }
-        let mut next = self.pending.map(|(due, _)| due);
+        let mut next = self.tick_auto(now).into_iter().chain(self.pending.map(|(due, _)| due)).min();
         for gui in self.windows.values_mut() {
             match gui.repaint_at {
                 Some(at) if at <= now => {

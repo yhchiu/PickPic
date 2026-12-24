@@ -374,7 +374,7 @@ impl Main {
                     ui.monospace(command);
                 });
             };
-            for action in Action::starting() {
+            for action in Action::ALL.into_iter().filter(|action| supported(*action, shared.session)) {
                 line(ui, action.label(), format!("pickpic {}", action.id()));
             }
             for workflow in &shared.settings.workflows {
@@ -710,7 +710,7 @@ fn draw_action(painter: &egui::Painter, r: egui::Rect, action: Action, color: Co
                 painter.line_segment([along(t, 0.0), along(t, depth)], line);
             }
         }
-        // Has no tile.
-        Action::Pause => {}
+        // Have no tile.
+        Action::Pause | Action::AutoCapture => {}
     }
 }

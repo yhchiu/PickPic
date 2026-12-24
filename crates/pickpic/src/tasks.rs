@@ -21,6 +21,8 @@ pub struct Meta {
     pub fresh: bool,
     /// Still open in the editor, so nothing is lost if it is not saved.
     pub open: bool,
+    /// Number of the automatic captures it belongs to.
+    pub auto: Option<u32>,
 }
 
 pub struct Job {
@@ -46,6 +48,9 @@ pub struct Uploading {
     pub open_url: bool,
     /// History entry the link belongs to.
     pub entry: Option<i64>,
+    /// The file that was sent, and the automatic captures it belongs to.
+    pub file: Option<PathBuf>,
+    pub auto: Option<u32>,
 }
 
 pub fn context(settings: &Settings, meta: &Meta, width: u32, height: u32) -> naming::Context {
@@ -151,8 +156,16 @@ pub enum Payload {
 }
 
 /// Sends to the chosen destination; answers with [`Command::Uploaded`].
-pub fn upload(payload: Payload, entry: Option<i64>, uploader: Uploader, settings: &Settings, proxy: Proxy) {
+pub fn upload(
+    payload: Payload,
+    entry: Option<i64>,
+    auto: Option<u32>,
+    uploader: Uploader,
+    settings: &Settings,
+    proxy: Proxy,
+) {
     let settings = settings.clone();
+    let file = if let Payload::File(path) = &payload { Some(path.clone()) } else { None };
     std::thread::spawn(move || {
         let run = || {
             let (name, bytes) = match payload {
@@ -170,8 +183,8 @@ pub fn upload(payload: Payload, entry: Option<i64>, uploader: Uploader, settings
             };
             uploader.upload(&name, &bytes)
         };
-        let _ =
-            proxy.send_event(Command::Uploaded(Uploading { result: run(), open_url: settings.upload.open_url, entry }));
+        let (result, open_url) = (run(), settings.upload.open_url);
+        let _ = proxy.send_event(Command::Uploaded(Uploading { result, open_url, entry, file, auto }));
     });
 }
 

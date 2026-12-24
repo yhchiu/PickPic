@@ -447,6 +447,49 @@ TOML
 fi
 
 if [ "$PICKPIC_E2E_PART" = tools ]; then
+    cat >> "$settings" <<'TOML'
+[auto_capture]
+interval_seconds = 1
+limit = 3
+[[effects]]
+name = "Frame"
+steps = [{ kind = "border", width = 5, color = [255, 0, 255] }]
+[[workflows]]
+name = "Watch"
+action = "region"
+[workflows.output]
+subfolder = "watch"
+file_name = "watch-%i"
+[workflows.after_capture]
+open_editor = true
+copy_image = true
+effects = "Frame"
+[[workflows]]
+name = "Send"
+action = "fullscreen"
+destination = "local"
+[workflows.output]
+subfolder = "sent"
+[workflows.after_capture]
+upload = true
+TOML
+    mkdir -p "$HOME/.config/pickpic/uploaders"
+    echo '{"Name": "local", "RequestURL": "http://127.0.0.1:8099/", "FileFormName": "file"}' \
+        > "$HOME/.config/pickpic/uploaders/local.sxcu"
+    cat > "$work/server.pl" <<'PERL'
+use IO::Socket::INET;
+my $server = IO::Socket::INET->new(LocalAddr => "127.0.0.1:8099", Listen => 5, ReuseAddr => 1) or die;
+while (my $client = $server->accept) {
+    my $length = 0;
+    while (<$client>) {
+        $length = $1 if /^content-length: (\d+)/i;
+        last if /^\r?$/;
+    }
+    read $client, my $body, $length;
+    print $client "HTTP/1.1 200 OK\r\nContent-Length: 26\r\nConnection: close\r\n\r\nhttps://pictures.example/1";
+    close $client;
+}
+PERL
     mkdir "$work/bin"
     printf '#!/bin/sh\ncat "%s"\n' "$work/chosen" > "$work/bin/zenity"
     chmod +x "$work/bin/zenity"
@@ -497,26 +540,26 @@ if [ "$PICKPIC_E2E_PART" = tools ]; then
     main=$(xdotool search --name '^PickPic$' | tail -1)
     xdotool windowmove "$main" 150 60 windowfocus "$main" sleep 0.8 mousemove 232 464 click 1 sleep 0.6
     look tools
-    xdotool mousemove 600 220 click 1 sleep 0.2 type --delay 20 'https://pickpic.example/?q=1&lang=zh'
+    xdotool mousemove 600 424 click 1 sleep 0.2 type --delay 20 'https://pickpic.example/?q=1&lang=zh'
     sleep 0.5
     look tools-code
     echo untouched | xclip -selection clipboard
     send scan-qr
     until_true overlay_open
-    drag 878 178 1054 354
+    drag 878 382 1054 558
     check "the code can be scanned from the screen" until_true clipboard_is 'https://pickpic.example/?q=1&lang=zh'
-    xdotool windowfocus "$main" mousemove 380 293 click 1
+    xdotool windowfocus "$main" mousemove 380 497 click 1
     check "the code can be copied" until_true clipboard_offers image/png
     echo "$work/code.png" > "$work/chosen"
-    xdotool mousemove 454 293 click 1
+    xdotool mousemove 454 497 click 1
     check "the code can be saved" until_true test -s "$work/code.png"
-    xdotool mousemove 520 293 click 1
+    xdotool mousemove 520 497 click 1
     check "the code can be pinned" until_true xdotool search --name '^PickPic pin$'
     pin=$(xdotool search --name '^PickPic pin$' | tail -1)
     xdotool windowfocus "$pin" sleep 0.3 key Escape
     until_true sh -c '! xdotool search --name "^PickPic pin$"'
     head -c 3000 /dev/zero | tr '\0' 'x' | xclip -selection clipboard
-    xdotool windowfocus "$main" mousemove 600 220 click 1 sleep 0.2 key ctrl+a sleep 0.1 key ctrl+v sleep 0.6
+    xdotool windowfocus "$main" mousemove 600 424 click 1 sleep 0.2 key ctrl+a sleep 0.1 key ctrl+v sleep 0.6
     look tools-code-too-long
     xdotool key ctrl+a sleep 0.1 key BackSpace
 
@@ -528,18 +571,109 @@ if [ "$PICKPIC_E2E_PART" = tools ]; then
     done
     sha256=$(sha256sum "$work/download.iso" | cut -d' ' -f1)
     echo "$work/download.iso" > "$work/chosen"
-    xdotool mousemove 410 432 click 1 sleep 1.5
+    xdotool mousemove 410 636 click 1 sleep 1.5 mousemove 700 500 click --repeat 20 5 sleep 0.5
     look tools-checksums
-    xdotool mousemove 444 562 click 1
+    xdotool mousemove 444 640 click 1
     check "a checksum can be copied" until_true clipboard_is "$sha256"
-    xdotool mousemove 650 636 click 1 sleep 0.2 key ctrl+v sleep 0.4
+    xdotool mousemove 650 714 click 1 sleep 0.2 key ctrl+v sleep 0.4 mousemove 700 500 click --repeat 5 5 sleep 0.5
     look tools-same
     # A single byte makes the difference.
     cp "$work/download.iso" "$work/broken.iso"
     printf x >> "$work/broken.iso"
     echo "$work/broken.iso" > "$work/chosen"
-    xdotool mousemove 912 636 click 1 sleep 1.5
+    xdotool mousemove 912 685 click 1 sleep 1.5 mousemove 700 500 click --repeat 5 5 sleep 0.5
     look tools-different
+
+    # Auto capture, first from its button.
+    kill %display 2>/dev/null
+    log=$HOME/.local/share/pickpic/pickpic.log
+    saved() { ls "$1" 2>/dev/null | wc -l; }
+    taken() { test "$(saved "$1")" -ge "$2"; }
+    ended() { test "$(grep -c 'auto capture ended' "$log")" = "$1"; }
+    echo untouched | xclip -selection clipboard
+    before=$(saved "$pictures")
+    xdotool mousemove 700 400 click --repeat 20 4 sleep 0.4 mousemove 380 302 click 1
+    check "auto capture takes the first picture" until_true taken "$pictures" $((before + 1))
+    sleep 0.3
+    look auto-running
+    check "it ends after the number that was set" until_true ended 1
+    sleep 1.5
+    check "with exactly that many pictures" test "$(saved "$pictures")" = $((before + 3))
+    look auto-ended
+    for picture in $(ls -t "$pictures" | head -3); do
+        check "$picture shows neither the main window" pixel_is "$pictures/$picture" 400 300 20A040
+        check "nor a notification" pixel_is "$pictures/$picture" 1000 700 2040C0
+    done
+    check "the clipboard is left alone" clipboard_is untouched
+    send show
+    until_true xdotool search --onlyvisible --name '^PickPic$'
+    sleep 1
+    look auto-shown
+
+    # A workflow with a region, which is chosen once.
+    restart() { # restart WORKFLOW LIMIT
+        send quit
+        until_true sh -c '! kill -0 "$0"' "$app"
+        sed -i "s/^workflow = .*/workflow = \"$1\"/; s/^limit = .*/limit = $2/" "$settings"
+        "$bin" --hidden & app=$!
+        pids+=("$app")
+        until_true test -S "$XDG_RUNTIME_DIR/pickpic.sock"
+        sleep 0.5
+    }
+    restart Watch 0
+    send auto-capture
+    until_true overlay_open
+    drag 540 200 739 299
+    until_true overlay_closed
+    check "a region is captured again and again" until_true taken "$pictures/watch" 3
+    first=$pictures/watch/$(ls -tr "$pictures/watch" | head -1)
+    check "with the effects of the workflow" size_is "$first" 210x110
+    check "but without opening the editor" sh -c '! xdotool search --name Editor'
+    # While something else is chosen, the screen shows the selection.
+    send region
+    until_true overlay_open
+    sleep 0.3
+    before=$(saved "$pictures/watch")
+    sleep 2.5
+    check "it waits for a selection" test "$(saved "$pictures/watch")" = "$before"
+    xdotool key Escape
+    until_true overlay_closed
+    check "and goes on afterwards" until_true taken "$pictures/watch" $((before + 2))
+    send show
+    until_true xdotool search --onlyvisible --name '^PickPic$'
+    main=$(xdotool search --name '^PickPic$' | tail -1)
+    xdotool windowmove "$main" 150 60 windowfocus "$main" sleep 0.8 mousemove 232 464 click 1 sleep 0.6
+    look auto-page
+    send auto-capture
+    check "the same command ends it" until_true ended 1
+    sleep 0.3
+    look auto-stopped
+    before=$(saved "$pictures/watch")
+    sleep 1.5
+    check "for good" test "$(saved "$pictures/watch")" = "$before"
+    check "the clipboard still is left alone" clipboard_is untouched
+
+    # Uploads, until the server goes away.
+    perl "$work/server.pl" & server=$!
+    pids+=("$server")
+    restart Send 0
+    send auto-capture
+    links() { test "$(grep -c '"url":"https://pictures.example/1"' "$HOME/.local/share/pickpic/history.jsonl")" -ge "$1"; }
+    check "pictures are uploaded" until_true links 2
+    check "without copying their links" clipboard_is untouched
+    kill "$server"
+    before=$(saved "$pictures/sent")
+    check "without the server, pictures are still kept" until_true taken "$pictures/sent" $((before + 4))
+    send auto-capture
+    until_true ended 1
+    count_lines() { grep -cE "^$1.*Upload failed" "$log"; }
+    echo "      reported: $(count_lines ERROR), only logged: $(count_lines WARN)"
+    check "the failure is reported once" test "$(count_lines ERROR)" = 1 -a "$(count_lines WARN)" -ge 2
+    sleep 0.5
+    look auto-failure
+    send quit
+    until_true sh -c '! kill -0 "$0"' "$app"
+    sed -i '/Upload failed/d' "$log"
     finish
 fi
 

@@ -60,6 +60,12 @@ pub fn page(ui: &mut egui::Ui, shared: &mut Shared) {
         });
         ui.add_space(6.0);
     }
+    // Auto capture may refer to one of them.
+    let used = names.iter().position(|name| *name == shared.settings.auto_capture.workflow);
+    if let Some(index) = used {
+        let name = if removed == used { String::new() } else { workflows[index].name.clone() };
+        shared.settings.auto_capture.workflow = name;
+    }
     if let Some(index) = removed {
         workflows.remove(index);
         shared.send(Command::ApplyHotkeys);
