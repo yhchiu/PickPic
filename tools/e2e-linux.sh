@@ -89,7 +89,9 @@ pixel_is() { [ "$(convert "$1" -format "%[hex:p{$2,$3}]" info: 2>/dev/null | cut
 clipboard_offers() { xclip -selection clipboard -o -t TARGETS | grep -qx "$1"; }
 clipboard_is() { [ "$(xclip -selection clipboard -o)" = "$1" ]; }
 recorder_windows_are() { [ "$(xwininfo -root -tree | grep -c '"PickPic recorder"')" = "$1" ]; }
-overlay_open() { xwininfo -root -tree | grep -q '"PickPic selection"' && sleep 0.3; }
+# It is visible a moment before it has the keyboard, and does not know until then
+# whether Ctrl is held.
+overlay_open() { xdotool search --name '^PickPic selection$' | grep -qx "$(xdotool getwindowfocus)" && sleep 0.3; }
 overlay_closed() { ! xwininfo -root -tree | grep -q '"PickPic selection"'; }
 drag() {
     xdotool mousemove "$1" "$2" sleep 0.15 mousedown 1 sleep 0.1 mousemove "$((($1 + $3) / 2))" "$2" \
