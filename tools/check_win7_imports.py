@@ -60,7 +60,7 @@ KNOWN = {
 # For these the metadata gives the release that opened them to store apps
 # (8.1). Desktop programs have had them since Windows 2000.
 WINSOCK = {
-    "WSAGetLastError", "WSAIoctl", "WSASocketW", "WSAStartup", "bind", "closesocket", "freeaddrinfo", "getaddrinfo", "getpeername",
+    "WSADuplicateSocketW", "WSAGetLastError", "WSAIoctl", "WSARecv", "WSASend", "WSASocketW", "WSAStartup", "bind", "closesocket", "freeaddrinfo", "getaddrinfo", "getpeername",
     "getsockopt", "ioctlsocket", "recv", "select", "send", "setsockopt", "shutdown",
 }
 

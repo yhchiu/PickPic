@@ -149,6 +149,19 @@ microphone = true
 subfolder = "films"
 file_name = "film"
 TOML
+# Places to upload to.
+server() { # server NAME PROTOCOL HOST [LINE...]
+    printf '%s\n' '[[workflows]]' "name = \"To $1\"" 'action = "fullscreen"' "destination = \"$1\"" \
+        '[workflows.after_capture]' 'copy_image = false' 'upload = true' \
+        '[workflows.output]' 'subfolder = "sent"' "file_name = \"$1\"" \
+        '[[servers]]' "name = \"$1\"" "protocol = \"$2\"" "host = \"$3\"" 'user = "tester"' "${@:4}" \
+        >> "$app/config/settings.toml"
+}
+server Files sftp 127.0.0.1:2222 'folder = "shots"' 'subfolder = "%y"'
+server Backup ftps 127.0.0.1:2121 'folder = "backup"'
+server Keys sftp 127.0.0.1:2222 'folder = "keys"' 'login = "agent"'
+server Store s3 http://127.0.0.1:7070 'bucket = "shots"'
+. "$tools/servers.sh"
 cd "$app"
 compiler=x86_64-w64-mingw32-gcc
 [ $arch = win64 ] || compiler=i686-w64-mingw32-gcc
@@ -334,9 +347,70 @@ check "the microphone is recorded" test "${voice:--99}" -gt -25 -a "${played:-0}
 # Each may be off by a tenth of a second, as correcting that would be heard.
 check "both have the same length" awk -v a="${length:-0}" -v b="${length2:-9}" 'BEGIN { exit !(a - b <= 0.1 && b - a <= 0.1) }'
 
+# The first upload asks for everything that is missing.
+question() { xdotool search --onlyvisible --name "$1\$" 2>/dev/null; }
+questions_are() { [ "$(question "$1" | wc -l)" = "$2" ]; }
+answer() { # answer SERVER [PASSWORD] agrees if there is none
+    until_true questions_are "$1" 1 || return
+    local window
+    window=$(question "$1")
+    xdotool windowactivate --sync "$window" sleep 0.5
+    [ -z "$shots" ] || import -window root "$shots/question-$1${2:+-password}.png"
+    if [ -n "${2:-}" ]; then
+        xdotool type --delay 30 "$2"
+        xdotool sleep 0.2 key Return
+    else
+        eval "$(xdotool getwindowgeometry --shell "$window" | grep -E '^(WIDTH|HEIGHT)=')"
+        xdotool mousemove --window "$window" $((WIDTH - 70)) $((HEIGHT - 28)) sleep 0.2 click 1
+    fi
+    until_true sh -c '! xdotool getwindowname "$0" 2>/dev/null' "$window"
+}
+sent() { cmp "Screenshots/sent/$1.png" "$2"; }
+year=$(date +%Y)
+timeout 20 wine pickpic.exe workflow 'To Files'
+answer Files
+answer Files 'correct horse'
+check "uploads over SFTP" until_true sent Files "/home/tester/shots/$year/Files.png"
+timeout 20 wine pickpic.exe workflow 'To Backup'
+answer Backup
+answer Backup 'correct horse'
+check "uploads over FTPS" until_true sent Backup /home/tester/backup/Backup.png
+timeout 20 wine pickpic.exe workflow 'To Store'
+answer Store 'top/secret+key'
+check "uploads to storage like S3" until_true sent Store /srv/s3/shots/Store.png
+# The agent has nothing to ask for, and the server is confirmed already.
+$compiler -O2 -mwindows -o "$work/pageant.exe" "$tools/testdata/pageant.c" -lws2_32
+eval "$(ssh-agent -a "$work/agent")" > /dev/null
+ssh-add -q /srv/key-open
+python3 "$tools/bridge.py" 2200 "$work/agent" & pids+=($!)
+wine "$work/pageant.exe" & pids+=($!)
+sleep 1.5
+timeout 20 wine pickpic.exe workflow 'To Keys'
+check "logs in with a key of Pageant" until_true sent Keys /home/tester/keys/Keys.png
+passwords_are() { [ "$(grep -c . config/passwords.txt)" = "$1" ]; }
+check "the passwords are kept" until_true passwords_are 3
+check "but cannot be read" sh -c '! grep -rE "correct horse|top/secret" config'
+
+no_errors() { ! grep -E "ERROR|panicked" data/pickpic.log; }
 check "quits on request" timeout 20 wine pickpic.exe quit
 check "no process is left" until_true none_left
-check "no errors were logged" sh -c '! grep -E "ERROR|panicked" data/pickpic.log'
-cat data/pickpic.log "$work/stderr" 2>/dev/null | grep -E 'ERROR|WARN|panicked' | head -20
+check "no errors were logged" no_errors
+mv data/pickpic.log "$work/first.log"
+
+# Windows still knows the password after a restart.
+# Otherwise the next file gets another name.
+rm -r Screenshots/sent "/home/tester/shots/$year"
+wine pickpic.exe --hidden 2>>"$work/stderr" &
+until_true grep -qs 'registered hotkey' data/pickpic.log
+sleep 1
+timeout 20 wine pickpic.exe workflow 'To Files'
+check "uploads again after a restart" until_true test -s "/home/tester/shots/$year/Files.png"
+check "without a question" questions_are Files 0
+sleep 1
+[ -z "$shots" ] || import -window root "$shots/uploaded.png"
+timeout 20 wine pickpic.exe quit
+until_true none_left
+check "no errors were logged then" no_errors
+cat "$work/first.log" data/pickpic.log "$work/stderr" 2>/dev/null | grep -E 'ERROR|WARN|panicked' | head -20
 [ $failed = 0 ] && echo "all checks passed" || echo "$failed check(s) failed"
 exit $((failed > 0))

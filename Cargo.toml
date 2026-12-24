@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/pickpic-core", "crates/pickpic-platform", "crates/pickpic"]
+members = ["crates/pickpic-core", "crates/pickpic-platform", "crates/pickpic", "crates/pageant"]
 
 [workspace.package]
 version = "0.8.0"
@@ -16,6 +16,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 log = "0.4"
 anyhow = "1"
+
+# russh asks for one that cannot run on Windows 7.
+[patch.crates-io]
+pageant = { path = "crates/pageant" }
 
 [profile.release]
 opt-level = 3

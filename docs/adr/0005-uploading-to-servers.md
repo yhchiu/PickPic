@@ -28,5 +28,9 @@ hidden, since that would only look safe.
 - `russh` and `tokio` add about 4 MB to the program.
 - `mio`, below tokio, calls two undocumented functions of `ntdll.dll`. Both are
   older than Windows 7, but only a real machine proves that they work together.
+- `russh` depends on a crate for Pageant that brings `windows` along, and with it
+  an import of `combase.dll`. Windows 7 has no such file and would refuse to
+  start the program. `crates/pageant` takes its place through `[patch]`; it has
+  to follow if `russh` ever asks for another version.
 - `tools/test-servers.sh` sends files to OpenSSH, vsftpd and an S3 gateway. The
   images for Linux and Windows have an old and a new version of the first two.

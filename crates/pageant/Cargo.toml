@@ -1,0 +1,19 @@
+[package]
+name = "pageant"
+description = "Talks to Pageant, the key agent of PuTTY. Takes the place of the crate that russh asks for."
+# Has to satisfy what russh asks for.
+version = "0.2.99"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+tokio = { version = "1", default-features = false }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_UI_WindowsAndMessaging",
+] }
