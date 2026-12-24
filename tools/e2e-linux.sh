@@ -754,7 +754,8 @@ TOML
     look page
     xdotool mousemove 480 294 click 1 sleep 0.6
     fill() { # fill Y TEXT [X]
-        xdotool mousemove "${3:-560}" "$1" click 1 sleep 0.15 key ctrl+a type --delay 15 "$2"
+        # A field for numbers takes them only after it was painted anew.
+        xdotool mousemove "${3:-560}" "$1" click 1 sleep 0.35 key ctrl+a type --delay 15 "$2"
         sleep 0.15
     }
     look added
