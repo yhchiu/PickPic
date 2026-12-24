@@ -8,6 +8,7 @@ use pickpic_core::config::{AfterCapture, Capture, Output, Record, RecordFormat, 
 use pickpic_core::i18n::t;
 use pickpic_core::naming;
 use pickpic_core::output::{Chroma, Compression, Format};
+use pickpic_core::preset::Preset;
 use pickpic_core::program::Program;
 use pickpic_core::timezone::Zone;
 use std::path::{Path, PathBuf};
@@ -17,10 +18,17 @@ pub fn after_capture(
     ui: &mut egui::Ui,
     a: &mut AfterCapture,
     recording: bool,
+    presets: &[Preset],
     programs: &[Program],
     destination: &str,
 ) {
     if !recording {
+        if !presets.is_empty() || !a.effects.is_empty() {
+            ui.horizontal(|ui| {
+                ui.label(t("Image effects", "圖片效果"));
+                effects(ui, &mut a.effects, presets);
+            });
+        }
         ui.checkbox(&mut a.save_file, t("Save to a file", "儲存成檔案"));
         ui.checkbox(&mut a.copy_image, t("Copy the image", "複製圖片到剪貼簿"));
     }
@@ -50,6 +58,21 @@ pub fn after_capture(
         ui.colored_label(DANGER, t("No upload destination is chosen", "尚未選擇上傳目的地"));
     }
     ui.checkbox(&mut a.notify, t("Show a notification", "顯示通知"));
+}
+
+/// A choice of image effects by their name.
+pub fn effects(ui: &mut egui::Ui, chosen: &mut String, presets: &[Preset]) -> egui::Response {
+    let none = t("None", "無");
+    let missing = !chosen.is_empty() && !presets.iter().any(|preset| preset.name == *chosen);
+    let shown = RichText::new(if chosen.is_empty() { none } else { chosen.as_str() });
+    let shown = if missing { shown.color(DANGER) } else { shown };
+    let list = egui::ComboBox::from_id_salt("effects").width(140.0).selected_text(shown).show_ui(ui, |ui| {
+        ui.selectable_value(chosen, String::new(), none);
+        for preset in presets {
+            ui.selectable_value(chosen, preset.name.clone(), &preset.name);
+        }
+    });
+    list.response
 }
 
 pub fn capture(ui: &mut egui::Ui, c: &mut Capture) {

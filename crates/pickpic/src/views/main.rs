@@ -174,6 +174,7 @@ impl Main {
                     ui,
                     &mut settings.after_capture,
                     false,
+                    &settings.effects,
                     &settings.programs,
                     &settings.upload.destination,
                 );

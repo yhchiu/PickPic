@@ -18,9 +18,11 @@ Usage:
   pickpic pause               Pause or resume the recording in progress
   pickpic show|folder|quit    Control the running instance
   pickpic capture [AREA] -o FILE [--cursor] [--delay SECONDS] [--quality 1-100]
+                  [--effects NAME]
                               Capture straight to a file, without any window.
                               The quality is for JPEG and lossy WebP; without
-                              it, the settings of the program apply
+                              it, the settings of the program apply. Image
+                              effects are only applied if they are named here
 Actions:
   region fullscreen monitor window last-region scrolling record
   color-picker scan-qr read-text pin-region
@@ -52,6 +54,8 @@ pub enum Cli {
         cursor: bool,
         delay: f64,
         quality: Option<u8>,
+        /// Name of the image effects; empty for none.
+        effects: String,
     },
 }
 
@@ -88,7 +92,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli> {
 
 fn parse_capture(mut args: impl Iterator<Item = String>) -> Result<Cli> {
     let (mut area, mut output, mut cursor, mut delay) = (Area::Fullscreen, None, false, 0.0);
-    let mut quality = None;
+    let (mut quality, mut effects) = (None, String::new());
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-o" | "--output" => output = Some(args.next().context("--output needs a file")?.into()),
@@ -101,13 +105,14 @@ fn parse_capture(mut args: impl Iterator<Item = String>) -> Result<Cli> {
                 let text = args.next().context("--quality needs a number from 1 to 100")?;
                 quality = Some(text.parse().ok().filter(|q| (1..=100).contains(q)).context("invalid quality")?);
             }
+            "--effects" => effects = args.next().context("--effects needs a name")?,
             "fullscreen" => area = Area::Fullscreen,
             "monitor" => area = Area::Monitor,
             "window" => area = Area::Window,
             region => area = Area::Region(parse_region(region).with_context(|| format!("invalid area {region:?}"))?),
         }
     }
-    Ok(Cli::Capture { area, output: output.context("capture needs -o FILE")?, cursor, delay, quality })
+    Ok(Cli::Capture { area, output: output.context("capture needs -o FILE")?, cursor, delay, quality, effects })
 }
 
 fn parse_region(text: &str) -> Option<Rect> {
@@ -150,14 +155,19 @@ mod tests {
             cursor: true,
             delay: 1.5,
             quality: Some(40),
+            effects: "Web".into(),
         };
-        assert_eq!(run("capture -5,10,300x200 -o a.png --cursor --delay 1.5 --quality 40").unwrap(), expected);
+        assert_eq!(
+            run("capture -5,10,300x200 -o a.png --cursor --delay 1.5 --quality 40 --effects Web").unwrap(),
+            expected
+        );
         for bad in [
             "capture",
             "capture 1,2,0x5 -o a",
             "capture 1,2 -o a",
             "capture -o a --delay -1",
             "capture -o a --quality 0",
+            "capture -o a --effects",
         ] {
             assert!(run(bad).is_err(), "{bad}");
         }

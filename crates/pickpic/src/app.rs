@@ -60,6 +60,8 @@ pub enum Command {
     Scrolled(Result<Option<(RgbaImage, Ending)>>),
 
     Finish(Arc<RgbaImage>, Meta, AfterCapture),
+    /// The picture without them, and what went wrong.
+    EffectsFailed(Arc<RgbaImage>, Meta, AfterCapture, String),
     Edit(Arc<RgbaImage>, Meta),
     Open(PathBuf),
     /// Into the picture in this editor.
@@ -68,7 +70,8 @@ pub enum Command {
     ReadFile(PathBuf),
     /// The window to show it in, if any, and whether to copy it.
     TextRead(Option<WindowId>, bool, Result<String>),
-    SaveAs(Arc<RgbaImage>, Meta),
+    /// With the image effects of this name, if any.
+    SaveAs(Arc<RgbaImage>, Meta, String),
     Upload(Payload, Option<i64>),
     Saved(Saved),
     Uploaded(Uploading),
@@ -465,6 +468,8 @@ impl App {
             title: window.map(|w| w.title.clone()).unwrap_or_default(),
             process: window.map(|w| w.process.clone()).unwrap_or_default(),
             workflow: self.workflow.clone(),
+            fresh: true,
+            open: false,
         }
     }
 
@@ -555,7 +560,12 @@ impl App {
             return;
         }
         let pin = purpose == Action::PinRegion && tasks.is_none();
-        let tasks = tasks.unwrap_or_else(|| self.active_settings().after_capture);
+        let usual = self.active_settings().after_capture;
+        // Whatever is done with it, a capture gets its effects.
+        let tasks = match tasks {
+            Some(tasks) => AfterCapture { effects: usual.effects, ..tasks },
+            None => usual,
+        };
         let (x, y) = (rect.x + rect.w as i32 / 2, rect.y + rect.h as i32 / 2);
         let meta = self.meta(selection.desktop.windows.iter().find(|w| w.rect.contains(x, y)));
         if purpose == Action::Region {
@@ -687,23 +697,49 @@ impl App {
             }
             return self.edit(target, Document::new((*image).clone()), meta);
         }
+        if tasks.read_text {
+            // Not in the place of something else that should be copied.
+            let taken = tasks.copy_image || tasks.copy_path || tasks.upload;
+            self.read_text(target, image.clone(), !taken);
+        }
+        if !tasks.effects.is_empty() {
+            // Reading text goes without them; the rest continues when they are done.
+            let settings = self.shared.settings.with(meta.workflow.as_deref());
+            let tasks = AfterCapture { read_text: false, ..tasks };
+            return tasks::apply_effects(image, meta, tasks, &settings, self.shared.proxy.clone());
+        }
         if tasks.pin {
             self.pin(target, image.clone(), None);
         }
         if tasks.copy_image {
             self.shared.clipboard.set_image(image.clone());
         }
-        if tasks.read_text {
-            // Not in the place of something else that should be copied.
-            let taken = tasks.copy_image || tasks.copy_path || tasks.upload;
-            self.read_text(target, image.clone(), !taken);
-        }
-        if tasks.save_file || tasks.upload {
+        self.save(Job { image, meta, tasks, failure: None });
+    }
+
+    fn save(&mut self, job: Job) {
+        if job.tasks.save_file || job.tasks.upload {
             self.shared.settings.output.counter += 1;
             self.save_settings();
         }
-        let settings = self.shared.settings.with(meta.workflow.as_deref());
-        tasks::save(Job { image, meta, tasks }, &settings, &self.shared.paths, self.shared.proxy.clone());
+        let settings = self.shared.settings.with(job.meta.workflow.as_deref());
+        tasks::save(job, &settings, &self.shared.paths, self.shared.proxy.clone());
+    }
+
+    /// Only keeps the picture: it may not be meant to be seen without a watermark.
+    fn effects_failed(
+        &mut self,
+        target: &ActiveEventLoop,
+        image: Arc<RgbaImage>,
+        meta: Meta,
+        tasks: AfterCapture,
+        reason: String,
+    ) {
+        if meta.open && !tasks.save_file {
+            return self.fail(target, reason);
+        }
+        let failure = format!("{} — {reason}", t("Kept without its effects", "已保留沒有效果的原圖"));
+        self.save(Job { image, meta, tasks: AfterCapture::save_only(), failure: Some(failure) });
     }
 
     fn saved(&mut self, target: &ActiveEventLoop, saved: Saved) {
@@ -823,7 +859,10 @@ impl App {
             w.clamp(1110.0_f64.min(room.0), room.0),
             h.clamp(520.0_f64.min(room.1), room.1),
         ));
-        self.open(target, attributes, Box::new(Editor::new(doc, meta)));
+        // Other pictures may have them already.
+        let usual = || self.shared.settings.with(meta.workflow.as_deref()).after_capture.effects;
+        let effects = if meta.fresh { usual() } else { String::new() };
+        self.open(target, attributes, Box::new(Editor::new(doc, meta, effects)));
     }
 
     fn pin(&mut self, target: &ActiveEventLoop, image: Arc<RgbaImage>, at: Option<Rect>) {
@@ -910,12 +949,16 @@ impl App {
         }
     }
 
-    fn save_as(&self, image: Arc<RgbaImage>, meta: Meta) {
+    fn save_as(&self, image: Arc<RgbaImage>, meta: Meta, effects: String) {
         let settings = self.shared.settings.with(meta.workflow.as_deref());
         let proxy = self.shared.proxy.clone();
-        let ctx = tasks::context(&settings, &meta, image.width(), image.height());
         let dir = settings.output.directory.clone().unwrap_or_else(|| self.shared.paths.pictures.clone());
         std::thread::spawn(move || {
+            let image = match tasks::with_effects(&image, &effects, &meta, &settings) {
+                Ok(image) => image,
+                Err(e) => return drop(proxy.send_event(Command::Failed(format!("{e:#}")))),
+            };
+            let ctx = tasks::context(&settings, &meta, image.width(), image.height());
             let format = settings.output.format.or_png(image.width(), image.height());
             let name = format!("{}.{}", naming::file_stem(&settings.output.file_name, &ctx), format.extension());
             let mut dialog = rfd::FileDialog::new().set_directory(dir).set_file_name(name);
@@ -1087,6 +1130,9 @@ impl App {
                 }
             }
             Command::Finish(image, meta, tasks) => self.finish(target, image, meta, tasks),
+            Command::EffectsFailed(image, meta, tasks, reason) => {
+                self.effects_failed(target, image, meta, tasks, reason);
+            }
             Command::Edit(image, meta) => self.edit(target, Document::new((*image).clone()), meta),
             Command::Open(path) => self.open_file(target, &path),
             Command::Insert(window, path) => self.insert(target, window, &path),
@@ -1102,7 +1148,7 @@ impl App {
                 Err(e) => self.fail(target, format!("{e:#}")),
             },
             Command::TextRead(window, copy, text) => self.text_read(target, window, copy, text),
-            Command::SaveAs(image, meta) => self.save_as(image, meta),
+            Command::SaveAs(image, meta, effects) => self.save_as(image, meta, effects),
             Command::Upload(payload, entry) => {
                 let settings = self.shared.settings.clone();
                 self.upload(target, payload, entry, &settings);

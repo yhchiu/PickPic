@@ -17,12 +17,19 @@ pub struct Meta {
     pub process: String,
     /// As it was at the start; `None` for the general settings.
     pub workflow: Option<Arc<Workflow>>,
+    /// Just taken from the screen, so it cannot have any image effects yet.
+    pub fresh: bool,
+    /// Still open in the editor, so nothing is lost if it is not saved.
+    pub open: bool,
 }
 
 pub struct Job {
     pub image: Arc<RgbaImage>,
     pub meta: Meta,
     pub tasks: AfterCapture,
+    /// Why the image effects did not work, which makes it a failure even if the
+    /// rest succeeds.
+    pub failure: Option<String>,
 }
 
 pub struct Saved {
@@ -30,7 +37,7 @@ pub struct Saved {
     pub meta: Meta,
     pub path: Option<PathBuf>,
     pub tasks: AfterCapture,
-    /// Why saving or one of the external programs did not work.
+    /// Why the effects, saving or one of the external programs did not work.
     pub failure: Option<String>,
 }
 
@@ -50,11 +57,35 @@ pub fn context(settings: &Settings, meta: &Meta, width: u32, height: u32) -> nam
     }
 }
 
+/// Applies the image effects among the tasks; answers with [`Command::Finish`] for
+/// the remaining tasks, or with [`Command::EffectsFailed`].
+pub fn apply_effects(image: Arc<RgbaImage>, meta: Meta, tasks: AfterCapture, settings: &Settings, proxy: Proxy) {
+    let settings = settings.clone();
+    std::thread::spawn(move || {
+        let result = with_effects(&image, &tasks.effects, &meta, &settings);
+        let _ = proxy.send_event(match result {
+            Ok(image) => Command::Finish(Arc::new(image), meta, AfterCapture { effects: String::new(), ..tasks }),
+            Err(e) => Command::EffectsFailed(image, meta, tasks, format!("{e:#}")),
+        });
+    });
+}
+
+/// `name` is that of the effects, or empty for none.
+pub fn with_effects(image: &RgbaImage, name: &str, meta: &Meta, settings: &Settings) -> Result<RgbaImage> {
+    let mut ctx = context(settings, meta, image.width(), image.height());
+    // It has not been counted yet.
+    ctx.counter += 1;
+    match settings.preset(name)? {
+        Some(preset) => preset.apply(image, &ctx),
+        None => Ok(image.clone()),
+    }
+}
+
 /// Encodes and saves; answers with [`Command::Saved`].
 pub fn save(job: Job, settings: &Settings, paths: &Paths, proxy: Proxy) {
     let (settings, paths) = (settings.clone(), paths.clone());
     std::thread::spawn(move || {
-        let Job { image, meta, tasks } = job;
+        let Job { image, meta, tasks, failure } = job;
         let (path, result) = if tasks.save_file {
             match save_now(&image, &meta, &settings, &paths) {
                 Ok(path) => {
@@ -71,7 +102,7 @@ pub fn save(job: Job, settings: &Settings, paths: &Paths, proxy: Proxy) {
                 Err(anyhow!(t("External programs need the capture to be saved", "要執行外部程式，必須先儲存成檔案"))),
             )
         };
-        let failure = result.err().map(|e| format!("{e:#}"));
+        let failure = result.err().map(|e| format!("{e:#}")).or(failure);
         let _ = proxy.send_event(Command::Saved(Saved { image, meta, path, tasks, failure }));
     });
 }

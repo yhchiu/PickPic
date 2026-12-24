@@ -146,7 +146,9 @@ fn own_settings(ui: &mut egui::Ui, shared: &Shared, workflow: &mut Workflow) {
     let part = |index: usize| egui::CollapsingHeader::new(names[index]).open(added[index].then_some(true));
     if let Some(tasks) = &mut workflow.after_capture {
         let destination = workflow.destination.as_ref().unwrap_or(&general.upload.destination);
-        part(0).show(ui, |ui| options::after_capture(ui, tasks, recording, &general.programs, destination));
+        part(0).show(ui, |ui| {
+            options::after_capture(ui, tasks, recording, &general.effects, &general.programs, destination);
+        });
     }
     if let Some(capture) = &mut workflow.capture {
         part(1).show(ui, |ui| options::capture(ui, capture));

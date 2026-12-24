@@ -7,7 +7,8 @@
 # "main" covers the whole program in English, "zh" the Chinese interface, the
 # light theme and MP4 recording, "edit" the tools of the editor and what can be done
 # while selecting, "flows" external programs and workflows, "sound" recordings with
-# sound, "text" reading text, which needs the models: run tools/fetch-models.sh first.
+# sound, "effects" image effects, "text" reading text, which needs the models: run
+# tools/fetch-models.sh first.
 set -u
 if [ -z "${PICKPIC_E2E_PART:-}" ]; then
     logs=$(mktemp -d)
@@ -17,6 +18,7 @@ if [ -z "${PICKPIC_E2E_PART:-}" ]; then
     run edit "$@" & edit=$!
     run flows "$@" & flows=$!
     run sound "$@" & sound=$!
+    run effects "$@" & effects=$!
     run text "$@" & text=$!
     run main "$@"
     status=$?
@@ -24,8 +26,9 @@ if [ -z "${PICKPIC_E2E_PART:-}" ]; then
     wait $edit || status=1
     wait $flows || status=1
     wait $sound || status=1
+    wait $effects || status=1
     wait $text || status=1
-    for part in main zh edit flows sound text; do
+    for part in main zh edit flows sound effects text; do
         echo "--- $part"
         cat "$logs/$part"
     done
@@ -226,8 +229,156 @@ TOML
     finish
 fi
 
+if [ "$PICKPIC_E2E_PART" = effects ]; then
+    convert -size 40x20 xc:'#C02020' "$work/logo.png"
+    mkdir -p "$HOME/.config/pickpic/uploaders"
+    echo '{"Name": "local", "RequestURL": "http://127.0.0.1:9/", "FileFormName": "file"}' \
+        > "$HOME/.config/pickpic/uploaders/local.sxcu"
+    cat >> "$settings" <<TOML
+[after_capture]
+effects = "Frame"
+[[effects]]
+name = "Frame"
+[[effects.steps]]
+kind = "border"
+width = 10
+color = [255, 0, 255]
+[[effects]]
+name = "Half and mark"
+[[effects.steps]]
+kind = "scale"
+percent = 50
+[[effects.steps]]
+kind = "picture"
+path = "$work/logo.png"
+place = "top-left"
+margin = 5
+opacity = 100
+[[effects]]
+name = "Broken"
+[[effects.steps]]
+kind = "picture"
+path = "/nowhere/logo.png"
+[[workflows]]
+name = "Marked"
+action = "region"
+[workflows.after_capture]
+effects = "Half and mark"
+[[workflows]]
+name = "Edited"
+action = "region"
+[workflows.after_capture]
+open_editor = true
+effects = "Frame"
+[[workflows]]
+name = "Unmarked"
+action = "region"
+destination = "local"
+[workflows.after_capture]
+save_file = false
+upload = true
+effects = "Broken"
+TOML
+    n=0
+    next() { n=$((n + 1)) file=$pictures/shot-$n.png; }
+    copied_size_is() { xclip -selection clipboard -o -t image/png > "$work/copied.png" && size_is "$work/copied.png" "$1"; }
+    "$bin" --hidden & app=$!
+    pids+=("$app")
+    until_true test -S "$XDG_RUNTIME_DIR/pickpic.sock"
+    sleep 0.5
+    send region
+    until_true overlay_open
+    drag 540 200 739 299
+    next
+    check "a capture gets the effects" until_true size_is "$file" 220x120
+    check "the border is around it" pixel_is "$file" 9 60 FF00FF
+    check "the capture is inside" pixel_is "$file" 10 60 20A040
+    check "the clipboard has the same picture" until_true copied_size_is 220x120
+    sleep 0.3
+    look toast
+
+    send workflow Marked
+    until_true overlay_open
+    drag 540 200 739 299
+    next
+    check "a workflow has effects of its own" until_true size_is "$file" 100x50
+    check "the watermark is in its place" pixel_is "$file" 5 5 C02020
+    check "and as large as it should be" test "$(convert "$file" -fill black +opaque '#C02020' -trim -format '%wx%h%O' info:)" = 40x20+5+5
+
+    # Anything done with a capture has them, but only once.
+    send region
+    until_true overlay_open
+    xdotool key a sleep 0.2
+    drag 540 200 749 299
+    sleep 0.4
+    xdotool key ctrl+c
+    check "what the selector copies has them, too" until_true copied_size_is 230x120
+    send workflow Edited
+    until_true overlay_open
+    drag 540 200 739 299
+    check "the capture opens in the editor" until_true xdotool search --name Editor
+    editor=$(xdotool search --name Editor | head -1)
+    xdotool windowmove "$editor" 100 60 windowfocus "$editor" sleep 0.6
+    look editor
+    xdotool key ctrl+s
+    next
+    check "the editor saves with the effects" until_true size_is "$file" 220x120
+    xdotool windowfocus "$editor" key alt+F4
+    until_true sh -c '! xdotool search --name Editor'
+    send open "$file"
+    until_true xdotool search --name Editor
+    editor=$(xdotool search --name Editor | head -1)
+    xdotool windowfocus "$editor" sleep 0.6 key ctrl+s
+    next
+    check "a saved picture does not get them again" until_true size_is "$file" 220x120
+    # Unless they are chosen.
+    xdotool windowmove "$editor" 100 60 windowfocus "$editor" sleep 0.4
+    look editor-saved
+    xdotool windowfocus "$editor" key alt+F4
+    until_true sh -c '! xdotool search --name Editor'
+
+    # Without the watermark, it must not get out.
+    echo untouched | xclip -selection clipboard
+    send workflow Unmarked
+    until_true overlay_open
+    drag 540 200 739 299
+    next
+    log=$HOME/.local/share/pickpic/pickpic.log
+    check "effects that fail are reported" until_true grep -q 'ERROR.*Broken.*/nowhere/logo.png' "$log"
+    check "the capture is kept as it was" until_true size_is "$file" 200x100
+    sleep 1
+    look failure
+    check "it is not copied" clipboard_is untouched
+    check "and not uploaded" sh -c '! grep -qE "Uploading|Upload failed" "$0"' "$log"
+
+    "$bin" capture 540,200,200x100 -o "$work/plain.png"
+    "$bin" capture 540,200,200x100 -o "$work/framed.png" --effects Frame
+    check "the command line applies them only if asked" size_is "$work/plain.png" 200x100
+    check "by their name" size_is "$work/framed.png" 220x120
+    wrong() { "$bin" capture 0,0,50x50 -o "$work/wrong.png" --effects Nothing 2>&1 | grep -q 'Nothing' && [ ! -e "$work/wrong.png" ]; }
+    check "and refuses unknown ones" wrong
+    send quit
+    gone() { ! kill -0 "$app"; }
+    until_true gone
+    sed -i '/ERROR.*nowhere/d; /ERROR.*Nothing$/d' "$log"
+    finish
+fi
+
 if [ "$PICKPIC_E2E_PART" = text ]; then
     cat >> "$settings" <<'TOML'
+[[effects]]
+name = "Tiny"
+[[effects.steps]]
+kind = "scale"
+percent = 10
+[[workflows]]
+name = "Read before"
+action = "region"
+[workflows.after_capture]
+save_file = true
+copy_image = false
+read_text = true
+effects = "Tiny"
 [[workflows]]
 name = "Read it"
 action = "region"
@@ -321,6 +472,15 @@ TOML
     xdotool mousemove 470 410 click 1
     check "the text of an earlier picture can be read" until_true window
     check "and is copied" until_true copied
+    # Effects must not get in the way.
+    xdotool windowfocus "$(window | tail -1)" key Escape
+    until_true sh -c '! xdotool search --name "PickPic .*Text"'
+    send workflow "Read before"
+    until_true overlay_open
+    around
+    check "text is read before effects are applied" until_true copied
+    tiny() { [ "$(identify -format %h "$pictures/shot-2.png")" -lt 15 ]; }
+    check "which the saved picture has" until_true tiny
     check "nothing went wrong so far" sh -c 'kill -0 "$0" && ! grep "^ERROR.*pickpic" "$1"' \
         "$app" "$HOME/.local/share/pickpic/pickpic.log"
     send quit

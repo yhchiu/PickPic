@@ -23,6 +23,7 @@ use pickpic_core::config::{Paths, Settings};
 use pickpic_core::output::{self, Format};
 use std::path::Path;
 use std::process::ExitCode;
+use tasks::Meta;
 
 fn main() -> ExitCode {
     pickpic_platform::attach_console();
@@ -45,9 +46,9 @@ fn main() -> ExitCode {
             println!("This is free software; there is NO WARRANTY, to the extent permitted by law.");
             Ok(())
         }
-        Cli::Capture { area, output, cursor, delay, quality } => {
+        Cli::Capture { area, output, cursor, delay, quality, effects } => {
             std::thread::sleep(std::time::Duration::from_secs_f64(delay));
-            capture(area, &output, cursor, quality)
+            capture(area, &output, cursor, quality, &effects)
         }
         Cli::ReadText(file) => reading::print(&file),
         Cli::Start { hidden } => start(None, hidden),
@@ -64,7 +65,7 @@ fn main() -> ExitCode {
 }
 
 /// Captures without showing anything.
-fn capture(area: Area, path: &Path, cursor: bool, quality: Option<u8>) -> Result<()> {
+fn capture(area: Area, path: &Path, cursor: bool, quality: Option<u8>, effects: &str) -> Result<()> {
     let desktop = pickpic_platform::Screen::open()?.desktop(cursor)?;
     let rect = match area {
         Area::Fullscreen => desktop.area,
@@ -75,7 +76,9 @@ fn capture(area: Area, path: &Path, cursor: bool, quality: Option<u8>) -> Result
     let image = desktop.crop(rect).context("the area is outside the screen")?;
     let format = Format::from_path(path).context("the file name must end in .png, .jpg, .webp or .bmp")?;
     let paths = Paths::discover(pickpic_platform::user_dirs());
-    let mut compression = Settings::load(&paths.settings_file()).output.compression;
+    let settings = Settings::load(&paths.settings_file());
+    let image = tasks::with_effects(&image, effects, &Meta::default(), &settings)?;
+    let mut compression = settings.output.compression;
     if let Some(quality) = quality {
         compression = compression.with_quality(quality);
     }

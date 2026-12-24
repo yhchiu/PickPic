@@ -1,7 +1,7 @@
 //! The annotation editor.
 
 use super::annotator::{draw_tool, icon_button, Annotator, Tool};
-use super::FULL;
+use super::{options, FULL};
 use crate::app::Command;
 use crate::gui::{Cx, View, ACCENT, DANGER, ON_ACCENT};
 use crate::tasks::Meta;
@@ -9,6 +9,7 @@ use egui::{pos2, vec2, Color32, CursorIcon, Event, Key, Modifiers, PointerButton
 use pickpic_core::annotate::{pt, Document, Kind, Pt};
 use pickpic_core::config::AfterCapture;
 use pickpic_core::i18n::t;
+use pickpic_core::preset::Preset;
 use pickpic_core::{Rect, RgbaImage};
 use std::sync::Arc;
 
@@ -17,6 +18,8 @@ const PICTURE: u64 = 1;
 pub struct Editor {
     notes: Annotator,
     meta: Meta,
+    /// Name of the image effects that what leaves the editor gets; empty for none.
+    effects: String,
     /// What to keep when cropping, or to remove when cutting out.
     area: Option<Rect>,
     /// Where dragging the area began, in the picture.
@@ -34,13 +37,14 @@ pub struct Editor {
 }
 
 impl Editor {
-    pub fn new(doc: Document, meta: Meta) -> Self {
+    pub fn new(doc: Document, meta: Meta, effects: String) -> Self {
         let (w, h) = doc.size();
         let middle = pt(w as f32 / 2.0, h as f32 / 2.0);
         Self {
             middle,
             notes: Annotator::new(doc, Tool::Draw(Kind::Rect), true),
             meta,
+            effects,
             area: None,
             area_from: Pt::default(),
             area_tool: Tool::Select,
@@ -69,7 +73,9 @@ impl Editor {
     /// Runs the given tasks on the edited image.
     fn finish(&mut self, cx: &mut Cx, tasks: AfterCapture) {
         let image = Arc::new(self.notes.export());
-        cx.shared.send(Command::Finish(image, self.meta.clone(), tasks));
+        let tasks = AfterCapture { effects: self.effects.clone(), ..tasks };
+        let meta = Meta { open: !cx.close, ..self.meta.clone() };
+        cx.shared.send(Command::Finish(image, meta, tasks));
     }
 
     fn save(&mut self, cx: &mut Cx) {
@@ -129,7 +135,7 @@ impl Editor {
             }
             if ui.button(t("Save as…", "另存新檔…")).clicked() {
                 let image = Arc::new(self.notes.export());
-                cx.shared.send(Command::SaveAs(image, self.meta.clone()));
+                cx.shared.send(Command::SaveAs(image, self.meta.clone(), self.effects.clone()));
             }
             if ui.button(t("Upload", "上傳")).clicked() {
                 self.finish(cx, AfterCapture { upload: true, notify: true, ..AfterCapture::NOTHING });
@@ -142,8 +148,8 @@ impl Editor {
             if ui.add(done.fill(ACCENT)).on_hover_text(hint).clicked() {
                 let settings = cx.shared.settings.with(self.meta.workflow.as_deref());
                 let tasks = AfterCapture { open_editor: false, ..settings.after_capture };
-                self.finish(cx, tasks);
                 cx.close = true;
+                self.finish(cx, tasks);
             }
         });
         if self.notes.tool() != self.area_tool {
@@ -151,7 +157,7 @@ impl Editor {
         }
     }
 
-    fn style_bar(&mut self, ui: &mut egui::Ui) {
+    fn style_bar(&mut self, ui: &mut egui::Ui, presets: &[Preset]) {
         ui.horizontal(|ui| {
             ui.set_min_height(28.0);
             let (hint, apply) = match self.notes.tool() {
@@ -185,6 +191,14 @@ impl Editor {
                 }
                 if ui.button("100%").clicked() {
                     (self.zoom, self.pan) = (Some(1.0 / ui.ctx().pixels_per_point()), egui::Vec2::ZERO);
+                }
+                if !presets.is_empty() || !self.effects.is_empty() {
+                    let hint = t(
+                        "Applied when you save, copy, upload or finish; not shown here",
+                        "儲存、複製、上傳或完成時才套用，這裡看不到",
+                    );
+                    options::effects(ui, &mut self.effects, presets).on_hover_text(hint);
+                    ui.weak(t("Effects", "圖片效果"));
                 }
             });
         });
@@ -313,7 +327,7 @@ impl View for Editor {
         egui::Panel::top("tools").show(ui, |ui| {
             ui.add_space(6.0);
             self.toolbar(ui, cx);
-            self.style_bar(ui);
+            self.style_bar(ui, &cx.shared.settings.effects);
             ui.add_space(4.0);
         });
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.canvas(ui, cx));
