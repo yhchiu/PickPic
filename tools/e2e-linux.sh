@@ -398,8 +398,14 @@ TOML
     sleep 0.4
     xdotool mousemove 822 432 click 1 sleep 0.5
     look stamps-selector
-    xdotool key Escape sleep 0.2 key Escape sleep 0.2 key Escape sleep 0.2 key Escape
+    xdotool mousemove 834 390 click 1 sleep 0.3 mousemove 570 270 click 1 sleep 0.3
+    look stamps-selected
+    xdotool mousemove 1238 432 click 1
     until_true overlay_closed
+    next
+    check "stamping while selecting saves the capture" until_true test -s "$file"
+    sleep 0.2
+    check "with the stamp on it" test "$(count "$file" '#3050A0')" = $((64 * 32))
 
     # Without the watermark, it must not get out.
     echo untouched | xclip -selection clipboard
