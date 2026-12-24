@@ -22,11 +22,13 @@
 
 | 順序 | 項目 | 說明 |
 |---|---|---|
-| 1 | FTP、SFTP、S3 等上傳目的地 | [04](issues/04-more-destinations.md) |
-| 2 | 產生 QR、自動擷取、尺規、檔案雜湊 | [06](issues/06-small-tools.md) |
-| 2 | 浮水印與圖片效果、自訂圖章 | [05](issues/05-image-effects.md) |
+| 1 | 浮水印與圖片效果、自訂圖章（0.7.0） | [05](issues/05-image-effects.md) |
+| 2 | 產生 QR、自動擷取、尺規、檔案雜湊（0.8.0） | [06](issues/06-small-tools.md) |
+| 3 | FTP、SFTP、S3 等上傳目的地（0.9.0） | [04](issues/04-more-destinations.md) |
 | — | 在真正的 Windows 7 上驗證 | [01](issues/01-verify-on-windows-7.md) |
 | — | Wayland 錄影 | [03](issues/03-wayland-recording.md) |
+
+0.9.0 之後先在 Windows 7 實機驗證，再考慮 1.0：連線與保存密碼最需要實際使用來驗證。
 
 ## 不做
 
