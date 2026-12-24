@@ -1,11 +1,10 @@
 //! Screenshots under Wayland, where only the compositor can read the screen.
 
+use super::portal::{Options, Portal};
 use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use pickpic_core::RgbaImage;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use zbus::blocking::{Connection, MessageIterator};
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+use zbus::blocking::Connection;
 
 type Method = fn(bool) -> Result<RgbaImage>;
 
@@ -51,31 +50,10 @@ fn gnome_shell(cursor: bool) -> Result<RgbaImage> {
 }
 
 fn portal(_cursor: bool) -> Result<RgbaImage> {
-    let bus = Connection::session()?;
-    let token = format!("pickpic{}", pickpic_core::naming::random_chars(b"0123456789abcdef", 12));
-    let sender = bus.unique_name().context("no bus name")?.trim_start_matches(':').replace('.', "_");
-    let request = format!("/org/freedesktop/portal/desktop/request/{sender}/{token}");
-    // Subscribe first: the answer may arrive before the call returns.
-    let rule = format!("type='signal',interface='org.freedesktop.portal.Request',member='Response',path='{request}'");
-    let mut answers = MessageIterator::for_match_rule(rule.as_str(), &bus, Some(4))?;
-    let options = HashMap::from([
-        ("handle_token", Value::from(token.as_str())),
-        ("interactive", Value::from(false)),
-        ("modal", Value::from(false)),
-    ]);
-    let reply = bus.call_method(
-        Some("org.freedesktop.portal.Desktop"),
-        "/org/freedesktop/portal/desktop",
-        Some("org.freedesktop.portal.Screenshot"),
-        "Screenshot",
-        &("", options),
-    )?;
-    let actual: OwnedObjectPath = reply.body().deserialize()?;
-    ensure!(actual.as_str() == request, "the portal is too old to track requests");
-    let answer = answers.next().context("the portal went away")??;
-    let (code, results): (u32, HashMap<String, OwnedValue>) = answer.body().deserialize()?;
-    ensure!(code == 0, "the request was declined");
-    let uri = results.get("uri").context("no file in the answer")?;
+    let portal = Portal::new("org.freedesktop.portal.Screenshot")?;
+    let options = Options::from([("interactive", false.into()), ("modal", false.into())]);
+    let answer = portal.request("Screenshot", options, |options| ("", options))?.context("the request was declined")?;
+    let uri = answer.get("uri").context("no file in the answer")?;
     let uri: &str = uri.downcast_ref().map_err(|e| anyhow!("{e}"))?;
     let path = file_from_uri(uri).context("the answer is not a local file")?;
     let image = read(&path);

@@ -1,6 +1,7 @@
 //! Sound from PulseAudio, or from PipeWire, which offers the same interface. The
 //! library is loaded when a recording needs it, so PickPic also starts without.
 
+use super::library::library;
 use crate::SoundSource;
 use anyhow::{bail, ensure, Result};
 use pickpic_core::sound::SoundFormat;
@@ -34,30 +35,7 @@ const STREAM_READY: c_int = 2;
 
 const FORMAT: SoundFormat = SoundFormat { rate: 48_000, channels: 2 };
 
-macro_rules! library {
-    ($($name:ident($($argument:ty),*) $(-> $result:ty)?;)*) => {
-        struct Library {
-            $($name: unsafe extern "C" fn($($argument),*) $(-> $result)?,)*
-        }
-
-        impl Library {
-            fn load() -> Result<Self> {
-                // Never unloaded: the library keeps threads and locks of its own.
-                let handle = unsafe { libc::dlopen(c"libpulse.so.0".as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
-                ensure!(!handle.is_null(), "libpulse.so.0 is missing; install the package libpulse0");
-                Ok(Self {
-                    $($name: unsafe {
-                        let symbol = libc::dlsym(handle, concat!("pa_", stringify!($name), "\0").as_ptr().cast());
-                        ensure!(!symbol.is_null(), concat!("libpulse.so.0 has no pa_", stringify!($name)));
-                        std::mem::transmute::<*mut c_void, unsafe extern "C" fn($($argument),*) $(-> $result)?>(symbol)
-                    },)*
-                })
-            }
-        }
-    };
-}
-
-library! {
+library! { c"libpulse.so.0", "install the package libpulse0", "pa_":
     mainloop_new() -> Opaque;
     mainloop_get_api(Opaque) -> Opaque;
     mainloop_iterate(Opaque, c_int, *mut c_int) -> c_int;

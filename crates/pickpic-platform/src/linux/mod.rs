@@ -1,3 +1,8 @@
+mod cast;
+mod library;
+mod pipewire;
+mod pod;
+mod portal;
 mod sound;
 mod vault;
 mod wayland;
@@ -13,6 +18,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+pub use cast::Cast;
 pub use sound::Sound;
 pub use vault::Vault;
 

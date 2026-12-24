@@ -13,8 +13,8 @@ mod windows;
 use windows as imp;
 
 pub use imp::{
-    attach_console, autostart, ipc_listen, ipc_send, locale, notify, session, set_autostart, user_dirs, Screen, Sound,
-    Vault,
+    attach_console, autostart, ipc_listen, ipc_send, locale, notify, session, set_autostart, user_dirs, Cast, Screen,
+    Sound, Vault,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

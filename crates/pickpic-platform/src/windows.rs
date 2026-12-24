@@ -443,3 +443,36 @@ pub fn ipc_listen(handler: impl Fn(String) + Send + 'static) -> Result<()> {
     })?;
     Ok(())
 }
+
+/// A shared screen. Only Wayland has them: here, programs may simply look.
+pub enum Cast {}
+
+impl Cast {
+    pub fn check() -> Result<()> {
+        anyhow::bail!("the screen is not shared on Windows")
+    }
+
+    pub fn ask(_pointer: bool, _rate: u32, _earlier: Option<&str>) -> Result<Option<(Self, Option<String>)>> {
+        Self::check().map(|()| None)
+    }
+
+    pub fn is_window(&self) -> bool {
+        match *self {}
+    }
+
+    pub fn place(&self) -> Option<Rect> {
+        match *self {}
+    }
+
+    pub fn size(&self) -> (u32, u32) {
+        match *self {}
+    }
+
+    pub fn ended(&self) -> bool {
+        match *self {}
+    }
+
+    pub fn capture(&self, _rect: Rect) -> Result<RgbaImage> {
+        match *self {}
+    }
+}
