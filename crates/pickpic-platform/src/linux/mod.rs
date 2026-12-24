@@ -1,4 +1,5 @@
 mod sound;
+mod vault;
 mod wayland;
 mod x11;
 
@@ -13,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub use sound::Sound;
+pub use vault::Vault;
 
 pub fn session() -> Session {
     let set = |name| std::env::var_os(name).is_some_and(|v| !v.is_empty());

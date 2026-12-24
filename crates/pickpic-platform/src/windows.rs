@@ -2,6 +2,7 @@
 //! `tools/check_win7_imports.py` verifies that for the finished executable.
 
 mod sound;
+mod vault;
 
 use crate::{Monitor, Session, WindowInfo};
 use anyhow::{anyhow, ensure, Context as _, Result};
@@ -30,6 +31,7 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 pub use sound::Sound;
+pub use vault::Vault;
 
 pub fn session() -> Session {
     Session::Windows

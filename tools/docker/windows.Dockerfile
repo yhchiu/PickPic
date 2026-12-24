@@ -31,10 +31,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       pulseaudio pulseaudio-utils libpulse0:i386 \
  && rm -rf /var/lib/apt/lists/*
 
-# Uploads: servers to send to. This one speaks the protocol of S3 and checks
-# every signature.
+# Uploads: servers to send to.
 RUN apt-get update && apt-get install -y --no-install-recommends openssh-server vsftpd openssl \
  && rm -rf /var/lib/apt/lists/*
+# Speaks the protocol of S3 and checks every signature.
 ARG VERSITYGW=1.12.0
 RUN curl -fsSLo /tmp/gw.tar.gz "https://github.com/versity/versitygw/releases/download/v$VERSITYGW/versitygw_v${VERSITYGW}_Linux_x86_64.tar.gz" \
  && echo "15b44981a0e50e3c96eaa44c416b396a12122fe3f625e71f2db1c26cf36d508e  /tmp/gw.tar.gz" | sha256sum -c \
