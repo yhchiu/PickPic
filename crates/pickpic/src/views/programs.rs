@@ -15,8 +15,8 @@ type Change = Box<dyn FnOnce(&mut Settings)>;
 pub fn page(ui: &mut egui::Ui, shared: &mut Shared) {
     heading(ui, t("External programs", "外部程式"));
     ui.label(t(
-        "Programs to run on a saved capture, for example to compress it or to add a watermark. Switch them on under “After a capture” or in a workflow. They run in this order; if one fails, the rest is skipped and nothing is uploaded.",
-        "對存好的圖片執行其他程式，例如壓縮或加浮水印。請在「擷取之後」或工作流程裡勾選要執行的程式。會依下列順序執行；任何一個失敗就會停止，也不會上傳。",
+        "Programs to run on a saved capture, for example to compress or convert it. Switch them on under “After a capture” or in a workflow. They run in this order; if one fails, the rest is skipped and nothing is uploaded.",
+        "對存好的圖片執行其他程式，例如壓縮或轉檔。請在「擷取之後」或工作流程裡勾選要執行的程式。會依下列順序執行；任何一個失敗就會停止，也不會上傳。",
     ));
     ui.add_space(6.0);
     let mut change: Option<Change> = None;

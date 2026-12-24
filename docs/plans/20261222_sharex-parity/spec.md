@@ -17,14 +17,14 @@
 | 錄影的聲音、暫停、倒數、固定時長 | 完成（0.4.0，[08](issues/08-recording-sound-and-pause.md)） |
 | 選取時直接標註、選取多個區域、編輯器其餘工具 | 完成（0.5.0，[09](issues/09-annotate-and-edit.md)） |
 | 文字辨識（OCR），與 ShareX 使用相同的模型 | 完成（0.6.0，[02](issues/02-ocr.md)） |
+| 浮水印與圖片效果、自訂圖章 | 完成（0.7.0，[05](issues/05-image-effects.md)） |
 
 ## 待辦，依建議順序
 
 | 順序 | 項目 | 說明 |
 |---|---|---|
-| 1 | 浮水印與圖片效果、自訂圖章（0.7.0） | [05](issues/05-image-effects.md) |
-| 2 | 產生 QR、自動擷取、尺規、檔案雜湊（0.8.0） | [06](issues/06-small-tools.md) |
-| 3 | FTP、SFTP、S3 等上傳目的地（0.9.0） | [04](issues/04-more-destinations.md) |
+| 1 | 產生 QR、自動擷取、尺規、檔案雜湊（0.8.0） | [06](issues/06-small-tools.md) |
+| 2 | FTP、SFTP、S3 等上傳目的地（0.9.0） | [04](issues/04-more-destinations.md) |
 | — | 在真正的 Windows 7 上驗證 | [01](issues/01-verify-on-windows-7.md) |
 | — | Wayland 錄影 | [03](issues/03-wayland-recording.md) |
 

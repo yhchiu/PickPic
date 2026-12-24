@@ -10,18 +10,20 @@
 ![主視窗](docs/images/main.png)
 ![選取時直接標註](docs/images/annotate.png)
 ![編輯器](docs/images/editor.png)
+![圖片效果](docs/images/effects.png)
 
 ## 功能
 
 - **擷取**：區域（可自動偵測視窗、有放大鏡，可一次選多個）、全螢幕、目前螢幕、作用中視窗、重複上次區域、捲動長截圖，可設定延遲與是否包含游標
 - **標註**：選取區域時就能直接畫，也可以在編輯器裡慢慢修。有矩形、橢圓、直線、箭頭、手繪、螢光筆、文字、步驟編號、模糊、馬賽克、智慧橡皮擦、放大鏡、聚光燈，可復原與重做，加上後仍可移動與調整
 - **編輯器**：另有裁切、剪掉中段、插入圖片（選檔案、貼上或拖放）
-- **圖形與圖章**：29 種幾何圖形（多邊形、星形、箭號、對話框等，可設定填滿色並在裡面寫字）、35 種圖章（打勾、警告、手指、表情等）、可改字的文字章
+- **圖形與圖章**：29 種幾何圖形（多邊形、星形、箭號、對話框等，可設定填滿色並在裡面寫字）、35 種圖章（打勾、警告、手指、表情等）、可改字的文字章，也能用自己的圖片當圖章
+- **圖片效果**：文字或圖片浮水印、邊框、陰影、縮放與限制大小。存成一組就能在擷取後自動套用，設定時有預覽
 - **錄影**：GIF（內建），或 MP4（需要 [ffmpeg](#錄影)）。MP4 可錄下電腦播放的聲音與麥克風；可暫停、倒數，或錄滿指定時間自動停止
 - **文字辨識（OCR）**：框選畫面就能複製裡面的文字，支援中文、英文、日文等，不必選擇語言。完全在本機處理，不需要網路
 - **擷取後動作**：存檔、複製圖片或路徑、開啟編輯器、釘選在螢幕上、辨識文字、上傳、通知
-- **工作流程**：每個工作流程有自己的快速鍵，擷取後動作、存檔位置、檔名、格式、錄影與上傳目的地都能各自設定
-- **外部程式**：存檔後自動交給其他程式處理，例如壓縮或加浮水印
+- **工作流程**：每個工作流程有自己的快速鍵，擷取後動作、圖片效果、存檔位置、檔名、格式、錄影與上傳目的地都能各自設定
+- **外部程式**：存檔後自動交給其他程式處理，例如壓縮或轉檔
 - **上傳**：Imgur，或匯入 ShareX 自訂上傳器（`.sxcu`）。預設不上傳，選定目的地後才會送出
 - **其他**：螢幕取色、QR Code 掃描、歷史紀錄、全域快速鍵、系統匣、檔名樣式（與 ShareX 相同的 `%y`、`%mo` 等代碼）
 - **圖片格式**：PNG、JPEG、WebP、BMP。JPEG 可設定品質、色彩細節（4:4:4／4:2:2／4:2:0）與漸進式；WebP 可選無損或有損並設定品質
@@ -34,24 +36,24 @@
 
 | 系統 | 完整版（約 35 MB） | lite 版（約 8～11 MB） |
 |---|---|---|
-| Windows | `pickpic-0.6.1-windows-x64.zip`、`…-x86.zip` | `pickpic-0.6.1-windows-x64-lite.zip`、`…-x86-lite.zip` |
-| Debian、Ubuntu | `pickpic_0.6.1_amd64.deb` 加上 `pickpic-ocr-models_0.6.1_all.deb` | 只裝 `pickpic_0.6.1_amd64.deb` |
-| 其他 Linux | `pickpic-0.6.1-linux-x86_64.tar.gz` | `pickpic-0.6.1-linux-x86_64-lite.tar.gz` |
+| Windows | `pickpic-0.7.0-windows-x64.zip`、`…-x86.zip` | `pickpic-0.7.0-windows-x64-lite.zip`、`…-x86-lite.zip` |
+| Debian、Ubuntu | `pickpic_0.7.0_amd64.deb` 加上 `pickpic-ocr-models_0.7.0_all.deb` | 只裝 `pickpic_0.7.0_amd64.deb` |
+| 其他 Linux | `pickpic-0.7.0-linux-x86_64.tar.gz` | `pickpic-0.7.0-linux-x86_64-lite.tar.gz` |
 
 **Windows**：解壓縮 zip 後執行 `pickpic.exe`。設定與圖片預設放在同一個資料夾；刪除其中名為 `portable` 的檔案，就會改放在使用者設定檔。
 
 **Debian、Ubuntu**
 
 ```sh
-sudo apt install ./pickpic_0.6.1_amd64.deb ./pickpic-ocr-models_0.6.1_all.deb
+sudo apt install ./pickpic_0.7.0_amd64.deb ./pickpic-ocr-models_0.7.0_all.deb
 ```
 
-從 0.6.0 升級時請兩個一起裝：0.6.0 的模型包在程式的套件裡，只升級程式就不能辨識文字了。
+從 0.6.0 升級時請兩個一起裝：0.6.0 的模型包在程式的套件裡，只升級程式就不能辨識文字了。從 0.6.1 升級時只裝程式即可，模型沒有改變。
 
 **之後才想補裝模型**
 
-- Windows 與 tar.gz：解壓縮 `pickpic-0.6.1-models.zip`，把裡面的 `models` 資料夾放到程式旁邊。
-- Debian、Ubuntu：安裝 `pickpic-ocr-models_0.6.1_all.deb`。
+- Windows 與 tar.gz：解壓縮 `pickpic-0.7.0-models.zip`，把裡面的 `models` 資料夾放到程式旁邊。
+- Debian、Ubuntu：安裝 `pickpic-ocr-models_0.7.0_all.deb`。
 
 不必重新啟動 PickPic。不想要了，刪除 `models` 資料夾或移除套件即可。
 
@@ -82,12 +84,34 @@ sudo apt install ./pickpic_0.6.1_amd64.deb ./pickpic-ocr-models_0.6.1_all.deb
 
 ### 標註
 
-- **圖形**（`S`）與**圖章**（`M`）按鈕會打開圖庫。圖形用拖曳畫出，雙擊可在裡面寫字；圖章點一下就蓋上。
+- **圖形**（`S`）與**圖章**（`M`）按鈕會打開圖庫。圖形用拖曳畫出，雙擊可在裡面寫字；圖章點一下就蓋上，按住拖曳可直接決定大小。
+- **自己的圖章**：在編輯器的圖章圖庫按「加入自己的圖片…」，選取區域時也能使用。圖片會複製到設定資料夾裡的 `stamps`，原本的檔案可以移動或刪除；透明的部分會保留。
 - **步驟編號**（`N`）可用 1、A、a、I、i，切換時同一組會一起換。
 - **智慧橡皮擦**（`D`）以周圍的顏色蓋掉拖曳的範圍，適合單色或漸層的背景。
 - **放大鏡**（`G`）放大框內的內容；**聚光燈**（`O`）把框外變暗，可放好幾個。
 - **剪掉中段**（`U`，僅編輯器）拖出一段橫條或直條，移除後把兩邊接起來。
 - **插入圖片**：`Ctrl+V` 貼上；在編輯器裡也可以按 `I` 選檔案，或直接拖進視窗。
+
+### 圖片效果
+
+在「圖片效果」頁新增一組效果，右邊會顯示預覽。勾選「每次擷取都套用」，或在工作流程的「擷取之後」選用。
+
+| 效果 | 說明 |
+|---|---|
+| 文字浮水印 | 可用與檔名相同的變數，例如 `© %y`。描邊讓文字在深色與淺色背景上都看得清楚 |
+| 圖片浮水印 | 例如公司標誌，透明的部分會保留 |
+| 邊框 | 加在圖片外圍，不蓋住內容 |
+| 陰影 | 背景可選透明或單一顏色。JPEG 與 BMP 沒有透明，會變成白色 |
+| 縮放 | 依百分比縮小或放大 |
+| 限制大小 | 超過指定的寬或高才縮小，較小的圖片維持原狀 |
+
+- 效果由上到下依序套用。例如先縮放再加浮水印，浮水印就不會跟著變小。
+- 浮水印可放在九個位置之一，或斜向鋪滿整張圖。圖片太小時浮水印會縮小，不會被切掉。
+- 存檔、複製、釘選與上傳都會套用，選取區域時按「複製」「存檔」也一樣。錄影不套用。
+- 先開編輯器時，等編輯完成才套用；編輯器右上方可以改選別組，或選「無」。
+- 重新開啟的檔案與歷史紀錄裡的圖可能已經有效果，不會自動再加一次；需要時在編輯器裡選。
+- 辨識文字使用套用效果前的圖片。
+- 效果失敗時（例如找不到浮水印圖片），只會保留沒有效果的原圖並顯示原因，不會複製或上傳。
 
 ### 辨識文字
 
@@ -151,6 +175,7 @@ pickpic open 圖片.png            # 用編輯器開啟
 pickpic read-text 圖片.png       # 印出圖片裡的文字
 pickpic capture -o 圖片.png      # 不開介面直接擷取，適合寫腳本
 pickpic capture -o 圖片.jpg --quality 80
+pickpic capture -o 圖片.png --effects "網站用"   # 套用這組圖片效果
 pickpic --help
 ```
 
@@ -184,7 +209,7 @@ tools/package.sh                # 產生 dist/ 下的安裝檔
 | 瀏覽器長頁面（Chromium、Firefox） | `docker run --rm --init --shm-size 512m -v "$PWD:/work" pickpic-browser tools/e2e-browser.sh target/linux/release/pickpic` |
 | Windows 測試（Wine 模擬 Windows 7） | `docker run --rm --init -v "$PWD:/work" pickpic-windows tools/smoke-windows.sh 執行檔` |
 | Windows 7 相容性 | `python3 tools/check_win7_imports.py 執行檔`（封裝時也會自動執行） |
-| `.deb` 在乾淨的 Debian 上安裝，有模型與沒有模型 | `tools/test-deb.sh dist/pickpic_0.6.1_amd64.deb dist/pickpic-ocr-models_0.6.1_all.deb debian:buster-slim`（後面再加舊版的 `.deb`，會一併測試升級） |
+| `.deb` 在乾淨的 Debian 上安裝，有模型與沒有模型 | `tools/test-deb.sh dist/pickpic_0.7.0_amd64.deb dist/pickpic-ocr-models_0.7.0_all.deb debian:buster-slim`（後面再加舊版的 `.deb`，會一併測試升級） |
 | zip 與 tar.gz，完整版、lite 版與補裝模型 | `tools/test-archives.sh` |
 
 程式分成三個套件：`pickpic-core`（與平台無關的邏輯）、`pickpic-platform`（作業系統介面）、`pickpic`（介面與程式本體）。設計決策記錄在 [docs/adr](docs/adr)。
