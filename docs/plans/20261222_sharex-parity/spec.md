@@ -25,7 +25,8 @@
 
 | 順序 | 項目 | 說明 |
 |---|---|---|
-| 1 | 在真正的 Windows 7 上驗證 | [01](issues/01-verify-on-windows-7.md) |
+| 1 | 上傳進度與取消 | [10](issues/10-upload-progress-and-cancel.md) |
+| 2 | 在真正的 Windows 7 上驗證 | [01](issues/01-verify-on-windows-7.md) |
 | — | Wayland 錄影 | [03](issues/03-wayland-recording.md) |
 
 先在 Windows 7 實機驗證，再考慮 1.0：連線與保存密碼最需要實際使用來驗證。
