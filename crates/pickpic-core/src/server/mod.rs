@@ -2,6 +2,7 @@
 
 mod ftp;
 mod s3;
+mod sftp;
 mod tls;
 
 use crate::i18n::t;
@@ -14,8 +15,9 @@ use std::fmt;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Protocol {
-    /// Encrypted after a command.
     #[default]
+    Sftp,
+    /// Encrypted after a command.
     Ftps,
     /// Encrypted from the start, on a port of its own.
     FtpsImplicit,
@@ -24,10 +26,11 @@ pub enum Protocol {
 }
 
 impl Protocol {
-    pub const ALL: [Self; 4] = [Self::Ftps, Self::FtpsImplicit, Self::Ftp, Self::S3];
+    pub const ALL: [Self; 5] = [Self::Sftp, Self::Ftps, Self::FtpsImplicit, Self::Ftp, Self::S3];
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::Sftp => "SFTP",
             Self::Ftps => "FTPS",
             Self::FtpsImplicit => t("FTPS (implicit)", "FTPS（隱含式）"),
             Self::Ftp => t("FTP (not encrypted)", "FTP（未加密）"),
@@ -38,6 +41,7 @@ impl Protocol {
     /// Also the name in the settings.
     fn id(self) -> &'static str {
         match self {
+            Self::Sftp => "sftp",
             Self::Ftps => "ftps",
             Self::FtpsImplicit => "ftps-implicit",
             Self::Ftp => "ftp",
@@ -48,9 +52,34 @@ impl Protocol {
     /// The usual one.
     pub fn port(self) -> u16 {
         match self {
+            Self::Sftp => 22,
             Self::Ftps | Self::Ftp => 21,
             Self::FtpsImplicit => 990,
             Self::S3 => 443,
+        }
+    }
+}
+
+/// How SFTP knows the user.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Login {
+    #[default]
+    Password,
+    /// In a file, which may be protected by a password.
+    Key,
+    /// Kept by another program.
+    Agent,
+}
+
+impl Login {
+    pub const ALL: [Self; 3] = [Self::Password, Self::Key, Self::Agent];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Password => t("Password", "密碼"),
+            Self::Key => t("Key file", "金鑰檔"),
+            Self::Agent => t("ssh-agent or Pageant", "ssh-agent 或 Pageant"),
         }
     }
 }
@@ -66,7 +95,9 @@ pub struct Server {
     pub port: u16,
     /// Empty to log in to FTP as anybody. Of S3, the ID of the access key.
     pub user: String,
-    /// Of the certificate that the user has confirmed.
+    pub login: Login,
+    pub key_file: String,
+    /// Of the host key or certificate that the user has confirmed.
     pub fingerprint: String,
     pub region: String,
     pub bucket: String,
@@ -91,6 +122,8 @@ impl Default for Server {
             host: String::new(),
             port: 0,
             user: String::new(),
+            login: Login::default(),
+            key_file: String::new(),
             fingerprint: String::new(),
             region: String::new(),
             bucket: String::new(),
@@ -166,6 +199,11 @@ impl Server {
     /// is never given to another one after a change of the settings.
     pub fn password_id(&self) -> Option<String> {
         let (user, protocol) = (self.user.trim(), self.protocol);
+        match self.login {
+            Login::Key if protocol == Protocol::Sftp => return Some(format!("key:{}", self.key_file.trim())),
+            Login::Agent if protocol == Protocol::Sftp => return None,
+            _ => {}
+        }
         let place = if protocol == Protocol::S3 { self.host.trim().to_owned() } else { self.authority() };
         (!user.is_empty()).then(|| format!("{}://{user}@{place}", protocol.id()))
     }
@@ -207,6 +245,10 @@ impl Server {
             ensure!(!self.host.trim().is_empty(), t("the host is missing", "沒有填寫主機"));
         }
         match self.protocol {
+            Protocol::Sftp => {
+                ensure!(!self.user.trim().is_empty(), t("the user is missing", "沒有填寫使用者"));
+                Ok(Box::new(sftp::Sftp::connect(self, password)?))
+            }
             Protocol::Ftps | Protocol::FtpsImplicit | Protocol::Ftp => Ok(Box::new(ftp::Ftp::connect(self, password)?)),
             Protocol::S3 => {
                 ensure!(!self.user.trim().is_empty(), t("the ID of the access key is missing", "沒有填寫存取金鑰 ID"));
@@ -349,7 +391,11 @@ mod tests {
         ] {
             assert_ne!(server.password_id(), other.password_id());
         }
-        assert_eq!(Server { user: " ".into(), ..server }.password_id(), None);
+        assert_eq!(Server { user: " ".into(), ..server.clone() }.password_id(), None);
+        // The password of a key belongs to its file.
+        let key = Server { login: Login::Key, key_file: "/k".into(), ..server.clone() };
+        assert_eq!(key.password_id().unwrap(), "key:/k");
+        assert_eq!(Server { login: Login::Agent, ..server }.password_id(), None);
     }
 
     #[test]
@@ -359,10 +405,10 @@ mod tests {
             (server.host_and_port(), server.authority())
         };
         let of = |host: &str, port, authority: &str| ((host.to_owned(), port), authority.to_owned());
-        assert_eq!(parts(" files.example ", 0), of("files.example", 21, "files.example"));
+        assert_eq!(parts(" files.example ", 0), of("files.example", 22, "files.example"));
         assert_eq!(parts("ftp://files.example:2121/", 0), of("files.example", 2121, "files.example:2121"));
         assert_eq!(parts("files.example", 2121), of("files.example", 2121, "files.example:2121"));
-        assert_eq!(parts("2001:db8::1", 0), of("2001:db8::1", 21, "[2001:db8::1]"));
+        assert_eq!(parts("2001:db8::1", 0), of("2001:db8::1", 22, "[2001:db8::1]"));
         assert_eq!(parts("[2001:db8::1]:2121", 0), of("2001:db8::1", 2121, "[2001:db8::1]:2121"));
     }
 

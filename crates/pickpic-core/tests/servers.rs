@@ -1,7 +1,7 @@
 //! Uploads to real servers, which `tools/test-servers.sh` starts.
 
 use pickpic_core::naming::Context;
-use pickpic_core::server::{Problem, Protocol, Server};
+use pickpic_core::server::{Login, Problem, Protocol, Server};
 use pickpic_core::timezone::Zone;
 use pickpic_core::upload::Source;
 use std::path::Path;
@@ -68,7 +68,7 @@ fn s3_explains_what_is_wrong() {
 const PASSWORD: Option<&str> = Some("correct horse");
 const HOME: &str = "/home/tester";
 
-fn ftp(protocol: Protocol, port: u16) -> Server {
+fn own(protocol: Protocol, port: u16) -> Server {
     Server { protocol, host: "127.0.0.1".into(), port, user: "tester".into(), ..Server::default() }
 }
 
@@ -85,7 +85,7 @@ fn confirmed(server: Server) -> Server {
 fn ftp_takes_files_with_and_without_encryption() {
     let content = noise(20_000_000);
     let servers =
-        [confirmed(ftp(Protocol::Ftps, 2121)), confirmed(ftp(Protocol::FtpsImplicit, 2990)), ftp(Protocol::Ftp, 2122)];
+        [confirmed(own(Protocol::Ftps, 2121)), confirmed(own(Protocol::FtpsImplicit, 2990)), own(Protocol::Ftp, 2122)];
     for server in servers {
         let id = server.port;
         let server = Server { folder: format!("up {id}/deep"), subfolder: "%i".into(), ..server };
@@ -110,7 +110,7 @@ fn ftp_takes_files_with_and_without_encryption() {
 #[test]
 #[ignore = "needs a server"]
 fn ftp_explains_what_is_wrong() {
-    let server = confirmed(ftp(Protocol::Ftps, 2121));
+    let server = confirmed(own(Protocol::Ftps, 2121));
     assert_eq!(problem(send(&server, None, "a", b"")), Problem::Password { refused: false });
     assert_eq!(problem(send(&server, Some("wrong"), "a", b"")), Problem::Password { refused: true });
     let other = Server { fingerprint: "00:11".into(), ..server.clone() };
@@ -121,10 +121,70 @@ fn ftp_explains_what_is_wrong() {
     let nowhere = failure(Server { folder: "/etc/pickpic".into(), ..server.clone() });
     assert!(nowhere.starts_with("pickpic: 550 "), "{nowhere}");
     // One that insists on encryption, and one that does not offer any.
-    let open = failure(ftp(Protocol::Ftp, 2121));
+    let open = failure(own(Protocol::Ftp, 2121));
     assert!(open.starts_with("530 "), "{open}");
-    let closed = failure(ftp(Protocol::Ftps, 2122));
+    let closed = failure(own(Protocol::Ftps, 2122));
     assert!(closed.starts_with("the server does not encrypt connections: 530 "), "{closed}");
+}
+
+#[test]
+#[ignore = "needs a server"]
+fn sftp_takes_files_with_every_login() {
+    let content = noise(20_000_000);
+    let server = confirmed(own(Protocol::Sftp, 2222));
+    let server = Server { folder: "ssh/a b".into(), subfolder: "%i".into(), ..server };
+    let link = send(&server, PASSWORD, "圖 1.png", &content).unwrap();
+    assert_eq!(link, "sftp://127.0.0.1:2222/home/tester/ssh/a%20b/7/%E5%9C%96%201.png");
+    assert!(std::fs::read(format!("{HOME}/ssh/a b/7/圖 1.png")).unwrap() == content);
+    // Shorter than the one it replaces.
+    send(&server, PASSWORD, "圖 1.png", b"short").unwrap();
+    assert_eq!(std::fs::read(format!("{HOME}/ssh/a b/7/圖 1.png")).unwrap(), b"short");
+
+    let server = Server { folder: "/tmp/ssh".into(), subfolder: String::new(), ..server };
+    let open = Server { login: Login::Key, key_file: "/srv/key-open".into(), ..server.clone() };
+    assert_eq!(send(&open, None, "open", b"").unwrap(), "sftp://127.0.0.1:2222/tmp/ssh/open");
+    let locked = Server { login: Login::Key, key_file: "/srv/key-locked".into(), ..server.clone() };
+    send(&locked, Some("my phrase"), "locked", b"").unwrap();
+    send(&Server { login: Login::Agent, ..server.clone() }, None, "agent", b"").unwrap();
+    let asking = Server { folder: "/tmp/ssh".into(), ..confirmed(own(Protocol::Sftp, 2223)) };
+    send(&asking, PASSWORD, "asking", b"").unwrap();
+    let tested = server.test(PASSWORD, &context()).unwrap();
+    assert_eq!((tested.left, tested.unreachable), (None, None));
+    let mut names: Vec<_> = std::fs::read_dir("/tmp/ssh").unwrap().map(|e| e.unwrap().file_name()).collect();
+    names.sort();
+    assert_eq!(names, ["agent", "asking", "locked", "open"]);
+
+    assert!(send(&Server { folder: String::new(), ..server.clone() }, PASSWORD, "at home", b"").is_ok());
+    assert!(Path::new(HOME).join("at home").exists());
+}
+
+#[test]
+#[ignore = "needs a server"]
+fn sftp_explains_what_is_wrong() {
+    let server = confirmed(own(Protocol::Sftp, 2222));
+    let key = |file: &str| Server { login: Login::Key, key_file: file.into(), ..server.clone() };
+    let (missing, refused) = (Problem::Password { refused: false }, Problem::Password { refused: true });
+    assert_eq!(problem(send(&server, None, "a", b"")), missing);
+    assert_eq!(problem(send(&server, Some("wrong"), "a", b"")), refused);
+    assert_eq!(problem(send(&key("/srv/key-locked"), None, "a", b"")), missing);
+    assert_eq!(problem(send(&key("/srv/key-locked"), Some("wrong"), "a", b"")), refused);
+    let asking = confirmed(own(Protocol::Sftp, 2223));
+    assert_eq!(problem(send(&asking, Some("wrong"), "a", b"")), refused);
+    let other = Server { fingerprint: "SHA256:x".into(), ..server.clone() };
+    assert!(matches!(problem(send(&other, PASSWORD, "a", b"")), Problem::Identity { changed: true, .. }));
+
+    let failure = |server: Server| format!("{:#}", send(&server, PASSWORD, "a", b"").unwrap_err());
+    assert_eq!(failure(key("/srv/key-unknown")), "the server does not accept this key");
+    assert!(failure(key("/srv/none")).starts_with("/srv/none: "));
+    assert!(failure(key("/srv/cert.pem")).starts_with("/srv/cert.pem: "));
+    let forbidden = failure(Server { folder: "/etc".into(), ..server.clone() });
+    assert_eq!(forbidden, "/etc/a: Permission denied: Permission denied");
+    let nowhere = failure(Server { folder: "/etc/x/y".into(), ..server.clone() });
+    assert_eq!(nowhere, "/etc/x: Permission denied: Permission denied");
+    assert!(failure(own(Protocol::Sftp, 9)).starts_with("127.0.0.1:9: "));
+    // Something else that listens there.
+    let web = failure(own(Protocol::Sftp, 7070));
+    assert!(web.starts_with("127.0.0.1:7070: "), "{web}");
 }
 
 #[test]

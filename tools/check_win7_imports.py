@@ -47,6 +47,8 @@ KNOWN = {
     ("ntdll.dll", "NtWriteFile"),  # Windows 2000
     ("ntdll.dll", "NtOpenFile"),  # Windows 2000
     ("ntdll.dll", "NtCreateNamedPipeFile"),  # Windows 2000
+    ("ntdll.dll", "NtDeviceIoControlFile"),  # Windows 2000
+    ("ntdll.dll", "NtCancelIoFileEx"),  # Windows Vista, for CancelIoEx
     ("ntdll.dll", "NtCreateKeyedEvent"),  # Windows XP
     ("ntdll.dll", "NtReleaseKeyedEvent"),  # Windows XP
     ("ntdll.dll", "NtWaitForKeyedEvent"),  # Windows XP
@@ -58,7 +60,7 @@ KNOWN = {
 # For these the metadata gives the release that opened them to store apps
 # (8.1). Desktop programs have had them since Windows 2000.
 WINSOCK = {
-    "WSAGetLastError", "WSASocketW", "WSAStartup", "closesocket", "freeaddrinfo", "getaddrinfo", "getpeername",
+    "WSAGetLastError", "WSAIoctl", "WSASocketW", "WSAStartup", "bind", "closesocket", "freeaddrinfo", "getaddrinfo", "getpeername",
     "getsockopt", "ioctlsocket", "recv", "select", "send", "setsockopt", "shutdown",
 }
 

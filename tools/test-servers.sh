@@ -37,4 +37,17 @@ ftp_server 2121 "${strict[@]}"
 ftp_server 2990 "${strict[@]}" implicit_ssl=YES
 ftp_server 2122
 
+# Two for SSH: one that takes passwords and keys, and one that only asks questions,
+# as PAM makes it do on some systems.
+mkdir -p /run/sshd ~tester/.ssh
+ssh-keygen -q -t ed25519 -N '' -f /srv/key-open
+ssh-keygen -q -t rsa -b 2048 -N 'my phrase' -f /srv/key-locked
+ssh-keygen -q -t ecdsa -N '' -f /srv/key-unknown
+cat /srv/key-open.pub /srv/key-locked.pub > ~tester/.ssh/authorized_keys
+chown -R tester ~tester/.ssh
+/usr/sbin/sshd -p 2222 -o UsePAM=no -o PasswordAuthentication=yes
+/usr/sbin/sshd -p 2223 -o UsePAM=yes -o PasswordAuthentication=no -o ChallengeResponseAuthentication=yes
+eval "$(ssh-agent)" > /dev/null
+ssh-add -q /srv/key-unknown /srv/key-open
+
 cargo test --locked -p pickpic-core -p pickpic-platform "$@" -- --ignored
