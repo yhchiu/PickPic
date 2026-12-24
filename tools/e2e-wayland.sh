@@ -7,6 +7,7 @@
 # monitor and windows as MP4, and "none" does without PipeWire. In pickpic-gnome,
 # "gnome" uses the real dialog.
 set -u
+ulimit -c 0
 here=$(realpath "$(dirname "$0")")
 if [ -z "${PICKPIC_E2E_PART:-}" ]; then
     logs=$(mktemp -d)
@@ -406,6 +407,8 @@ if [ "$part" != gnome ]; then
 fi
 send quit
 check "the program ends" until_true sh -c "! kill -0 $app"
+wait "$app"
+check "it does not crash at the end" test $? = 0
 check "nothing went wrong" sh -c '! grep -E "(ERROR|WARN ) pickpic|panicked" "$0"' "$log"
 if [ "$failures" -gt 0 ]; then
     grep -vE 'registered hotkey|the stream' "$log" | tail -n 40 | sed 's/^/      /'

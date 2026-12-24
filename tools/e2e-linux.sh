@@ -1976,5 +1976,7 @@ check "history is recorded" test "$(wc -l < "$HOME/.local/share/pickpic/history.
 send quit
 gone() { ! kill -0 "$app" 2>/dev/null; }
 check "quits on request" until_true gone
+wait "$app"
+check "it does not crash at the end" test $? = 0
 check "settings are still valid" grep -q 'counter = ' "$settings"
 finish

@@ -1501,6 +1501,11 @@ impl ApplicationHandler<Command> for App {
         gui.on_event(&event);
     }
 
+    fn exiting(&mut self, _target: &ActiveEventLoop) {
+        // Their clipboards use the connection to the desktop, which is about to close.
+        self.windows.clear();
+    }
+
     fn about_to_wait(&mut self, target: &ActiveEventLoop) {
         let now = Instant::now();
         if let Some((due, action)) = self.pending {
