@@ -45,9 +45,10 @@ FTP、SFTP、S3 相容儲存。密碼不以明碼寫進設定檔。程式庫的�
 - Wine：SFTP、FTPS、S3 上傳，用 Pageant 的金鑰登入（以替身測試），以及重新啟動後用 DPAPI 取回密碼
 - S3 簽章與 Amazon 文件的範例相同，但沒有在 Amazon 本身測試
 
+上傳進度與取消見 [10](10-upload-progress-and-cancel.md)。
+
 ## 未做
 
-- 上傳進度與取消
 - S3：超過 5 GB 的檔案（分段上傳）、有期限的簽章網址、自行簽發的 HTTPS 憑證
 - SFTP：跳板主機、讀取 `~/.ssh/config` 與 `known_hosts`
 - 其他雲端服務（Google Drive、Dropbox 等），需要各自的 OAuth 註冊

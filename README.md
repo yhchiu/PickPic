@@ -25,7 +25,7 @@
 - **擷取後動作**：存檔、複製圖片或路徑、開啟編輯器、釘選在螢幕上、辨識文字、上傳、通知
 - **工作流程**：每個工作流程有自己的快速鍵，擷取後動作、圖片效果、存檔位置、檔名、格式、錄影與上傳目的地都能各自設定
 - **外部程式**：存檔後自動交給其他程式處理，例如壓縮或轉檔
-- **上傳**：[自己的伺服器](#上傳到自己的伺服器)（SFTP、FTP、S3 相容儲存）、Imgur，或匯入 ShareX 自訂上傳器（`.sxcu`）。完成後自動複製連結。預設不上傳，選定目的地後才會送出
+- **上傳**：[自己的伺服器](#上傳到自己的伺服器)（SFTP、FTP、S3 相容儲存）、Imgur，或匯入 ShareX 自訂上傳器（`.sxcu`）。[顯示進度，隨時可取消](#上傳進度與取消)，完成後自動複製連結。預設不上傳，選定目的地後才會送出
 - **小工具**：螢幕尺規、螢幕取色、掃描與產生 QR Code、檔案雜湊、定時自動擷取
 - **其他**：歷史紀錄、全域快速鍵、系統匣、檔名樣式（與 ShareX 相同的 `%y`、`%mo` 等代碼）
 - **圖片格式**：PNG、JPEG、WebP、BMP。JPEG 可設定品質、色彩細節（4:4:4／4:2:2／4:2:0）與漸進式；WebP 可選無損或有損並設定品質
@@ -38,24 +38,24 @@
 
 | 系統 | 完整版（約 35～39 MB） | lite 版（約 9～13 MB） |
 |---|---|---|
-| Windows | `pickpic-0.9.0-windows-x64.zip`、`…-x86.zip` | `pickpic-0.9.0-windows-x64-lite.zip`、`…-x86-lite.zip` |
-| Debian、Ubuntu | `pickpic_0.9.0_amd64.deb` 加上 `pickpic-ocr-models_0.9.0_all.deb` | 只裝 `pickpic_0.9.0_amd64.deb` |
-| 其他 Linux | `pickpic-0.9.0-linux-x86_64.tar.gz` | `pickpic-0.9.0-linux-x86_64-lite.tar.gz` |
+| Windows | `pickpic-0.10.0-windows-x64.zip`、`…-x86.zip` | `pickpic-0.10.0-windows-x64-lite.zip`、`…-x86-lite.zip` |
+| Debian、Ubuntu | `pickpic_0.10.0_amd64.deb` 加上 `pickpic-ocr-models_0.10.0_all.deb` | 只裝 `pickpic_0.10.0_amd64.deb` |
+| 其他 Linux | `pickpic-0.10.0-linux-x86_64.tar.gz` | `pickpic-0.10.0-linux-x86_64-lite.tar.gz` |
 
 **Windows**：解壓縮 zip 後執行 `pickpic.exe`。設定與圖片預設放在同一個資料夾；刪除其中名為 `portable` 的檔案，就會改放在使用者設定檔。
 
 **Debian、Ubuntu**
 
 ```sh
-sudo apt install ./pickpic_0.9.0_amd64.deb ./pickpic-ocr-models_0.9.0_all.deb
+sudo apt install ./pickpic_0.10.0_amd64.deb ./pickpic-ocr-models_0.10.0_all.deb
 ```
 
 從 0.6.0 升級時請兩個一起裝：0.6.0 的模型包在程式的套件裡，只升級程式就不能辨識文字了。從 0.6.1 以後的版本升級時只裝程式即可，模型沒有改變。
 
 **之後才想補裝模型**
 
-- Windows 與 tar.gz：解壓縮 `pickpic-0.9.0-models.zip`，把裡面的 `models` 資料夾放到程式旁邊。
-- Debian、Ubuntu：安裝 `pickpic-ocr-models_0.9.0_all.deb`。
+- Windows 與 tar.gz：解壓縮 `pickpic-0.10.0-models.zip`，把裡面的 `models` 資料夾放到程式旁邊。
+- Debian、Ubuntu：安裝 `pickpic-ocr-models_0.10.0_all.deb`。
 
 不必重新啟動 PickPic。不想要了，刪除 `models` 資料夾或移除套件即可。
 
@@ -148,6 +148,19 @@ sudo apt install ./pickpic_0.9.0_amd64.deb ./pickpic-ocr-models_0.9.0_all.deb
 - 上傳失敗或取消詢問時，本機的檔案不受影響，可從歷史紀錄再上傳一次。
 - **定時自動擷取**會在開始前先登入一次，該問的當場問完，進行中不再打擾。
 
+### 上傳進度與取消
+
+![上傳進度](docs/images/progress.png)
+
+上傳時，螢幕右下角會顯示每個檔案的進度、速度與剩餘時間，按「取消」就會停止。
+
+- 按「隱藏」後上傳照常進行，主視窗下方也看得到進度。
+- 擷取與錄影時，這個面板會暫時收起來，不會被拍進畫面。
+- **取消後不留下不完整的檔案**：FTP 與 SFTP 會把已傳的部分刪掉，其他服務只收完整的檔案。若伺服器沒有回應，無法確認是否刪除，通知會說明。
+- 取消不會復原伺服器上原本的同名檔案：FTP 與 SFTP 一開始上傳就會覆蓋它，S3 則是全部送出後才覆蓋。
+- 檔案已經全部送出時，自己的伺服器仍會刪除它；Imgur 等網站則可能來不及取消，這時連結會記在歷史紀錄，但不會複製。
+- 選「結束」會取消進行中的上傳。只關閉主視窗則會繼續傳完。
+
 ### 工作流程
 
 想讓不同的快速鍵做不同的事，請到「工作流程」頁新增。例如「文件截圖」用 `Ctrl+Shift+D` 選取區域，開啟編輯器，再以 JPEG 存到專案資料夾；平常的截圖完全不受影響。
@@ -226,8 +239,8 @@ pickpic --help
 ## 限制
 
 - **Wayland** 不讓程式讀取其他視窗，所以錄影、捲動截圖、作用中視窗與全域快速鍵只能在 X11 使用。請在桌面環境的設定裡，把快速鍵指定給 `pickpic region`、`pickpic workflow "名稱"` 等命令。
-- **上傳**時看不到進度，也不能中途取消。S3 的單一檔案上限是 5 GB。
-- **GNOME** 沒有系統匣，需安裝 AppIndicator 擴充功能；沒有系統匣時，關閉視窗就會結束程式。
+- **上傳**到 S3 的單一檔案上限是 5 GB。在 Wayland 下，進度只顯示在主視窗。
+- **GNOME** 沒有系統匣，需安裝 AppIndicator 擴充功能；沒有系統匣時，關閉視窗就會結束程式（正在上傳的話，傳完才結束）。
 - **辨識文字**在 32 位元版本，或不支援 AVX2 的處理器（多為 2013 年以前的機型）上，需要兩到三倍的時間。
 - 與 ShareX 的差距列在 [docs/plans](docs/plans/20261222_sharex-parity/spec.md)。
 
@@ -255,7 +268,7 @@ tools/package.sh                # 產生 dist/ 下的安裝檔
 | 上傳到真正的伺服器（OpenSSH、vsftpd、S3 閘道）與鑰匙圈 | `tools/test-servers.sh` |
 | Windows 測試（Wine 模擬 Windows 7） | `docker run --rm --init -v "$PWD:/work" pickpic-windows tools/smoke-windows.sh 執行檔` |
 | Windows 7 相容性 | `python3 tools/check_win7_imports.py 執行檔`（封裝時也會自動執行） |
-| `.deb` 在乾淨的 Debian 上安裝，有模型與沒有模型 | `tools/test-deb.sh dist/pickpic_0.9.0_amd64.deb dist/pickpic-ocr-models_0.9.0_all.deb debian:buster-slim`（後面再加舊版的 `.deb`，會一併測試升級） |
+| `.deb` 在乾淨的 Debian 上安裝，有模型與沒有模型 | `tools/test-deb.sh dist/pickpic_0.10.0_amd64.deb dist/pickpic-ocr-models_0.10.0_all.deb debian:buster-slim`（後面再加舊版的 `.deb`，會一併測試升級） |
 | zip 與 tar.gz，完整版、lite 版與補裝模型 | `tools/test-archives.sh` |
 
 程式分成三個套件：`pickpic-core`（與平台無關的邏輯）、`pickpic-platform`（作業系統介面）、`pickpic`（介面與程式本體）。另有 `pageant`，用來取代不能在 Windows 7 執行的同名程式庫。設計決策記錄在 [docs/adr](docs/adr)。
