@@ -10,12 +10,9 @@ import pathlib
 import subprocess
 import sys
 
-# Not libraries, and all under the Apache License 2.0.
+# Not a library. The models that read text are not in the program; package.sh puts
+# their licence beside them.
 DATA = """
-The models that read text, in the folder "models":
-PP-OCRv6 small, part of PaddleOCR: Apache-2.0  https://github.com/PaddlePaddle/PaddleOCR
-Copyright (c) PaddlePaddle Authors. All Rights Reserved.
-
 The table of traditional and simplified Chinese letters, shortened by PickPic:
 OpenCC: Apache-2.0  https://github.com/BYVoid/OpenCC
 Copyright (c) BYVoid and the OpenCC contributors.

@@ -15,8 +15,12 @@ long.
 
 ## Consequences
 
-- The packages grow by about 26 MB. The models lie beside the program rather than
+- The models take about 26 MB in a package. They lie beside the program rather than
   inside, so it stays small, starts as fast as before, and works without them.
+- Since 0.6.1 every archive also exists as "lite", without the models, and the
+  Debian package has a second one, pickpic-ocr-models. The program is the same file
+  in all of them. It says how to get the models when they are missing, but does not
+  download them: that would be the only time it goes online unasked.
 - The repository does not contain the models. `tools/fetch-models.sh` gets them and
   checks that they are the expected ones.
 - Large pictures are searched in parts, since the memory needed grows with the
