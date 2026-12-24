@@ -8,6 +8,7 @@ use egui::epaint::text::{FontData, FontDefinitions};
 use egui::epaint::ClippedPrimitive;
 use egui::{Color32, CornerRadius, FontFamily, Stroke, ViewportId};
 use pickpic_core::config::Theme;
+use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle};
 use std::num::NonZeroU32;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
@@ -36,6 +37,19 @@ pub struct Cx<'a> {
 
 type Surface = softbuffer::Surface<Rc<Window>, Rc<Window>>;
 
+/// Keeps egui from connecting each window to the clipboard of Wayland by itself. If such
+/// a connection ends while the desktop announces something new in the clipboard, which
+/// it does whenever another window comes to the front, libwayland loses count of the
+/// objects and the whole program ends. Without it, egui uses the clipboard the same way
+/// as the rest of this program.
+struct NoDisplay;
+
+impl HasDisplayHandle for NoDisplay {
+    fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+        Err(HandleError::NotSupported)
+    }
+}
+
 pub struct Gui {
     pub window: Rc<Window>,
     pub view: Box<dyn View>,
@@ -59,7 +73,7 @@ impl Gui {
         let state = egui_winit::State::new(
             ctx.clone(),
             ViewportId::ROOT,
-            &*window,
+            &NoDisplay,
             Some(window.scale_factor() as f32),
             None,
             Some(8192),
