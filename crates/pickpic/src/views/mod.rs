@@ -18,6 +18,9 @@ use pickpic_core::i18n::t;
 /// Texture coordinates of a whole image.
 pub const FULL: Rect = Rect { min: Pos2::ZERO, max: pos2(1.0, 1.0) };
 
+/// What can be opened, for file dialogs.
+const PICTURE_FILES: [&str; 6] = ["png", "jpg", "jpeg", "webp", "bmp", "gif"];
+
 /// The largest rectangle with the aspect of `size` that fits into `area`,
 /// centred, never enlarged beyond `size`.
 pub fn fit(size: egui::Vec2, area: Rect) -> Rect {

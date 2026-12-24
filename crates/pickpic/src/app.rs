@@ -20,6 +20,7 @@ use pickpic_core::history::{Entry, History};
 use pickpic_core::i18n::{self, t};
 use pickpic_core::ocr::Progress;
 use pickpic_core::output::{self, Format};
+use pickpic_core::stamps::{self, Stamp};
 use pickpic_core::upload::{self, Uploader};
 use pickpic_core::{naming, Rect, RgbaImage};
 use pickpic_platform::{Desktop, Screen, Session};
@@ -66,6 +67,9 @@ pub enum Command {
     Open(PathBuf),
     /// Into the picture in this editor.
     Insert(WindowId, PathBuf),
+    /// Pictures to keep as stamps, for this editor.
+    AddStamps(WindowId, Vec<PathBuf>),
+    RemoveStamp(PathBuf),
     CopyFile(PathBuf),
     ReadFile(PathBuf),
     /// The window to show it in, if any, and whether to copy it.
@@ -116,6 +120,7 @@ pub struct Shared {
     pub paths: Paths,
     pub history: History,
     pub uploaders: Vec<(PathBuf, Uploader)>,
+    pub stamps: Stamps,
     pub hotkey_errors: BTreeMap<Trigger, String>,
     pub clipboard: Clipboard,
     pub proxy: Proxy,
@@ -123,7 +128,27 @@ pub struct Shared {
     pub tray: bool,
 }
 
+/// The user's own stamps, read when they are first needed.
+#[derive(Default)]
+pub struct Stamps {
+    loaded: Option<Vec<Stamp>>,
+    /// Tells apart what was loaded at different times.
+    pub version: u32,
+}
+
+impl Stamps {
+    fn forget(&mut self) {
+        self.loaded = None;
+        self.version += 1;
+    }
+}
+
 impl Shared {
+    pub fn load_stamps(&mut self) -> &[Stamp] {
+        let dir = self.paths.stamps_dir();
+        self.stamps.loaded.get_or_insert_with(|| stamps::list(&dir))
+    }
+
     pub fn send(&self, command: Command) {
         // Fails only while the application is shutting down.
         let _ = self.proxy.send_event(command);
@@ -186,6 +211,7 @@ impl App {
         let shared = Shared {
             history: History::load(&paths.history_file()),
             uploaders: upload::list(&paths.uploaders_dir()),
+            stamps: Stamps::default(),
             hotkey_errors: BTreeMap::new(),
             clipboard: Clipboard::start(),
             session: pickpic_platform::session(),
@@ -949,6 +975,32 @@ impl App {
         }
     }
 
+    fn add_stamps(&mut self, target: &ActiveEventLoop, window: WindowId, files: &[PathBuf]) {
+        let dir = self.shared.paths.stamps_dir();
+        let mut added = None;
+        for file in files {
+            match stamps::import(file, &dir) {
+                Ok(path) => added = Some(path),
+                Err(e) => self.fail(target, format!("{e:#}")),
+            }
+        }
+        self.shared.stamps.forget();
+        let stamp = self.shared.load_stamps().iter().find(|stamp| Some(&stamp.path) == added.as_ref()).cloned();
+        let Some(gui) = self.windows.get_mut(&window) else { return };
+        if let (Some(editor), Some(stamp)) = (gui.view.as_any().downcast_mut::<Editor>(), stamp) {
+            editor.stamp_with(stamp);
+            gui.window.request_redraw();
+        }
+    }
+
+    fn remove_stamp(&mut self, target: &ActiveEventLoop, path: &Path) {
+        if let Err(e) = std::fs::remove_file(path) {
+            self.fail(target, format!("cannot remove {}: {e}", path.display()));
+        }
+        self.shared.stamps.forget();
+        self.windows.values().for_each(|gui| gui.window.request_redraw());
+    }
+
     fn save_as(&self, image: Arc<RgbaImage>, meta: Meta, effects: String) {
         let settings = self.shared.settings.with(meta.workflow.as_deref());
         let proxy = self.shared.proxy.clone();
@@ -1136,6 +1188,8 @@ impl App {
             Command::Edit(image, meta) => self.edit(target, Document::new((*image).clone()), meta),
             Command::Open(path) => self.open_file(target, &path),
             Command::Insert(window, path) => self.insert(target, window, &path),
+            Command::AddStamps(window, files) => self.add_stamps(target, window, &files),
+            Command::RemoveStamp(path) => self.remove_stamp(target, &path),
             Command::CopyFile(path) => match read_image(&path) {
                 Ok(image) => {
                     let tasks = AfterCapture { copy_image: true, notify: true, ..AfterCapture::NOTHING };

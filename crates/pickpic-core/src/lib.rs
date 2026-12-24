@@ -18,6 +18,7 @@ pub mod program;
 pub mod qr;
 pub mod record;
 pub mod sound;
+pub mod stamps;
 pub mod stitch;
 pub mod text;
 pub mod timezone;

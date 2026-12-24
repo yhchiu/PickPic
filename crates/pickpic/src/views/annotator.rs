@@ -1,13 +1,16 @@
 //! Drawing annotations with the mouse, wherever the picture is shown.
 
-use super::FULL;
-use crate::gui::{Cx, ACCENT, ON_ACCENT};
+use super::{FULL, PICTURE_FILES};
+use crate::app::Command;
+use crate::gui::{Cx, ACCENT, DANGER, ON_ACCENT};
 use egui::{pos2, vec2, Color32, CursorIcon, Key, Modifiers, PointerButton, Pos2, Sense, Stroke, StrokeKind};
 use pickpic_core::annotate::{pt, Document, Item, Kind, Pt, Style};
 use pickpic_core::figures::{self, Shape, Stamp};
 use pickpic_core::i18n::t;
 use pickpic_core::numbering::Numbering;
+use pickpic_core::stamps::Stamp as OwnStamp;
 use pickpic_core::{Rect, RgbaImage};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,11 +50,22 @@ impl Tool {
     }
 }
 
+/// What the pictures of the galleries were drawn for: their size, the colours of
+/// shapes and stamps, and which stamps of the user's own there are and is in use.
+type Drawn = (u32, [u8; 3], [u8; 3], u32, Option<PathBuf>);
+
 #[derive(Clone, Copy)]
 enum Drag {
-    Draw(usize),
-    Move { index: usize, last: Pt },
-    Handle { index: usize, handle: usize },
+    /// The item, and where it began.
+    Draw(usize, Pt),
+    Move {
+        index: usize,
+        last: Pt,
+    },
+    Handle {
+        index: usize,
+        handle: usize,
+    },
 }
 
 /// How far beside an item a click still counts, in points.
@@ -59,6 +73,9 @@ const TOLERANCE: f32 = 6.0;
 /// First of the pictures in the galleries.
 const SHAPES: u64 = 100;
 const STAMPS: u64 = 400;
+/// The user's own, with the one in use before them.
+const OWN: u64 = 1000;
+const OWN_IN_USE: u64 = OWN - 1;
 const CELL: f32 = 40.0;
 const PALETTE: [[u8; 3]; 8] = [
     [230, 40, 40],
@@ -79,12 +96,17 @@ pub struct Annotator {
     shape: Kind,
     stamp: Kind,
     label: &'static str,
+    /// The picture that [`Kind::Image`] stands for as a stamp.
+    own: Option<OwnStamp>,
+    /// Whether a click in the gallery removes the user's own stamps.
+    removing: bool,
     selected: Option<usize>,
     /// Text item being typed.
     typing: Option<usize>,
     drag: Option<Drag>,
     revision: u64,
-    /// Whether to offer the tools that change the picture as a whole.
+    /// Whether to offer the tools that change the picture as a whole, and what
+    /// needs a file dialog, which the selector would cover.
     reshaping: bool,
 }
 
@@ -97,6 +119,8 @@ impl Annotator {
             shape: Kind::Shape(Shape::default()),
             stamp: Kind::Stamp(Stamp::default()),
             label: figures::labels()[0],
+            own: None,
+            removing: false,
             selected: None,
             typing: None,
             drag: None,
@@ -184,12 +208,18 @@ impl Annotator {
         self.tool = tool;
         match tool {
             Tool::Draw(kind @ Kind::Shape(_)) => self.shape = kind,
-            Tool::Draw(kind @ (Kind::Stamp(_) | Kind::Label)) => self.stamp = kind,
+            Tool::Draw(kind @ (Kind::Stamp(_) | Kind::Label | Kind::Image)) => self.stamp = kind,
             _ => {}
         }
         if tool != Tool::Select {
             self.selected = None;
         }
+    }
+
+    /// Takes up one of the user's own stamps.
+    pub fn stamp_with(&mut self, stamp: OwnStamp) {
+        self.own = Some(stamp);
+        self.choose(Tool::Draw(Kind::Image));
     }
 
     /// For changes to the picture as a whole.
@@ -306,8 +336,13 @@ impl Annotator {
         for (tool, key, name) in self.tools() {
             let (rect, response, color) = icon_button(ui, self.tool == tool, true);
             let shape = matches!(tool, Tool::Draw(Kind::Shape(_)));
-            let stamp = matches!(tool, Tool::Draw(Kind::Stamp(_) | Kind::Label));
-            draw_tool(ui.painter(), rect, tool, color);
+            let stamp = matches!(tool, Tool::Draw(Kind::Stamp(_) | Kind::Label | Kind::Image));
+            if tool == Tool::Draw(Kind::Image) {
+                let id = egui::TextureId::User(OWN_IN_USE);
+                ui.painter().image(id, rect.expand(3.0), FULL, Color32::WHITE);
+            } else {
+                draw_tool(ui.painter(), rect, tool, color);
+            }
             if shape || stamp {
                 // A corner mark shows that there is more to choose from.
                 let corner = rect.right_bottom() + vec2(4.0, 4.0);
@@ -319,8 +354,11 @@ impl Annotator {
                 self.choose(tool);
             }
             if shape || stamp {
-                let popup = egui::Popup::menu(&response);
-                popup.show(|ui| if shape { self.shape_gallery(ui) } else { self.stamp_gallery(ui) });
+                // Removing stamps takes several clicks; the others close it themselves.
+                let stay = egui::PopupCloseBehavior::CloseOnClickOutside;
+                let popup = egui::Popup::menu(&response).close_behavior(stay);
+                let open = popup.show(|ui| if shape { self.shape_gallery(ui) } else { self.stamp_gallery(ui, cx) });
+                self.removing &= !stamp || open.is_some();
             }
         }
     }
@@ -342,10 +380,12 @@ impl Annotator {
     fn draw_gallery(&mut self, ui: &egui::Ui, cx: &mut Cx) {
         let text = ui.visuals().text_color();
         let size = ((CELL - 12.0) * ui.ctx().pixels_per_point()).round() as u32;
-        let wanted = (size, [text.r(), text.g(), text.b()], self.style.color);
+        let in_use = self.own.as_ref().map(|own| own.path.clone());
+        let version = cx.shared.stamps.version;
+        let wanted: Drawn = (size, [text.r(), text.g(), text.b()], self.style.color, version, in_use);
         // Every window has pictures of its own.
         let id = egui::Id::unique("gallery");
-        if ui.data(|d| d.get_temp(id)) == Some(wanted) {
+        if ui.data(|d| d.get_temp::<Drawn>(id)).as_ref() == Some(&wanted) {
             return;
         }
         for (i, shape) in Shape::all().enumerate() {
@@ -354,32 +394,19 @@ impl Annotator {
         for (i, stamp) in Stamp::all().enumerate() {
             cx.pictures.set(STAMPS + i as u64, Arc::new(Item::preview(Kind::Stamp(stamp), size, wanted.2)));
         }
+        for (i, own) in cx.shared.load_stamps().iter().enumerate() {
+            cx.pictures.set(OWN + i as u64, Arc::new(own.preview(size)));
+        }
+        if let Some(own) = &self.own {
+            cx.pictures.set(OWN_IN_USE, Arc::new(own.preview(size)));
+        }
         ui.data_mut(|d| d.insert_temp(id, wanted));
     }
 
     /// A grid of pictures; returns the kind that was clicked.
     fn grid(&self, ui: &mut egui::Ui, first: u64, entries: Vec<(Kind, &str)>) -> Option<Kind> {
-        let mut chosen = None;
-        egui::Grid::new(first).spacing(vec2(2.0, 2.0)).show(ui, |ui| {
-            for (i, (kind, name)) in entries.into_iter().enumerate() {
-                if i > 0 && i % 8 == 0 {
-                    ui.end_row();
-                }
-                let (rect, response) = ui.allocate_exact_size(vec2(CELL, CELL), Sense::click());
-                if self.tool == Tool::Draw(kind) {
-                    ui.painter().rect_stroke(rect, 6.0, Stroke::new(1.5, ACCENT), StrokeKind::Inside);
-                }
-                if response.hovered() {
-                    ui.painter().rect_filled(rect, 6.0, ui.visuals().widgets.hovered.weak_bg_fill);
-                }
-                let id = egui::TextureId::User(first + i as u64);
-                ui.painter().image(id, rect.shrink(6.0), FULL, Color32::WHITE);
-                if response.on_hover_text(name).clicked() {
-                    chosen = Some(kind);
-                }
-            }
-        });
-        chosen
+        let names = entries.iter().map(|(kind, name)| (self.tool == Tool::Draw(*kind), *name));
+        grid(ui, first, names, ACCENT).map(|i| entries[i].0)
     }
 
     fn shape_gallery(&mut self, ui: &mut egui::Ui) {
@@ -391,7 +418,7 @@ impl Annotator {
         ui.weak(t("Double-click a shape to write in it", "雙擊畫好的圖形可在裡面輸入文字"));
     }
 
-    fn stamp_gallery(&mut self, ui: &mut egui::Ui) {
+    fn stamp_gallery(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let entries = Stamp::all().map(|stamp| (Kind::Stamp(stamp), stamp.name())).collect();
         if let Some(kind) = self.grid(ui, STAMPS, entries) {
             self.choose(Tool::Draw(kind));
@@ -410,6 +437,52 @@ impl Annotator {
             }
         });
         ui.weak(t("Double-click a text stamp to change its words", "雙擊蓋好的文字章可修改文字"));
+        self.own_gallery(ui, cx);
+    }
+
+    fn own_gallery(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
+        let any = !cx.shared.load_stamps().is_empty();
+        if !any && !self.reshaping {
+            return;
+        }
+        ui.separator();
+        let in_use = self.own.as_ref().filter(|_| self.tool == Tool::Draw(Kind::Image)).map(|own| &own.path);
+        let framed = |own: &OwnStamp| self.removing || Some(&own.path) == in_use;
+        let accent = if self.removing { DANGER } else { ACCENT };
+        let mut clicked = None;
+        if any {
+            let stamps = cx.shared.load_stamps();
+            let entries = stamps.iter().map(|own| (framed(own), own.name.as_str()));
+            clicked = grid(ui, OWN, entries, accent).map(|i| stamps[i].clone());
+        }
+        match clicked {
+            Some(own) if self.removing => {
+                if self.own.take_if(|in_use| in_use.path == own.path).is_some() {
+                    self.choose(Tool::Draw(Kind::Stamp(Stamp::default())));
+                }
+                cx.shared.send(Command::RemoveStamp(own.path));
+            }
+            Some(own) => {
+                self.stamp_with(own);
+                ui.close();
+            }
+            None => {}
+        }
+        if !self.reshaping {
+            return;
+        }
+        ui.horizontal(|ui| {
+            if ui.button(t("Add pictures of your own…", "加入自己的圖片…")).clicked() {
+                choose_stamps(cx);
+                ui.close();
+            }
+            if any {
+                ui.toggle_value(&mut self.removing, t("Remove", "移除"));
+            }
+        });
+        if self.removing {
+            ui.colored_label(DANGER, t("Click one to remove it", "點選要移除的圖章"));
+        }
     }
 
     /// Controls for the selected item or else the tool.
@@ -422,8 +495,9 @@ impl Annotator {
                 return;
             }
         };
-        // Show what the controls will change.
-        if let Some(item) = self.selected.and_then(|i| self.doc.items().get(i)) {
+        // Show what the controls will change. Pictures have no style.
+        let selected = self.selected.and_then(|i| self.doc.items().get(i));
+        if let Some(item) = selected.filter(|item| item.kind != Kind::Image) {
             self.style = item.style.clone();
         }
         match kind {
@@ -453,10 +527,7 @@ impl Annotator {
                 }
                 return;
             }
-            Kind::Image => {
-                ui.label(t("Drag a corner to change its size.", "拖曳角落可調整大小。"));
-                return;
-            }
+            Kind::Image => return self.picture_size(ui),
             _ => {}
         }
         if !matches!(kind, Kind::Stamp(stamp) if !stamp.has_ink()) {
@@ -495,6 +566,29 @@ impl Annotator {
             if ui.add(egui::Slider::new(&mut size, 8.0..=160.0).step_by(1.0)).changed() {
                 self.restyle(|s| s.font_size = size);
             }
+        }
+    }
+
+    /// For the selected picture or else the next one that is stamped.
+    fn picture_size(&mut self, ui: &mut egui::Ui) {
+        let selected = self.selected.filter(|i| self.doc.items().get(*i).is_some());
+        let before = selected.map_or(self.style.stamp_size, |i| self.doc.items()[i].longer_side());
+        let mut size = before.round();
+        ui.label(t("Size", "大小"));
+        // Never outside the range, which would change it.
+        let range = 16.0_f32.min(size)..=1000.0_f32.max(size);
+        if ui.add(egui::Slider::new(&mut size, range).logarithmic(true).step_by(1.0)).changed() {
+            if let Some(index) = selected {
+                self.doc.checkpoint();
+                self.doc.item_mut(index).expect("it was there").set_longer_side(size);
+                self.revision += 1;
+            }
+            if self.tool == Tool::Draw(Kind::Image) {
+                self.style.stamp_size = size;
+            }
+        }
+        if selected.is_some() {
+            ui.label(t("Dragging a corner works as well.", "也可以拖曳角落調整。"));
         }
     }
 
@@ -576,7 +670,7 @@ impl Annotator {
             self.continue_drag(ui, here, to_image, tolerance);
         }
         if response.drag_stopped() {
-            if let Some(Drag::Draw(index)) = self.drag.take() {
+            if let Some(Drag::Draw(index, _)) = self.drag.take() {
                 if self.doc.items().get(index).is_some_and(Item::is_degenerate) {
                     self.doc.abandon();
                 } else {
@@ -613,10 +707,15 @@ impl Annotator {
                     Drag::Move { index, last: origin }
                 }),
                 Tool::Draw(kind) if !kind.is_placed() => {
-                    let points = if let Kind::Stamp(_) = kind { vec![origin] } else { vec![origin, here] };
-                    let index = self.doc.add(Item::new(kind, points, self.style.clone()));
+                    let index = match (kind, &self.own) {
+                        (Kind::Image, Some(own)) => {
+                            self.doc.add(Item::stamped(own.picture.clone(), origin, self.style.stamp_size))
+                        }
+                        (Kind::Stamp(_), _) => self.doc.add(Item::new(kind, vec![origin], self.style.clone())),
+                        _ => self.doc.add(Item::new(kind, vec![origin, here], self.style.clone())),
+                    };
                     self.selected = None;
-                    Some(Drag::Draw(index))
+                    Some(Drag::Draw(index, origin))
                 }
                 _ => None,
             }
@@ -626,10 +725,10 @@ impl Annotator {
 
     fn continue_drag(&mut self, ui: &egui::Ui, here: Pt, to_image: &dyn Fn(Pos2) -> Pt, tolerance: f32) {
         let Some(drag) = &mut self.drag else { return };
-        let (Drag::Draw(index) | Drag::Move { index, .. } | Drag::Handle { index, .. }) = *drag;
+        let (Drag::Draw(index, _) | Drag::Move { index, .. } | Drag::Handle { index, .. }) = *drag;
         let Some(item) = self.doc.item_mut(index) else { return };
         match drag {
-            Drag::Draw(_) if item.kind == Kind::Pen => {
+            Drag::Draw(..) if item.kind == Kind::Pen => {
                 // Every movement counts, or strokes turn angular when frames
                 // are slow.
                 ui.input(|i| {
@@ -642,14 +741,20 @@ impl Annotator {
                     }
                 });
             }
-            Drag::Draw(_) if matches!(item.kind, Kind::Stamp(_)) => {
+            Drag::Draw(..) if matches!(item.kind, Kind::Stamp(_)) => {
                 // A slight movement while clicking is not a size.
                 let from = item.points[0];
                 if (here.x - from.x).hypot(here.y - from.y) > tolerance * 2.0 {
                     item.drag_handle(0, here);
                 }
             }
-            Drag::Draw(_) => {
+            Drag::Draw(_, from) if item.kind == Kind::Image => {
+                let away = (here.x - from.x).abs().max((here.y - from.y).abs());
+                if away > tolerance * 2.0 {
+                    item.set_longer_side(away * 2.0);
+                }
+            }
+            Drag::Draw(..) => {
                 let square = ui.input(|i| i.modifiers.shift);
                 item.points[1] = if square { constrain(item.kind, item.points[0], here) } else { here };
             }
@@ -665,12 +770,25 @@ impl Annotator {
     fn click(&mut self, here: Pt, tolerance: f32) {
         let was_typing = self.typing.is_some();
         self.finish_typing();
-        let is_stamp = |kind| matches!(kind, Kind::Stamp(_) | Kind::Label);
+        let own = self.own.as_ref().map(|own| &own.picture);
+        let is_stamp = |item: &Item| match item.kind {
+            // Other pictures are there to be stamped on.
+            Kind::Image => own.zip(item.picture.as_ref()).is_some_and(|(own, picture)| Arc::ptr_eq(own, picture)),
+            kind => matches!(kind, Kind::Stamp(_) | Kind::Label),
+        };
         let hit = self.doc.hit(here, tolerance);
         match self.tool {
             // Clicking a stamp again selects it instead of covering it.
-            Tool::Draw(kind) if is_stamp(kind) && hit.is_some_and(|i| is_stamp(self.doc.items()[i].kind)) => {
+            Tool::Draw(Kind::Stamp(_) | Kind::Label | Kind::Image)
+                if hit.is_some_and(|i| is_stamp(&self.doc.items()[i])) =>
+            {
                 self.selected = hit;
+            }
+            Tool::Draw(Kind::Image) => {
+                if let Some(picture) = own.cloned() {
+                    self.selected = Some(self.doc.add(Item::stamped(picture, here, self.style.stamp_size)));
+                    self.revision += 1;
+                }
             }
             Tool::Draw(kind) if !was_typing && (kind.is_placed() || matches!(kind, Kind::Stamp(_))) => {
                 let mut item = Item::new(kind, vec![here], self.style.clone());
@@ -736,6 +854,48 @@ impl Annotator {
             self.revision += 1;
         }
     }
+}
+
+/// Pictures from `first` on, eight in a row; some have a frame. Returns which one
+/// was clicked.
+fn grid<'a>(
+    ui: &mut egui::Ui,
+    first: u64,
+    entries: impl Iterator<Item = (bool, &'a str)>,
+    accent: Color32,
+) -> Option<usize> {
+    let mut chosen = None;
+    egui::Grid::new(first).spacing(vec2(2.0, 2.0)).show(ui, |ui| {
+        for (i, (framed, name)) in entries.enumerate() {
+            if i > 0 && i % 8 == 0 {
+                ui.end_row();
+            }
+            let (rect, response) = ui.allocate_exact_size(vec2(CELL, CELL), Sense::click());
+            if framed {
+                ui.painter().rect_stroke(rect, 6.0, Stroke::new(1.5, accent), StrokeKind::Inside);
+            }
+            if response.hovered() {
+                ui.painter().rect_filled(rect, 6.0, ui.visuals().widgets.hovered.weak_bg_fill);
+            }
+            let id = egui::TextureId::User(first + i as u64);
+            ui.painter().image(id, rect.shrink(6.0), FULL, Color32::WHITE);
+            if response.on_hover_text(name).clicked() {
+                chosen = Some(i);
+            }
+        }
+    });
+    chosen
+}
+
+/// Asks for pictures to keep as stamps, without waiting for the answer.
+fn choose_stamps(cx: &Cx) {
+    let (proxy, window) = (cx.shared.proxy.clone(), cx.window.id());
+    std::thread::spawn(move || {
+        let dialog = rfd::FileDialog::new().add_filter(t("Pictures", "圖片"), &PICTURE_FILES);
+        if let Some(files) = dialog.pick_files() {
+            let _ = proxy.send_event(Command::AddStamps(window, files));
+        }
+    });
 }
 
 /// With Shift: squares and circles, or lines in steps of 45 degrees.

@@ -171,6 +171,28 @@ impl Item {
         Self { picture: Some(Arc::new(picture)), ..Self::new(Kind::Image, points, Style::default()) }
     }
 
+    /// A picture to stamp with, premultiplied and `size` pixels at its longer side.
+    pub fn stamped(picture: Arc<RgbaImage>, center: Pt, size: f32) -> Self {
+        let item = Self::new(Kind::Image, vec![center, center], Style::default());
+        let mut item = Self { picture: Some(picture), ..item };
+        item.set_longer_side(size);
+        item
+    }
+
+    pub fn longer_side(&self) -> f32 {
+        let b = Bounds::of(&self.points);
+        (b.max.x - b.min.x).max(b.max.y - b.min.y)
+    }
+
+    /// Changes the size of a picture, which keeps its middle and proportions.
+    pub fn set_longer_side(&mut self, size: f32) {
+        let (Some(picture), [a, b]) = (&self.picture, &self.points[..]) else { return };
+        let (w, h) = (picture.width().max(1) as f32, picture.height().max(1) as f32);
+        let center = pt((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+        let half = size.max(1.0) / w.max(h) / 2.0;
+        self.points = vec![pt(center.x - w * half, center.y - h * half), pt(center.x + w * half, center.y + h * half)];
+    }
+
     /// Outline of closed shapes. Drawing one from right to left or upwards
     /// mirrors it, so that arrows and balloons point where they should.
     fn outline(&self) -> Option<Path> {
@@ -866,6 +888,20 @@ mod tests {
         let out = doc.render();
         assert_eq!(out.get_pixel(20, 40), &Rgba([230, 40, 40, 255]));
         assert_eq!(out.get_pixel(45, 40), &Rgba([255, 221, 51, 255]));
+    }
+
+    #[test]
+    fn own_stamps_keep_their_middle_and_proportions() {
+        let picture = Arc::new(RgbaImage::from_pixel(80, 40, Rgba([0, 0, 200, 255])));
+        let mut item = Item::stamped(picture.clone(), pt(50.0, 40.0), 40.0);
+        assert_eq!((item.bounds().min, item.bounds().max), (pt(30.0, 30.0), pt(70.0, 50.0)));
+        item.set_longer_side(60.0);
+        assert_eq!((item.bounds().min, item.longer_side()), (pt(20.0, 25.0), 60.0));
+        let mut doc = doc();
+        doc.add(item);
+        let out = doc.render();
+        assert_eq!(out.pixels().filter(|p| **p != WHITE).count(), 60 * 30);
+        assert_eq!(doc.items()[0].picture.as_ref().map(Arc::as_ptr), Some(Arc::as_ptr(&picture)));
     }
 
     #[test]

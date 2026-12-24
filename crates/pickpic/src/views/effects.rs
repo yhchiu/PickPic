@@ -1,6 +1,6 @@
 //! The page that defines sets of image effects, with a preview of each.
 
-use super::{card, fit, heading, name_field, remove_button, FULL};
+use super::{card, fit, heading, name_field, remove_button, FULL, PICTURE_FILES};
 use crate::app::{Command, Proxy};
 use crate::gui::{Cx, ACCENT, DANGER};
 use egui::{vec2, Color32, RichText, Sense, Slider, Stroke, StrokeKind};
@@ -265,7 +265,7 @@ fn places(ui: &mut egui::Ui, chosen: &mut Place) {
 fn browse(proxy: Proxy, preset: String, index: usize) {
     std::thread::spawn(move || {
         let filter = t("Pictures", "圖片");
-        let dialog = rfd::FileDialog::new().add_filter(filter, &["png", "jpg", "jpeg", "webp", "bmp", "gif"]);
+        let dialog = rfd::FileDialog::new().add_filter(filter, &PICTURE_FILES);
         let Some(file) = dialog.pick_file() else { return };
         let change = move |s: &mut Settings| {
             let preset = s.effects.iter_mut().find(|p| p.name == preset);

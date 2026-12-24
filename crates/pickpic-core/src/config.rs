@@ -583,6 +583,11 @@ impl Paths {
         self.config.join("uploaders")
     }
 
+    /// Pictures of the user's own to stamp with.
+    pub fn stamps_dir(&self) -> PathBuf {
+        self.config.join("stamps")
+    }
+
     pub fn history_file(&self) -> PathBuf {
         self.data.join("history.jsonl")
     }

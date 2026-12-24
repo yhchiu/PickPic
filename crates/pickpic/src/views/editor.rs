@@ -1,7 +1,7 @@
 //! The annotation editor.
 
 use super::annotator::{draw_tool, icon_button, Annotator, Tool};
-use super::{options, FULL};
+use super::{options, FULL, PICTURE_FILES};
 use crate::app::Command;
 use crate::gui::{Cx, View, ACCENT, DANGER, ON_ACCENT};
 use crate::tasks::Meta;
@@ -10,6 +10,7 @@ use pickpic_core::annotate::{pt, Document, Kind, Pt};
 use pickpic_core::config::AfterCapture;
 use pickpic_core::i18n::t;
 use pickpic_core::preset::Preset;
+use pickpic_core::stamps::Stamp;
 use pickpic_core::{Rect, RgbaImage};
 use std::sync::Arc;
 
@@ -68,6 +69,10 @@ impl Editor {
     pub fn insert(&mut self, picture: RgbaImage) {
         let (w, h) = self.notes.size();
         self.notes.insert(picture, self.middle, Rect::new(0, 0, w, h));
+    }
+
+    pub fn stamp_with(&mut self, stamp: Stamp) {
+        self.notes.stamp_with(stamp);
     }
 
     /// Runs the given tasks on the edited image.
@@ -310,7 +315,7 @@ fn choose_picture(cx: &Cx) {
     let (proxy, window) = (cx.shared.proxy.clone(), cx.window.id());
     std::thread::spawn(move || {
         let name = t("Pictures", "圖片");
-        let dialog = rfd::FileDialog::new().add_filter(name, &["png", "jpg", "jpeg", "webp", "bmp", "gif"]);
+        let dialog = rfd::FileDialog::new().add_filter(name, &PICTURE_FILES);
         if let Some(path) = dialog.pick_file() {
             let _ = proxy.send_event(Command::Insert(window, path));
         }

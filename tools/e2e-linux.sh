@@ -254,7 +254,9 @@ fi
 
 if [ "$PICKPIC_E2E_PART" = effects ]; then
     convert -size 40x20 xc:'#C02020' "$work/logo.png"
-    mkdir -p "$HOME/.config/pickpic/uploaders"
+    mkdir -p "$HOME/.config/pickpic/uploaders" "$HOME/.config/pickpic/stamps"
+    convert -size 80x40 xc:'#3050A0' "$HOME/.config/pickpic/stamps/seal.png"
+    convert -size 30x60 xc:'#30A050' "$HOME/.config/pickpic/stamps/tall.png"
     echo '{"Name": "local", "RequestURL": "http://127.0.0.1:9/", "FileFormName": "file"}' \
         > "$HOME/.config/pickpic/uploaders/local.sxcu"
     cat >> "$settings" <<TOML
@@ -354,11 +356,50 @@ TOML
     xdotool windowfocus "$editor" sleep 0.6 key ctrl+s
     next
     check "a saved picture does not get them again" until_true size_is "$file" 220x120
-    # Unless they are chosen.
-    xdotool windowmove "$editor" 100 60 windowfocus "$editor" sleep 0.4
-    look editor-saved
     xdotool windowfocus "$editor" key alt+F4
     until_true sh -c '! xdotool search --name Editor'
+
+    # Stamps of one's own.
+    convert -size 400x300 xc:white "$work/blank.png"
+    send open "$work/blank.png"
+    until_true xdotool search --name Editor
+    editor=$(xdotool search --name Editor | head -1)
+    xdotool windowmove "$editor" 100 60 windowfocus "$editor" sleep 0.6 mousemove 448 109 click 1 sleep 0.5
+    look stamps
+    xdotool mousemove 456 483 click 1 sleep 0.3 mousemove 545 337 click 1 sleep 0.3
+    look stamps-placed
+    # The other one, drawn as large as it should be.
+    xdotool mousemove 448 109 click 1 sleep 0.4 mousemove 498 483 click 1 sleep 0.3
+    drag 700 400 720 440
+    sleep 0.3
+    look stamps-drawn
+    xdotool key ctrl+s
+    next
+    count() { convert "$1" -fill black +opaque "$2" -fill white -opaque "$2" -format '%[fx:int(mean*w*h+0.5)]' info:; }
+    check "a picture can be a stamp" until_true test -s "$file"
+    sleep 0.2
+    echo "      stamped: $(count "$file" '#3050A0') and $(count "$file" '#30A050') pixels"
+    check "it is stamped in its usual size" test "$(count "$file" '#3050A0')" = $((64 * 32))
+    check "or as it is drawn" test "$(count "$file" '#30A050')" = $((40 * 80))
+    xdotool mousemove 448 109 click 1 sleep 0.4 mousemove 646 524 click 1 sleep 0.3
+    look stamps-remove
+    check "removing one takes two clicks" test -e "$HOME/.config/pickpic/stamps/tall.png"
+    xdotool mousemove 498 483 click 1
+    check "a stamp can be removed" until_true test ! -e "$HOME/.config/pickpic/stamps/tall.png"
+    sleep 0.3
+    look stamps-removed
+    check "without the others" test -e "$HOME/.config/pickpic/stamps/seal.png"
+    xdotool key Escape sleep 0.2 windowfocus "$editor" key alt+F4
+    until_true sh -c '! xdotool search --name Editor'
+    send region
+    until_true overlay_open
+    xdotool key a sleep 0.2
+    drag 500 200 799 399
+    sleep 0.4
+    xdotool mousemove 822 432 click 1 sleep 0.5
+    look stamps-selector
+    xdotool key Escape sleep 0.2 key Escape sleep 0.2 key Escape sleep 0.2 key Escape
+    until_true overlay_closed
 
     # Without the watermark, it must not get out.
     echo untouched | xclip -selection clipboard
