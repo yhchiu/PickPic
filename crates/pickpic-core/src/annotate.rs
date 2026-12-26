@@ -733,10 +733,27 @@ impl Document {
         topmost(false).or_else(|| topmost(true))
     }
 
-    /// The number that continues the steps counted this way.
-    pub fn next_step(&self, numbering: Numbering) -> u32 {
-        let steps = self.state.items.iter().filter(|i| i.is_step(numbering));
-        steps.map(|i| i.number).max().unwrap_or(0) + 1
+    fn steps(&self, numbering: Numbering) -> impl Iterator<Item = u32> + '_ {
+        self.state.items.iter().filter(move |i| i.is_step(numbering)).map(|i| i.number)
+    }
+
+    /// The lowest number among the steps counted this way.
+    pub fn first_step(&self, numbering: Numbering) -> Option<u32> {
+        self.steps(numbering).min()
+    }
+
+    /// The number that continues the steps counted this way, or `start` for the first.
+    pub fn next_step(&self, numbering: Numbering, start: u32) -> u32 {
+        self.steps(numbering).max().map_or(start, |last| last + 1)
+    }
+
+    /// Lets the steps counted this way begin with `start`.
+    pub fn start_steps(&mut self, numbering: Numbering, start: u32) {
+        let Some(first) = self.first_step(numbering).filter(|first| *first != start) else { return };
+        self.checkpoint();
+        let steps = self.state.items.iter_mut().filter(|i| i.is_step(numbering));
+        steps.for_each(|item| item.number = item.number - first + start);
+        self.below = None;
     }
 
     /// Counts a step another way, and with it those that belong together. If
@@ -747,13 +764,18 @@ impl Document {
             return;
         }
         self.checkpoint();
-        let next = self.next_step(numbering);
-        if next > 1 {
+        if self.first_step(numbering).is_some() {
+            let next = self.next_step(numbering, 1);
             let item = &mut self.state.items[index];
             (item.number, item.style.numbering) = (next, numbering);
         } else {
-            let steps = self.state.items.iter_mut().filter(|i| i.is_step(old));
-            steps.for_each(|item| item.style.numbering = numbering);
+            // Not everything can count from zero.
+            let first = self.first_step(old).unwrap_or(1);
+            let up = numbering.starts().start().saturating_sub(first);
+            for item in self.state.items.iter_mut().filter(|i| i.is_step(old)) {
+                item.style.numbering = numbering;
+                item.number += up;
+            }
         }
         self.below = None;
     }
@@ -1091,23 +1113,46 @@ mod tests {
     #[test]
     fn step_numbers_increase() {
         let mut doc = doc();
-        assert_eq!(doc.next_step(Numbering::Decimal), 1);
+        assert_eq!(doc.next_step(Numbering::Decimal, 1), 1);
         step(&mut doc, Numbering::Decimal);
-        assert_eq!(doc.next_step(Numbering::Decimal), 2);
+        assert_eq!(doc.next_step(Numbering::Decimal, 1), 2);
         assert_ne!(doc.render().get_pixel(35, 40), &WHITE);
     }
 
     fn step(doc: &mut Document, numbering: Numbering) -> usize {
         let style = Style { numbering, ..Style::default() };
-        let item = Item { number: doc.next_step(numbering), ..Item::new(Kind::Step, vec![pt(50.0, 40.0)], style) };
+        let item = Item { number: doc.next_step(numbering, 1), ..Item::new(Kind::Step, vec![pt(50.0, 40.0)], style) };
         doc.add(item)
+    }
+
+    fn labels(doc: &Document) -> Vec<String> {
+        doc.items().iter().map(|i| i.style.numbering.format(i.number)).collect()
+    }
+
+    #[test]
+    fn steps_can_start_anywhere() {
+        let mut doc = doc();
+        assert_eq!((doc.first_step(Numbering::Decimal), doc.next_step(Numbering::Decimal, 7)), (None, 7));
+        doc.start_steps(Numbering::Decimal, 3);
+        assert!(!doc.can_undo());
+        for numbering in [Numbering::Decimal, Numbering::Upper, Numbering::Decimal, Numbering::Decimal] {
+            step(&mut doc, numbering);
+        }
+        // Only those that belong together move.
+        doc.start_steps(Numbering::Decimal, 9);
+        assert_eq!(labels(&doc), ["9", "A", "10", "11"]);
+        assert_eq!((doc.first_step(Numbering::Decimal), doc.next_step(Numbering::Decimal, 1)), (Some(9), 12));
+        doc.undo();
+        assert_eq!(labels(&doc), ["1", "A", "2", "3"]);
+        doc.start_steps(Numbering::Decimal, 0);
+        assert_eq!(labels(&doc), ["0", "A", "1", "2"]);
+        // Letters have no zero.
+        doc.renumber(0, Numbering::LowerRoman);
+        assert_eq!(labels(&doc), ["i", "A", "ii", "iii"]);
     }
 
     #[test]
     fn steps_that_belong_together_change_together() {
-        let labels = |doc: &Document| -> Vec<String> {
-            doc.items().iter().map(|i| i.style.numbering.format(i.number)).collect()
-        };
         let mut doc = doc();
         for _ in 0..3 {
             step(&mut doc, Numbering::Decimal);

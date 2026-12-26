@@ -1722,9 +1722,28 @@ if [ "$PICKPIC_E2E_PART" = edit ]; then
     for i in 1 2 3 4; do xdotool key ctrl+z sleep 0.1; done
     xdotool key n sleep 0.2
     for x in 50 100 150 200; do xdotool mousemove $((ox + x)) $((oy + 200)) click 1 sleep 0.4; done
-    xdotool mousemove 516 142 click 1 sleep 0.4
     look steps
-    xdotool key ctrl+z sleep 0.1
+    saved
+    before=$file
+    start_with() { # types where the steps start
+        xdotool mousemove 588 142 click 1 sleep 0.3 key ctrl+a sleep 0.1 type "$1"
+        xdotool key Return sleep 0.4
+    }
+    differ() { compare -metric AE "$file" "$before" null: 2>&1; }
+    xdotool mousemove 492 142 click 1 sleep 0.4
+    start_with 7
+    look steps-roman
+    saved
+    check "steps can be counted another way" test "$(differ)" -gt 100
+    for i in 1 2; do xdotool key ctrl+z sleep 0.1; done
+    saved
+    check "for all of them in one go" test "$(differ)" = 0
+    xdotool mousemove 411 142 click 1 sleep 0.4
+    start_with 7
+    look steps-from-7
+    saved
+    check "steps can start with another number" test "$(differ)" -gt 100
+    xdotool key ctrl+z sleep 0.2
     xdotool key ctrl+z sleep 0.1 key ctrl+z sleep 0.1 key ctrl+z sleep 0.1 key ctrl+z sleep 0.1
     saved
     check "everything can be undone" test "$(compare -metric AE "$file" "$work/page.png" null: 2>&1)" = 0

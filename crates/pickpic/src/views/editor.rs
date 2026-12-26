@@ -282,7 +282,9 @@ impl Editor {
             }
         };
         options::effects(ui, &mut self.effects, &cx.shared.settings.effects, edit).on_hover_text(hint);
-        ui.weak(t("Effects", "圖片效果"));
+        if ui.available_width() > 70.0 {
+            ui.weak(t("Effects", "圖片效果"));
+        }
     }
 
     fn canvas(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {

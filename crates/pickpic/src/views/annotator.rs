@@ -96,6 +96,8 @@ pub struct Annotator {
     shape: Kind,
     stamp: Kind,
     label: &'static str,
+    /// Where steps start if there are none yet.
+    first_step: u32,
     /// The picture that [`Kind::Image`] stands for as a stamp.
     own: Option<OwnStamp>,
     /// Whether a click in the gallery removes the user's own stamps.
@@ -119,6 +121,7 @@ impl Annotator {
             shape: Kind::Shape(Shape::default()),
             stamp: Kind::Stamp(Stamp::default()),
             label: figures::labels()[0],
+            first_step: 1,
             own: None,
             removing: false,
             selected: None,
@@ -593,6 +596,7 @@ impl Annotator {
     }
 
     fn numbering_controls(&mut self, ui: &mut egui::Ui) {
+        let gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.x, 2.0);
         for numbering in Numbering::ALL {
             if ui.selectable_label(self.style.numbering == numbering, numbering.format(1)).clicked() {
                 self.style.numbering = numbering;
@@ -600,6 +604,28 @@ impl Annotator {
                     self.doc.renumber(index, numbering);
                     self.revision += 1;
                 }
+            }
+        }
+        ui.spacing_mut().item_spacing.x = gap;
+        // The size of the text comes next, and there is little room.
+        ui.spacing_mut().slider_width = 64.0;
+        let numbering = self.style.numbering;
+        let shown = |n: f64| numbering.format(n as u32);
+        let typed = |text: &str| numbering.parse(text).map(f64::from);
+        let first = self.doc.first_step(numbering);
+        let mut start = first.unwrap_or(self.first_step).max(*numbering.starts().start());
+        ui.label(t("From", "起始"));
+        let field = egui::DragValue::new(&mut start).range(numbering.starts()).speed(0.05);
+        let field = field.custom_formatter(|n, _| shown(n)).custom_parser(typed).update_while_editing(false);
+        let hint = t(
+            "Where the steps start. Those that are there move along. Drag, or click to type",
+            "步驟從哪個編號開始，已經放上的會一起改。可左右拖曳，或點一下輸入",
+        );
+        if ui.add(field).on_hover_text(hint).changed() {
+            self.first_step = start;
+            if first.is_some_and(|first| first != start) {
+                self.doc.start_steps(numbering, start);
+                self.revision += 1;
             }
         }
     }
@@ -793,7 +819,11 @@ impl Annotator {
             Tool::Draw(kind) if !was_typing && (kind.is_placed() || matches!(kind, Kind::Stamp(_))) => {
                 let mut item = Item::new(kind, vec![here], self.style.clone());
                 if kind == Kind::Step {
-                    item.number = self.doc.next_step(self.style.numbering);
+                    item.number = {
+                        let numbering = self.style.numbering;
+                        let start = self.first_step.max(*numbering.starts().start());
+                        self.doc.next_step(numbering, start)
+                    };
                 }
                 if kind == Kind::Label {
                     item.text = self.label.to_owned();
