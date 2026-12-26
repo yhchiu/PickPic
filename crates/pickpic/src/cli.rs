@@ -111,6 +111,14 @@ fn parse_apply(mut args: impl Iterator<Item = String>) -> Result<Cli> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-o" | "--output" => folder = Some(args.next().context("--output needs a folder")?.into()),
+            // Shells do this, except on Windows.
+            _ if cfg!(windows) && arg.contains(['*', '?']) => {
+                let found = matching(Path::new(&arg));
+                if found.is_empty() {
+                    bail!("no file matches {arg}");
+                }
+                files.extend(found);
+            }
             _ => files.push(arg.into()),
         }
     }
@@ -118,6 +126,33 @@ fn parse_apply(mut args: impl Iterator<Item = String>) -> Result<Cli> {
         bail!("apply needs a file");
     }
     Ok(Cli::Apply { name, files, folder })
+}
+
+/// The files in a folder whose names fit a pattern with `*` and `?`, in order.
+fn matching(pattern: &Path) -> Vec<PathBuf> {
+    let folder = pattern.parent().unwrap_or(Path::new(""));
+    let name = pattern.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+    let listed = std::fs::read_dir(if folder.as_os_str().is_empty() { Path::new(".") } else { folder });
+    let names = listed.into_iter().flatten().flatten().map(|entry| entry.file_name());
+    let mut found: Vec<PathBuf> = names
+        .filter(|found| fits(&name, &found.to_string_lossy().to_lowercase()))
+        .map(|found| folder.join(found))
+        .filter(|path| path.is_file())
+        .collect();
+    found.sort();
+    found
+}
+
+fn fits(pattern: &str, name: &str) -> bool {
+    let mut rest = pattern.chars();
+    match rest.next() {
+        None => name.is_empty(),
+        Some('*') => name.char_indices().any(|(at, _)| fits(rest.as_str(), &name[at..])) || fits(rest.as_str(), ""),
+        Some(c) => {
+            let mut letters = name.chars();
+            letters.next().is_some_and(|letter| c == '?' || c == letter) && fits(rest.as_str(), letters.as_str())
+        }
+    }
 }
 
 fn parse_capture(mut args: impl Iterator<Item = String>) -> Result<Cli> {
@@ -184,6 +219,27 @@ mod tests {
         let Cli::Message(message) = run("open some/file.png").unwrap() else { panic!() };
         let path = message.strip_prefix("open\n").unwrap();
         assert!(Path::new(path).is_absolute() && path.ends_with("file.png"));
+    }
+
+    #[test]
+    fn wildcards_find_files() {
+        for (pattern, name, expected) in [
+            ("*.jpg", "a.jpg", true),
+            ("*.jpg", ".jpg", true),
+            ("*.jpg", "a.jpg.png", false),
+            ("img?.*", "img1.png", true),
+            ("img?.*", "img.png", false),
+            ("*圖*", "截圖 1.png", true),
+            ("*", "", true),
+            ("a*b*c", "a-b-b-c", true),
+        ] {
+            assert_eq!(fits(pattern, name), expected, "{pattern} {name}");
+        }
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        assert_eq!(matching(&source.join("CL?.r*")), [source.join("cli.rs")]);
+        // Folders are left out.
+        assert_eq!(matching(&source.join("app*")), [source.join("app.rs")]);
+        assert_eq!(matching(&source.join("nowhere/*")), [] as [PathBuf; 0]);
     }
 
     #[test]

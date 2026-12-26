@@ -187,6 +187,14 @@ yellow=$(convert "$work/effects.png" -fill black +opaque '#FFFF00' -fill white -
 echo "      yellow: $yellow pixels"
 check "and so is the text" test "$yellow" -gt 500
 [ -z "$shots" ] || cp "$work/effects.png" "$shots/effects.png"
+mkdir "$work/files"
+convert -size 300x200 xc:'#406080' "$work/files/one.png"
+convert -size 200x300 xc:'#406080' "$work/files/two.png"
+echo "no picture" > "$work/files/three.txt"
+# The shells of Windows leave wildcards to the program.
+check "effects for several files" timeout 60 wine pickpic.exe apply Rahmen 'Z:'"$(echo "$work/files/*.PNG" | tr / '\\')"
+check "the first is in a folder of its own" size_is "$work/files/Rahmen/one.png" 320x220
+check "so is the second" size_is "$work/files/Rahmen/two.png" 220x320
 
 font=$(fc-list | grep -i zenhei | head -1 | cut -d: -f1)
 printf '選取區域時可以直接標註\n完成後照平常的設定存檔。\nError 404: Page not found' > "$work/expected"
