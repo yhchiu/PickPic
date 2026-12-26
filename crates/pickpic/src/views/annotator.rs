@@ -3,7 +3,7 @@
 use super::{FULL, PICTURE_FILES};
 use crate::app::Command;
 use crate::gui::{Cx, ACCENT, DANGER, ON_ACCENT};
-use egui::{pos2, vec2, Color32, CursorIcon, Key, Modifiers, PointerButton, Pos2, Sense, Stroke, StrokeKind};
+use egui::{pos2, vec2, Color32, CursorIcon, Event, Key, Modifiers, PointerButton, Pos2, Sense, Stroke, StrokeKind};
 use pickpic_core::annotate::{pt, Document, Item, Kind, Pt, Style};
 use pickpic_core::figures::{self, Shape, Stamp};
 use pickpic_core::i18n::t;
@@ -283,7 +283,7 @@ impl Annotator {
     /// Returns whether the keyboard is taken by a text field.
     pub fn shortcuts(&mut self, ui: &egui::Ui) -> bool {
         if self.typing.is_some() {
-            if ui.input(|i| i.key_pressed(Key::Escape) || (i.modifiers.command && i.key_pressed(Key::Enter))) {
+            if ui.input(|i| i.key_pressed(Key::Escape) || pressed_with(i, Key::Enter, |m| m.command)) {
                 self.finish_typing();
             }
             return true;
@@ -291,7 +291,6 @@ impl Annotator {
         if ui.ctx().egui_wants_keyboard_input() {
             return true;
         }
-        let plain = ui.input(|i| i.modifiers.is_none());
         let pressed = |modifiers, key| ui.input_mut(|i| i.consume_key(modifiers, key));
         if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || pressed(Modifiers::COMMAND, Key::Y) {
             self.undo(true);
@@ -323,11 +322,10 @@ impl Annotator {
                 }
             }
         }
-        if plain {
-            let chosen = self.tools().find(|(_, key, _)| ui.input(|i| i.key_pressed(*key)));
-            if let Some((tool, ..)) = chosen {
-                self.choose(tool);
-            }
+        let alone = |key| ui.input(|i| pressed_with(i, key, |m| m.is_none()));
+        let chosen = self.tools().find(|(_, key, _)| alone(*key));
+        if let Some((tool, ..)) = chosen {
+            self.choose(tool);
         }
         false
     }
@@ -891,6 +889,15 @@ impl Annotator {
     }
 }
 
+/// Whether the key was pressed with such modifiers. Those of the frame are the ones at
+/// its end: if it took long, Ctrl may already be up again, and Ctrl+S look like S.
+fn pressed_with(input: &egui::InputState, key: Key, fits: impl Fn(Modifiers) -> bool) -> bool {
+    input.events.iter().any(|event| match event {
+        Event::Key { key: pressed_key, pressed: true, modifiers, .. } => *pressed_key == key && fits(*modifiers),
+        _ => false,
+    })
+}
+
 /// The corners of a box that may be turned, `by` further out.
 fn around(corners: [Pos2; 4], by: f32) -> Vec<Pos2> {
     let corner = |i: usize| {
@@ -1118,6 +1125,19 @@ mod tests {
         assert_eq!(constrain(Kind::Rect, pt(10.0, 10.0), pt(40.0, 0.0)), pt(40.0, -20.0));
         let end = constrain(Kind::Line, pt(0.0, 0.0), pt(100.0, 8.0));
         assert!(end.y.abs() < 0.01 && end.x > 99.0);
+    }
+
+    #[test]
+    fn shortcuts_go_by_the_modifiers_of_that_moment() {
+        let key = |key, modifiers| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+        // Ctrl is up again at the end of the frame.
+        let ctx = egui::Context::default();
+        let events = vec![key(Key::S, Modifiers::COMMAND), key(Key::R, Modifiers::NONE)];
+        ctx.begin_pass(egui::RawInput { events, ..Default::default() });
+        let alone = |key| ctx.input(|i| pressed_with(i, key, |m| m.is_none()));
+        assert_eq!((alone(Key::S), alone(Key::R), alone(Key::T)), (false, true, false));
+        assert!(ctx.input(|i| pressed_with(i, Key::S, |m| m.command)));
+        ctx.end_pass().textures_delta.clear();
     }
 
     #[test]
