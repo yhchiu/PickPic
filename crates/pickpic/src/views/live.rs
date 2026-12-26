@@ -7,13 +7,13 @@ use crate::gui::Cx;
 use pickpic_core::naming::Context;
 use pickpic_core::preset::{Placement, Preset};
 use pickpic_core::RgbaImage;
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use winit::window::WindowId;
 
-/// How long to wait for a result that is laid out in another way, rather than show the
-/// picture without effects for a moment.
+/// How long to wait for the first result, rather than show the picture without effects
+/// for a moment.
 const PATIENCE: Duration = Duration::from_millis(200);
 
 /// What was asked for: which state of the picture, its size, and the effects.
@@ -54,7 +54,7 @@ impl Worker {
             for Job { wanted, picture, context } in todo {
                 let preset = wanted.preset.clone().unwrap_or_default();
                 let begun = Instant::now();
-                let result = preset.apply(&picture, &context).map_err(|e| format!("{e:#}"));
+                let result = preset.draw(picture, &context).map_err(|e| format!("{e:#}"));
                 log::debug!("the effects took {} ms", begun.elapsed().as_millis());
                 if done.send((wanted, result)).is_err() {
                     return;
@@ -121,28 +121,30 @@ impl Live {
             worker.busy = worker.jobs.send(job).is_ok();
             self.asked = Some(wanted.clone());
         }
-        let fits = |shown: &Wanted| shown.lies_like(&wanted);
-        let answered = answer.as_ref().is_some_and(|(wanted, _)| fits(wanted));
-        if worker.busy && !answered && !self.shown.as_ref().is_some_and(fits) {
-            match worker.answers.recv_timeout(PATIENCE) {
-                Ok(late) => (answer, worker.busy) = (Some(late), false),
-                Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {}
+        // What is on display may stay until there is something newer, as the placement
+        // belongs to it. Only cropping and the like move everything.
+        let shown = self.shown.as_ref().filter(|shown| shown.size == wanted.size).map(|shown| shown.revision);
+        let is_news = |answered: &Wanted| answered.size == wanted.size && shown.is_none_or(|n| n <= answered.revision);
+        if shown.is_none() && worker.busy && !answer.as_ref().is_some_and(|(answered, _)| is_news(answered)) {
+            if let Ok(late) = worker.answers.recv_timeout(PATIENCE) {
+                (answer, worker.busy) = (Some(late), false);
             }
         }
-        match answer.filter(|(answered, _)| fits(answered)) {
+        let plain = Wanted { preset: None, ..wanted.clone() };
+        match answer.filter(|(answered, _)| is_news(answered)) {
             Some((answered, Ok(picture))) => {
-                self.placement =
-                    preset.map_or(self.placement, |preset| preset.placement(answered.size.0, answered.size.1));
+                let (w, h) = answered.size;
+                self.placement = answered.preset.as_ref().map_or(Placement::plain((w, h)), |p| p.placement(w, h));
                 self.transparent = picture.pixels().any(|p| p[3] != 255);
                 cx.pictures.set(self.id, Arc::new(picture));
                 (self.shown, self.failure) = (Some(answered), None);
             }
             Some((_, Err(reason))) => {
                 self.failure = Some(reason);
-                self.show_plain(Wanted { preset: None, ..wanted }, notes, cx);
+                self.show_plain(plain, notes, cx);
             }
-            None if self.shown.as_ref().is_some_and(fits) => {}
-            None => self.show_plain(Wanted { preset: None, ..wanted }, notes, cx),
+            None if shown.is_some() => {}
+            None => self.show_plain(plain, notes, cx),
         }
     }
 

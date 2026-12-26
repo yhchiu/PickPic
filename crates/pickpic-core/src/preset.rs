@@ -324,10 +324,16 @@ impl Preset {
     pub fn apply(&self, image: &RgbaImage, ctx: &Context) -> Result<RgbaImage> {
         let mut image = image.clone();
         premultiply(&mut image);
+        let mut image = self.draw(image, ctx)?;
+        unpremultiply(&mut image);
+        Ok(image)
+    }
+
+    /// Like [`apply`](Self::apply) for the screen: takes and gives premultiplied colours.
+    pub fn draw(&self, mut image: RgbaImage, ctx: &Context) -> Result<RgbaImage> {
         for step in &self.steps {
             image = step.apply(image, ctx).with_context(|| format!("{}: {}", self.name, step.label()))?;
         }
-        unpremultiply(&mut image);
         Ok(image)
     }
 
@@ -760,6 +766,22 @@ mod tests {
         let old: Effect = toml::from_str("kind = \"border\"\nwidth = 4").unwrap();
         assert!(matches!(old, Effect::Border(Border { width: 4, follow: false, .. })));
         assert!(matches!(&Effect::all()[2], Effect::Border(Border { follow: true, .. })));
+    }
+
+    #[test]
+    fn what_is_shown_is_what_is_saved() {
+        let ctx = Context::now(40, 30, crate::timezone::Zone::of(""));
+        // Half of it can be seen through.
+        let glass = RgbaImage::from_fn(40, 30, |x, _| Rgba([200, 100, 50, if x < 20 { 255 } else { 128 }]));
+        for steps in [vec![], vec![Effect::Round(Default::default())], vec![Effect::Shadow(Default::default())]] {
+            let preset = Preset { name: String::new(), steps };
+            let mut shown = glass.clone();
+            premultiply(&mut shown);
+            let mut shown = preset.draw(shown, &ctx).unwrap();
+            assert!(shown.pixels().all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]));
+            unpremultiply(&mut shown);
+            assert_eq!(shown, preset.apply(&glass, &ctx).unwrap());
+        }
     }
 
     #[test]
