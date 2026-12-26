@@ -193,7 +193,60 @@ fn controls(ui: &mut egui::Ui, step: &mut Effect, browse: impl FnOnce()) {
             Effect::Border(border) => {
                 slider(ui, t("Width", "粗細"), &mut border.width, 1..=100, " px");
                 ui.label(t("Color", "顏色"));
-                ui.color_edit_button_srgb(&mut border.color);
+                ui.horizontal(|ui| {
+                    ui.color_edit_button_srgb(&mut border.color);
+                    let hint = t("Around rounded corners and torn edges, for example", "例如圍住圓角與撕紙邊緣");
+                    ui.checkbox(&mut border.follow, t("Follow the outline", "沿著圖片的形狀")).on_hover_text(hint);
+                });
+                ui.end_row();
+            }
+            Effect::Round(round) => {
+                slider(ui, t("Radius", "半徑"), &mut round.radius, 1..=200, " px");
+                transparent_hint(ui);
+            }
+            Effect::Torn(torn) => {
+                ui.label(t("Sides", "哪幾邊"));
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut torn.top, t("Top", "上"));
+                    ui.checkbox(&mut torn.bottom, t("Bottom", "下"));
+                    ui.checkbox(&mut torn.left, t("Left", "左"));
+                    ui.checkbox(&mut torn.right, t("Right", "右"));
+                });
+                ui.end_row();
+                slider(ui, t("Depth", "深度"), &mut torn.depth, 3..=100, " px");
+                slider(ui, t("Length", "長度"), &mut torn.length, 8..=300, " px");
+                transparent_hint(ui);
+            }
+            Effect::Rotate(rotate) => {
+                ui.label(t("Angle", "角度"));
+                ui.horizontal(|ui| {
+                    ui.add(Slider::new(&mut rotate.degrees, -180..=180).suffix("°"));
+                    for (degrees, label) in [(-90, "-90°"), (90, "90°"), (180, "180°")] {
+                        if ui.small_button(label).clicked() {
+                            rotate.degrees = degrees;
+                        }
+                    }
+                });
+                ui.end_row();
+                if rotate.degrees % 90 != 0 {
+                    transparent_hint(ui);
+                }
+            }
+            Effect::Colors(colors) => {
+                for (label, value) in [
+                    (t("Brightness", "亮度"), &mut colors.brightness),
+                    (t("Contrast", "對比"), &mut colors.contrast),
+                    (t("Saturation", "飽和度"), &mut colors.saturation),
+                ] {
+                    ui.label(label);
+                    ui.add(Slider::new(value, -100..=100));
+                    ui.end_row();
+                }
+                ui.label(t("Hue", "色相"));
+                ui.add(Slider::new(&mut colors.hue, -180..=180).suffix("°"));
+                ui.end_row();
+                ui.label("");
+                ui.checkbox(&mut colors.invert, t("Invert", "反相"));
                 ui.end_row();
             }
             Effect::Shadow(shadow) => {
@@ -203,7 +256,7 @@ fn controls(ui: &mut egui::Ui, step: &mut Effect, browse: impl FnOnce()) {
                 ui.label(t("Background", "背景"));
                 ui.horizontal(|ui| {
                     let mut transparent = shadow.background.is_none();
-                    let hint = t("White in JPEG and BMP files", "JPEG 與 BMP 沒有透明，會變成白色");
+                    let hint = white_hint();
                     if ui.checkbox(&mut transparent, t("Transparent", "透明")).on_hover_text(hint).changed() {
                         shadow.background = (!transparent).then_some([255; 3]);
                     }
@@ -215,6 +268,16 @@ fn controls(ui: &mut egui::Ui, step: &mut Effect, browse: impl FnOnce()) {
             }
         }
     });
+}
+
+fn white_hint() -> &'static str {
+    t("White in JPEG and BMP files", "JPEG 與 BMP 沒有透明，會變成白色")
+}
+
+fn transparent_hint(ui: &mut egui::Ui) {
+    ui.label("");
+    ui.weak(t("What is cut off becomes transparent", "切掉的部分是透明的")).on_hover_text(white_hint());
+    ui.end_row();
 }
 
 fn layout(

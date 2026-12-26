@@ -4,6 +4,7 @@
 pub mod annotate;
 pub mod checksum;
 pub mod clock;
+pub mod colors;
 pub mod config;
 pub mod effects;
 pub mod figures;
@@ -27,6 +28,7 @@ pub mod stitch;
 pub mod text;
 pub mod timezone;
 pub mod transfer;
+pub mod trim;
 pub mod upload;
 
 pub use geom::Rect;

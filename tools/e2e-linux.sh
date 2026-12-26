@@ -272,6 +272,28 @@ place = "top-left"
 margin = 5
 opacity = 100
 [[effects]]
+name = "Card"
+[[effects.steps]]
+kind = "round"
+radius = 16
+[[effects.steps]]
+kind = "border"
+width = 5
+color = [255, 0, 255]
+follow = true
+[[effects]]
+name = "Scrap"
+[[effects.steps]]
+kind = "colors"
+invert = true
+[[effects.steps]]
+kind = "torn"
+depth = 20
+bottom = true
+[[effects.steps]]
+kind = "rotate"
+degrees = 90
+[[effects]]
 name = "Broken"
 [[effects.steps]]
 kind = "picture"
@@ -419,6 +441,16 @@ TOML
     check "by their name" size_is "$work/framed.png" 220x120
     wrong() { "$bin" capture 0,0,50x50 -o "$work/wrong.png" --effects Nothing 2>&1 | grep -q 'Nothing' && [ ! -e "$work/wrong.png" ]; }
     check "and refuses unknown ones" wrong
+    "$bin" capture 540,200,200x100 -o "$work/card.png" --effects Card
+    clear() { [ "$(convert "$1" -format "%[fx:p{$2,$3}.a]" info:)" = 0 ]; }
+    check "corners can be round" clear "$work/card.png" 0 0
+    check "with a border that follows them" pixel_is "$work/card.png" 7 9 FF00FF
+    check "around the capture" pixel_is "$work/card.png" 12 12 20A040
+    "$bin" capture 540,200,200x100 -o "$work/scrap.png" --effects Scrap
+    check "a capture can be turned" size_is "$work/scrap.png" 100x200
+    check "its colors can be changed" pixel_is "$work/scrap.png" 95 5 DF5FBF
+    check "its edge can be torn" clear "$work/scrap.png" 0 100
+    [ -z "$shots" ] || cp "$work/card.png" "$work/scrap.png" "$shots/"
     send show
     until_true xdotool search --name '^PickPic$'
     main=$(xdotool search --name '^PickPic$' | tail -1)

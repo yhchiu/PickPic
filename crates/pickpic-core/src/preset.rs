@@ -1,10 +1,12 @@
 //! Effects for whole pictures, such as watermarks and borders. They are kept as
 //! named sets, one of which can be applied to every capture.
 
-use crate::annotate::contrast;
+use crate::annotate::{contrast, pt, Pt};
+use crate::colors::Colors;
 use crate::effects::{premultiply, unpremultiply};
 use crate::i18n::t;
 use crate::naming::{self, Context};
+use crate::trim::{self, Rotate, Round, Torn};
 use crate::{output, scale, text};
 use anyhow::{ensure, Context as _, Result};
 use image::imageops;
@@ -36,6 +38,10 @@ pub enum Effect {
     Picture(PictureMark),
     Border(Border),
     Shadow(Shadow),
+    Round(Round),
+    Torn(Torn),
+    Rotate(Rotate),
+    Colors(Colors),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -108,6 +114,10 @@ pub enum Place {
 pub struct Border {
     pub width: u32,
     pub color: [u8; 3],
+    /// Goes around what is not transparent, rather than around all of the picture.
+    /// Those made before this was possible do not.
+    #[serde(default)]
+    pub follow: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -156,7 +166,7 @@ impl Default for Layout {
 
 impl Default for Border {
     fn default() -> Self {
-        Self { width: 2, color: [96; 3] }
+        Self { width: 2, color: [96; 3], follow: true }
     }
 }
 
@@ -189,12 +199,16 @@ impl Place {
 
 impl Effect {
     /// One of each kind, the way they are when they are added.
-    pub fn all() -> [Effect; 6] {
+    pub fn all() -> [Effect; 10] {
         [
             Effect::Text(TextMark::default()),
             Effect::Picture(PictureMark::default()),
             Effect::Border(Border::default()),
             Effect::Shadow(Shadow::default()),
+            Effect::Round(Round::default()),
+            Effect::Torn(Torn::default()),
+            Effect::Colors(Colors::default()),
+            Effect::Rotate(Rotate::default()),
             Effect::Scale(Scale::default()),
             Effect::Fit(Fit::default()),
         ]
@@ -208,41 +222,101 @@ impl Effect {
             Effect::Picture(_) => t("Picture watermark", "圖片浮水印"),
             Effect::Border(_) => t("Border", "邊框"),
             Effect::Shadow(_) => t("Shadow", "陰影"),
+            Effect::Round(_) => t("Rounded corners", "圓角"),
+            Effect::Torn(_) => t("Torn edges", "撕紙邊緣"),
+            Effect::Rotate(_) => t("Rotate", "旋轉"),
+            Effect::Colors(_) => t("Adjust the colors", "色彩調整"),
+        }
+    }
+
+    /// Size of the result for a picture of this size, and where in it the picture is.
+    fn placement(&self, w: u32, h: u32) -> ((u32, u32), Transform) {
+        let scaled = |scale: f64| {
+            let side = |v: u32| (v as f64 * scale).round().max(1.0) as u32;
+            let size = (side(w), side(h));
+            (size, Transform::from_scale(size.0 as f32 / w as f32, size.1 as f32 / h as f32))
+        };
+        match self {
+            Effect::Scale(scale) => scaled(scale.percent.clamp(1, 400) as f64 / 100.0),
+            Effect::Fit(fit) => {
+                let limit = |most: u32, side: u32| if most == 0 { 1.0 } else { most as f64 / side as f64 };
+                scaled(limit(fit.width, w).min(limit(fit.height, h)).min(1.0))
+            }
+            Effect::Border(border) => {
+                let width = border.width();
+                ((w + 2 * width, h + 2 * width), Transform::from_translate(width as f32, width as f32))
+            }
+            Effect::Shadow(shadow) => {
+                let (side, top, bottom) = shadow.room();
+                ((w + 2 * side, top + h + bottom), Transform::from_translate(side as f32, top as f32))
+            }
+            Effect::Rotate(rotate) => rotate.placement(w, h),
+            Effect::Text(_) | Effect::Picture(_) | Effect::Round(_) | Effect::Torn(_) | Effect::Colors(_) => {
+                ((w, h), Transform::identity())
+            }
         }
     }
 
     /// Works on premultiplied colours.
     fn apply(&self, image: RgbaImage, ctx: &Context) -> Result<RgbaImage> {
-        let (w, h) = image.dimensions();
-        let scaled = |scale: f64| {
-            let side = |v: u32| (v as f64 * scale).round().max(1.0) as u32;
-            (side(w), side(h))
-        };
+        let ((w, h), _) = self.placement(image.width(), image.height());
+        ensure_size(&image, w, h)?;
         match self {
-            Effect::Scale(scale) => {
-                let (w, h) = scaled(scale.percent.clamp(1, 400) as f64 / 100.0);
-                ensure_size(&image, w, h)?;
-                Ok(resize(image, w, h))
-            }
-            Effect::Fit(fit) => {
-                let limit = |most: u32, side: u32| if most == 0 { 1.0 } else { most as f64 / side as f64 };
-                let (w, h) = scaled(limit(fit.width, w).min(limit(fit.height, h)).min(1.0));
-                Ok(resize(image, w, h))
-            }
+            Effect::Scale(_) | Effect::Fit(_) => Ok(resize(image, w, h)),
             Effect::Text(mark) => mark.draw(image, ctx),
             Effect::Picture(mark) => mark.draw(image),
+            Effect::Border(border) if border.follow => Ok(trim::outlined(&image, border.width(), border.color)),
             Effect::Border(border) => {
-                let width = border.width.min(1000);
-                let (w, h) = (w + 2 * width, h + 2 * width);
-                ensure_size(&image, w, h)?;
                 let [r, g, b] = border.color;
                 let mut framed = RgbaImage::from_pixel(w, h, output::rgb(r, g, b));
-                imageops::replace(&mut framed, &image, width as i64, width as i64);
+                imageops::replace(&mut framed, &image, border.width() as i64, border.width() as i64);
                 Ok(framed)
             }
-            Effect::Shadow(shadow) => shadow.cast(image),
+            Effect::Shadow(shadow) => Ok(shadow.cast(image, w, h)),
+            Effect::Round(round) => Ok(round.apply(image)),
+            Effect::Torn(torn) => Ok(torn.apply(image)),
+            Effect::Rotate(rotate) => Ok(rotate.apply(image)),
+            Effect::Colors(colors) => Ok(colors.apply(image)),
         }
     }
+}
+
+/// Where a picture is in what its effects make of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Placement {
+    /// Of the result.
+    pub size: (u32, u32),
+    forth: Transform,
+    back: Transform,
+}
+
+impl Placement {
+    /// Without any effects.
+    pub fn plain(size: (u32, u32)) -> Self {
+        Self { size, forth: Transform::identity(), back: Transform::identity() }
+    }
+
+    /// From the picture to the result.
+    pub fn forth(&self, p: Pt) -> Pt {
+        map(self.forth, p)
+    }
+
+    /// From the result to the picture.
+    pub fn back(&self, p: Pt) -> Pt {
+        map(self.back, p)
+    }
+
+    /// How much larger things are in the result.
+    pub fn scale(&self) -> f32 {
+        let Transform { sx, ky, kx, sy, .. } = self.forth;
+        (sx * sy - kx * ky).abs().sqrt()
+    }
+}
+
+fn map(transform: Transform, p: Pt) -> Pt {
+    let mut point = tiny_skia::Point::from_xy(p.x, p.y);
+    transform.map_point(&mut point);
+    pt(point.x, point.y)
 }
 
 impl Preset {
@@ -255,6 +329,23 @@ impl Preset {
         }
         unpremultiply(&mut image);
         Ok(image)
+    }
+
+    /// For a picture of this size.
+    pub fn placement(&self, w: u32, h: u32) -> Placement {
+        let start = ((w, h), Transform::identity());
+        let (size, forth) = self.steps.iter().fold(start, |((w, h), before), step| {
+            let (size, then) = step.placement(w, h);
+            (size, before.post_concat(then))
+        });
+        // Nothing makes a picture vanish, so there always is a way back.
+        Placement { size, forth, back: forth.invert().unwrap_or_default() }
+    }
+}
+
+impl Border {
+    fn width(&self) -> u32 {
+        self.width.min(1000)
     }
 }
 
@@ -377,15 +468,26 @@ impl PictureMark {
 }
 
 impl Shadow {
-    fn cast(&self, image: RgbaImage) -> Result<RgbaImage> {
-        let radius = self.size.clamp(1, 300).div_ceil(3);
-        // Blurring three times carries it three times as far.
-        let (reach, down) = (3 * radius, self.down.min(300));
-        let top = reach.saturating_sub(down);
-        let (w, h) = image.dimensions();
-        let (width, height) = (w + 2 * reach, top + h + down + reach);
-        ensure_size(&image, width, height)?;
+    fn radius(&self) -> u32 {
+        self.size.clamp(1, 300).div_ceil(3)
+    }
 
+    fn down(&self) -> u32 {
+        self.down.min(300)
+    }
+
+    /// What it needs on each side, above and below the picture.
+    fn room(&self) -> (u32, u32, u32) {
+        // Blurring three times carries it three times as far.
+        let reach = 3 * self.radius();
+        (reach, reach.saturating_sub(self.down()), self.down() + reach)
+    }
+
+    /// With the size of the result.
+    fn cast(&self, image: RgbaImage, width: u32, height: u32) -> RgbaImage {
+        let (radius, down) = (self.radius(), self.down());
+        let (reach, top, _) = self.room();
+        let (w, h) = image.dimensions();
         let (wide, tall) = (width as usize, height as usize);
         let mut shade = vec![0u8; wide * tall];
         for (y, row) in image.rows().enumerate() {
@@ -409,11 +511,11 @@ impl Shadow {
         let (Some(picture), Some(mut below)) =
             (PixmapRef::from_bytes(&image, w, h), PixmapMut::from_bytes(&mut canvas, width, height))
         else {
-            return Ok(image);
+            return image;
         };
         let plain = PixmapPaint::default();
         below.draw_pixmap(reach as i32, top as i32, picture, &plain, Transform::identity(), None);
-        Ok(canvas)
+        canvas
     }
 }
 
@@ -510,7 +612,7 @@ mod tests {
     fn borders_lie_around_the_picture() {
         let mut image = paper(40, 30);
         image.put_pixel(0, 0, Rgba([0; 4]));
-        let framed = one(&image, Effect::Border(Border { width: 3, color: [1, 2, 3] }));
+        let framed = one(&image, Effect::Border(Border { width: 3, color: [1, 2, 3], follow: false }));
         assert_eq!(framed.dimensions(), (46, 36));
         for (x, y) in [(0, 0), (2, 20), (45, 35), (20, 2), (20, 33)] {
             assert_eq!(framed.get_pixel(x, y), &Rgba([1, 2, 3, 255]), "at {x}, {y}");
@@ -647,8 +749,67 @@ mod tests {
     }
 
     #[test]
+    fn a_border_can_follow_round_corners() {
+        let steps = |follow| {
+            let border = Border { width: 4, color: [1, 2, 3], follow };
+            vec![Effect::Round(Round { radius: 20 }), Effect::Border(border)]
+        };
+        let corner = |follow| apply(&paper(80, 60), steps(follow)).unwrap().get_pixel(0, 0)[3];
+        assert_eq!((corner(true), corner(false)), (0, 255));
+        // Sets from before that was possible look as they always did.
+        let old: Effect = toml::from_str("kind = \"border\"\nwidth = 4").unwrap();
+        assert!(matches!(old, Effect::Border(Border { width: 4, follow: false, .. })));
+        assert!(matches!(&Effect::all()[2], Effect::Border(Border { follow: true, .. })));
+    }
+
+    #[test]
+    fn every_effect_can_be_kept() {
+        let preset = Preset { name: "All".into(), steps: Effect::all().into() };
+        let text = toml::to_string(&preset).unwrap();
+        assert_eq!(toml::from_str::<Preset>(&text).unwrap(), preset);
+    }
+
+    /// The editor relies on this to draw on a picture with its effects.
+    #[test]
+    fn it_is_known_where_everything_goes() {
+        let black = |p: &Rgba<u8>| p[3] == 255 && p[0] < 60;
+        let mut image = paper(200, 120);
+        (40..46).for_each(|x| (80..86).for_each(|y| image.put_pixel(x, y, Rgba([0, 0, 0, 255]))));
+        let shadow = Shadow { size: 15, down: 40, strength: 20, background: Some([255; 3]) };
+        let border = Border { width: 7, color: [200; 3], follow: true };
+        let each = [
+            Effect::Scale(Scale { percent: 150 }),
+            Effect::Fit(Fit { width: 150, height: 0 }),
+            Effect::Border(border),
+            Effect::Shadow(shadow),
+            Effect::Rotate(Rotate { degrees: 90 }),
+            Effect::Rotate(Rotate { degrees: -20 }),
+            Effect::Round(Round::default()),
+            Effect::Torn(Torn::default()),
+        ];
+        let alone = each.iter().map(|step| vec![step.clone()]);
+        for steps in alone.chain([each.to_vec()]) {
+            let place = Preset { name: String::new(), steps: steps.clone() }.placement(200, 120);
+            let out = apply(&image, steps.clone()).unwrap();
+            assert_eq!(out.dimensions(), place.size, "{steps:?}");
+            let found: Vec<_> = out.enumerate_pixels().filter(|(.., p)| black(p)).collect();
+            let mean = |axis: fn(&(u32, u32, &Rgba<u8>)) -> u32| {
+                found.iter().map(|p| axis(p) as f32 + 0.5).sum::<f32>() / found.len() as f32
+            };
+            let (seen, expected) = (pt(mean(|p| p.0), mean(|p| p.1)), place.forth(pt(43.0, 83.0)));
+            let off = (seen.x - expected.x).hypot(seen.y - expected.y);
+            assert!(off < 0.6, "{seen:?} rather than {expected:?} for {steps:?}");
+            let back = place.back(expected);
+            assert!((back.x - 43.0).hypot(back.y - 83.0) < 0.01, "{back:?}");
+        }
+        assert!(
+            (Preset { name: String::new(), steps: each[..2].to_vec() }.placement(200, 120).scale() - 0.75).abs() < 0.01
+        );
+    }
+
+    #[test]
     fn effects_follow_each_other() {
-        let frame = |width, color| Effect::Border(Border { width, color });
+        let frame = |width, color| Effect::Border(Border { width, color, follow: false });
         let steps = vec![Effect::Scale(Scale { percent: 50 }), frame(2, [9; 3]), frame(1, [7; 3])];
         let out = apply(&paper(100, 60), steps).unwrap();
         assert_eq!(out.dimensions(), (56, 36));
