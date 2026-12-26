@@ -7,7 +7,7 @@ use crate::views::small::Toast;
 use anyhow::{Context as _, Result};
 use pickpic_core::config::{Action, AfterCapture, Trigger, Workflow};
 use pickpic_core::i18n::t;
-use pickpic_core::schedule::Schedule;
+use pickpic_core::schedule::{has_changed, Schedule};
 use pickpic_core::server::{Problem, Server};
 use pickpic_core::{Rect, RgbaImage};
 use pickpic_platform::{Desktop, Screen};
@@ -25,6 +25,10 @@ pub struct Auto {
     /// Chosen at the start, if the action needs any.
     regions: Vec<Rect>,
     pub schedule: Schedule,
+    /// As they were on the screen, for telling whether there is anything new: the last
+    /// one that was kept, and the one being worked on.
+    kept: Option<Arc<RgbaImage>>,
+    current: Option<Arc<RgbaImage>>,
     /// Why the last capture failed. Only the first failure in a row is reported.
     pub failure: Option<String>,
     folder: Option<PathBuf>,
@@ -42,6 +46,11 @@ pub fn spoken(seconds: u32) -> String {
         }
     }
     parts.join(" ")
+}
+
+/// "3 without changes".
+pub fn nothing_new(count: u32) -> String {
+    format!("{}{count} {}", t("", "略過 "), t("without changes skipped", "張沒變化的"))
 }
 
 impl App {
@@ -148,16 +157,28 @@ impl App {
         let interval = Duration::from_secs(settings.interval_seconds as u64);
         let schedule = Schedule::new(start, interval, settings.limit);
         log::info!("auto capture of {} every {} s", action.id(), settings.interval_seconds);
-        self.shared.auto =
-            Some(Auto { run: self.auto_runs, action, workflow, regions, schedule, failure: None, folder: None });
+        self.shared.auto = Some(Auto {
+            run: self.auto_runs,
+            action,
+            workflow,
+            regions,
+            schedule,
+            kept: None,
+            current: None,
+            failure: None,
+            folder: None,
+        });
         self.redraw_main();
     }
 
     fn stop_auto(&mut self, target: &ActiveEventLoop) {
         let Some(auto) = self.shared.auto.take() else { return };
-        let (taken, failed) = (auto.schedule.taken(), auto.schedule.failed());
-        log::info!("auto capture ended: {taken} taken, {failed} failed");
+        let (taken, failed, skipped) = (auto.schedule.taken(), auto.schedule.failed(), auto.schedule.skipped());
+        log::info!("auto capture ended: {taken} taken, {failed} failed, {skipped} skipped");
         let mut detail = format!("{taken} {}", t("pictures", "張圖片"));
+        if skipped > 0 {
+            detail += &format!(" · {}", nothing_new(skipped));
+        }
         if failed > 0 {
             detail += &format!(" · {failed} {}", t("failed", "次失敗"));
         }
@@ -197,12 +218,21 @@ impl App {
     }
 
     pub(super) fn auto_captured(&mut self, target: &ActiveEventLoop, run: u32, desktop: Result<Box<Desktop>>) {
-        let Some(auto) = self.shared.auto.as_ref().filter(|auto| auto.run == run) else { return };
+        let Some(auto) = self.shared.auto.as_mut().filter(|auto| auto.run == run) else { return };
         let picture = desktop.and_then(|desktop| Ok((auto.picture(&desktop)?, desktop)));
         let (image, desktop) = match picture {
             Ok(picture) => picture,
             Err(e) => return self.auto_done(target, run, None, Some(format!("{e:#}"))),
         };
+        let image = Arc::new(image);
+        let settings = &self.shared.settings.auto_capture;
+        if settings.skip_unchanged {
+            if auto.kept.as_ref().is_some_and(|kept| !has_changed(kept, &image, settings.ignored_percent)) {
+                auto.schedule.skip(Instant::now());
+                return self.redraw_main();
+            }
+            auto.current = Some(image.clone());
+        }
         let window = desktop.active.as_ref();
         let meta = Meta {
             title: window.map(|w| w.title.clone()).unwrap_or_default(),
@@ -213,7 +243,7 @@ impl App {
             auto: Some(run),
         };
         let tasks: AfterCapture = self.shared.settings.with(auto.workflow.as_deref()).after_capture.unattended();
-        self.finish(target, Arc::new(image), meta, tasks);
+        self.finish(target, image, meta, tasks);
     }
 
     /// One of them is through with everything, and was saved to `path`.
@@ -228,6 +258,9 @@ impl App {
             return failure.into_iter().for_each(|failure| self.fail(target, failure));
         };
         auto.schedule.end(Instant::now(), path.is_some());
+        if let Some(current) = auto.current.take().filter(|_| path.is_some()) {
+            auto.kept = Some(current);
+        }
         auto.folder = path.and_then(|path| path.parent().map(ToOwned::to_owned)).or(auto.folder.take());
         let news = auto.failure.is_none();
         auto.failure.clone_from(&failure);

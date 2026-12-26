@@ -361,6 +361,10 @@ pub struct AutoCapture {
     pub interval_seconds: u32,
     /// Number of captures after which it ends; 0 for no limit.
     pub limit: u32,
+    /// Leaves out what looks like the last one that was kept.
+    pub skip_unchanged: bool,
+    /// Up to which part of the picture a change does not count.
+    pub ignored_percent: f64,
 }
 
 impl AutoCapture {
@@ -370,7 +374,14 @@ impl AutoCapture {
 
 impl Default for AutoCapture {
     fn default() -> Self {
-        Self { action: Action::Fullscreen, workflow: String::new(), interval_seconds: 60, limit: 0 }
+        Self {
+            action: Action::Fullscreen,
+            workflow: String::new(),
+            interval_seconds: 60,
+            limit: 0,
+            skip_unchanged: false,
+            ignored_percent: 0.1,
+        }
     }
 }
 

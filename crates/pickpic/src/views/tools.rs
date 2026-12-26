@@ -1,7 +1,7 @@
 //! The page with small tools: auto capture, making QR codes and checking files.
 
 use super::{bar, card, fit, heading, FULL};
-use crate::app::auto::spoken;
+use crate::app::auto::{nothing_new, spoken};
 use crate::app::{Command, Proxy, Shared};
 use crate::gui::{Cx, ACCENT, DANGER, ON_ACCENT};
 use crate::raster::Pictures;
@@ -48,6 +48,9 @@ fn auto_capture(ui: &mut egui::Ui, shared: &mut Shared) {
             let schedule = &auto.schedule;
             let count = format!("{} {}", schedule.taken(), t("pictures", "張圖片"));
             let mut text = format!("{} · {count}", auto.label());
+            if schedule.skipped() > 0 {
+                text += &format!(" · {}", nothing_new(schedule.skipped()));
+            }
             if let Some(due) = schedule.due() {
                 let left = due.saturating_duration_since(Instant::now()).as_secs_f32().ceil() as u32;
                 if left > 0 {
@@ -95,6 +98,21 @@ fn auto_capture(ui: &mut egui::Ui, shared: &mut Shared) {
         let limit = egui::DragValue::new(&mut auto.limit).range(0..=100_000);
         ui.add(limit.suffix(t(" pictures", " 張")));
         ui.weak(t("0 goes on until you stop it", "0 表示直到手動停止"));
+    });
+    ui.horizontal(|ui| {
+        let label = t("Skip pictures without changes", "略過沒有變化的畫面");
+        let hint = t("Compared with the last picture that was saved", "和上一張存下的圖片比較");
+        ui.checkbox(&mut auto.skip_unchanged, label).on_hover_text(hint);
+        if auto.skip_unchanged {
+            ui.add_space(10.0);
+            ui.label(t("Ignore changes up to", "忽略的變化不超過"));
+            let share = egui::DragValue::new(&mut auto.ignored_percent).range(0.0..=50.0).speed(0.02);
+            let hint = t(
+                "Part of the picture. A little is needed for clocks and blinking cursors; 0 notices every pixel.",
+                "佔畫面的比例。時鐘、閃爍的游標需要一點容許值；0 表示一個像素也算。",
+            );
+            ui.add(share.max_decimals(2).suffix(" %")).on_hover_text(hint);
+        }
     });
     ui.weak(t(
         "Captures are saved with image effects, external programs and uploads as set. They are not copied, and no window or notification appears.",

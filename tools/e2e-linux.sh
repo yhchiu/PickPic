@@ -671,26 +671,26 @@ PERL
     main=$(xdotool search --name '^PickPic$' | tail -1)
     xdotool windowmove "$main" 150 60 windowfocus "$main" sleep 0.8 mousemove 232 464 click 1 sleep 0.6
     look tools
-    xdotool mousemove 600 424 click 1 sleep 0.2 type --delay 20 'https://pickpic.example/?q=1&lang=zh'
+    xdotool mousemove 600 458 click 1 sleep 0.2 type --delay 20 'https://pickpic.example/?q=1&lang=zh'
     sleep 0.5
     look tools-code
     echo untouched | xclip -selection clipboard
     send scan-qr
     until_true overlay_open
-    drag 878 382 1054 558
+    drag 878 416 1054 592
     check "the code can be scanned from the screen" until_true clipboard_is 'https://pickpic.example/?q=1&lang=zh'
-    xdotool windowfocus "$main" mousemove 380 497 click 1
+    xdotool windowfocus "$main" mousemove 380 531 click 1
     check "the code can be copied" until_true clipboard_offers image/png
     echo "$work/code.png" > "$work/chosen"
-    xdotool mousemove 454 497 click 1
+    xdotool mousemove 454 531 click 1
     check "the code can be saved" until_true test -s "$work/code.png"
-    xdotool mousemove 520 497 click 1
+    xdotool mousemove 520 531 click 1
     check "the code can be pinned" until_true xdotool search --name '^PickPic pin$'
     pin=$(xdotool search --name '^PickPic pin$' | tail -1)
     xdotool windowfocus "$pin" sleep 0.3 key Escape
     until_true no_window '^PickPic pin$'
     head -c 3000 /dev/zero | tr '\0' 'x' | xclip -selection clipboard
-    xdotool windowfocus "$main" mousemove 600 424 click 1 sleep 0.2 key ctrl+a sleep 0.1 key ctrl+v sleep 0.6
+    xdotool windowfocus "$main" mousemove 600 458 click 1 sleep 0.2 key ctrl+a sleep 0.1 key ctrl+v sleep 0.6
     look tools-code-too-long
     xdotool key ctrl+a sleep 0.1 key BackSpace
 
@@ -702,7 +702,7 @@ PERL
     done
     sha256=$(sha256sum "$work/download.iso" | cut -d' ' -f1)
     echo "$work/download.iso" > "$work/chosen"
-    xdotool mousemove 410 636 click 1 sleep 1.5 mousemove 700 500 click --repeat 20 5 sleep 0.5
+    xdotool mousemove 410 670 click 1 sleep 1.5 mousemove 700 500 click --repeat 20 5 sleep 0.5
     look tools-checksums
     xdotool mousemove 444 640 click 1
     check "a checksum can be copied" until_true clipboard_is "$sha256"
@@ -723,7 +723,7 @@ PERL
     ended() { test "$(grep -c 'auto capture ended' "$log")" = "$1"; }
     echo untouched | xclip -selection clipboard
     before=$(saved "$pictures")
-    xdotool mousemove 700 400 click --repeat 20 4 sleep 0.4 mousemove 380 302 click 1
+    xdotool mousemove 700 400 click --repeat 20 4 sleep 0.4 mousemove 380 336 click 1
     check "auto capture takes the first picture" until_true taken "$pictures" $((before + 1))
     sleep 0.3
     look auto-running
@@ -783,6 +783,32 @@ PERL
     sleep 1.5
     check "for good" test "$(saved "$pictures/watch")" = "$before"
     check "the clipboard still is left alone" clipboard_is untouched
+
+    # What stands still is kept once.
+    sed -i 's/^skip_unchanged = .*/skip_unchanged = true/' "$settings"
+    restart Watch 0
+    before=$(saved "$pictures/watch")
+    send auto-capture
+    until_true overlay_open
+    drag 540 200 739 299
+    until_true taken "$pictures/watch" $((before + 1))
+    sleep 3.3
+    check "a picture without changes is skipped" test "$(saved "$pictures/watch")" = $((before + 1))
+    send show
+    until_true xdotool search --onlyvisible --name '^PickPic$'
+    main=$(xdotool search --name '^PickPic$' | tail -1)
+    xdotool windowmove "$main" 150 330 windowfocus "$main" sleep 0.8 mousemove 232 734 click 1 sleep 0.6
+    look auto-skipping
+    convert "$work/root.png" -fill red -draw 'rectangle 600,240 640,260' "$work/changed.png"
+    display -window root "$work/changed.png"
+    check "one with changes is kept" until_true taken "$pictures/watch" $((before + 2))
+    sleep 2.3
+    check "also once" test "$(saved "$pictures/watch")" = $((before + 2))
+    send auto-capture
+    until_true ended 1
+    check "the others were counted" sh -c '[ "$(sed -n "s/.*auto capture ended.* \([0-9]*\) skipped$/\1/p" "$0")" -ge 4 ]' "$log"
+    display -window root "$work/root.png"
+    sed -i 's/^skip_unchanged = .*/skip_unchanged = false/' "$settings"
 
     # Uploads, until the server goes away.
     perl "$work/server.pl" & server=$!
