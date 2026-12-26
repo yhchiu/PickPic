@@ -4,7 +4,7 @@
 use crate::effects;
 use crate::figures::{self, Shape, Stamp, Tone};
 use crate::numbering::Numbering;
-use crate::{text, Rect};
+use crate::{output, text, Rect};
 use image::RgbaImage;
 use std::sync::Arc;
 use tiny_skia::{
@@ -142,6 +142,13 @@ impl Bounds {
 
     fn contains(&self, p: Pt) -> bool {
         p.x >= self.min.x && p.x <= self.max.x && p.y >= self.min.y && p.y <= self.max.y
+    }
+
+    /// The part of it that is inside the rectangle, if any.
+    fn common(&self, rect: &Rect) -> Option<Self> {
+        let min = pt(self.min.x.max(rect.x as f32), self.min.y.max(rect.y as f32));
+        let max = pt(self.max.x.min(rect.right() as f32), self.max.y.min(rect.bottom() as f32));
+        (min.x < max.x && min.y < max.y).then_some(Self { min, max })
     }
 
     /// Whole pixels covered, limited to an image of the given size.
@@ -283,6 +290,24 @@ impl Item {
     pub fn translate(&mut self, dx: f32, dy: f32) {
         for p in &mut self.points {
             *p = pt(p.x + dx, p.y + dy);
+        }
+    }
+
+    /// What becomes of it if only these parts of the picture remain.
+    fn within(self, parts: &[Rect]) -> Vec<Self> {
+        let bounds = self.bounds();
+        let touched = |part: &&Rect| bounds.common(part).is_some();
+        let whole = |part: &Rect| bounds.common(part) == Some(bounds);
+        match self.kind {
+            // It changes everything else, wherever it is.
+            Kind::Spotlight => vec![self],
+            // They would mix what is there with the gaps, and leave it half visible.
+            Kind::Blur | Kind::Pixelate | Kind::Erase if !parts.iter().any(whole) => {
+                let pieces = parts.iter().filter_map(|part| bounds.common(part));
+                pieces.map(|piece| Self { points: vec![piece.min, piece.max], ..self.clone() }).collect()
+            }
+            _ if parts.iter().any(|part| touched(&part)) => vec![self],
+            _ => Vec::new(),
         }
     }
 
@@ -653,13 +678,18 @@ impl Document {
         self.below = None;
     }
 
-    /// Part of the picture as a document of its own, which cannot be undone to
-    /// the whole.
-    pub fn part(mut self, area: Rect) -> Self {
-        self.crop(area);
-        self.undo.clear();
-        self.redo.clear();
-        self
+    /// Parts of the picture as a document of its own, which cannot be undone to the
+    /// whole. Between them, it is clear. `None` if no part is inside the picture.
+    pub fn gathered(mut self, parts: &[Rect]) -> Option<Self> {
+        let (parts, area) = output::reach(self.size(), parts)?;
+        let base = output::gather(&self.state.base, &parts)?;
+        let items = self.state.items.drain(..).flat_map(|item| item.within(&parts));
+        let moved = items.map(|mut item| {
+            item.translate(-area.x as f32, -area.y as f32);
+            item
+        });
+        let state = State { base: Arc::new(base), items: moved.collect() };
+        Some(Self { state, undo: Vec::new(), redo: Vec::new(), below: None })
     }
 
     /// Removes a strip that reaches across the whole height or else the whole
@@ -1060,8 +1090,52 @@ mod tests {
         assert_eq!(doc.items()[0].points[0], pt(10.0, 20.0));
         doc.undo();
         assert_eq!(doc.size(), (100, 80));
-        let part = doc.part(Rect::new(20, 10, 60, 500));
+        let part = doc.gathered(&[Rect::new(20, 10, 60, 500)]).unwrap();
         assert_eq!((part.size(), part.can_undo()), ((60, 70), false));
+        assert_eq!(part.items()[0].points[0], pt(10.0, 20.0));
+        assert!(part.gathered(&[Rect::new(500, 0, 10, 10)]).is_none());
+    }
+
+    #[test]
+    fn annotations_stay_with_the_parts_that_are_kept() {
+        let mut doc = doc();
+        doc.add(boxed(Kind::Rect, (12.0, 12.0), (28.0, 28.0)));
+        doc.add(boxed(Kind::Arrow, (25.0, 25.0), (75.0, 65.0)));
+        doc.add(boxed(Kind::Ellipse, (60.0, 5.0), (90.0, 25.0)));
+        doc.add(boxed(Kind::Spotlight, (60.0, 5.0), (90.0, 25.0)));
+        // One in the upper left, one in the lower right.
+        let mut doc = doc.gathered(&[Rect::new(10, 10, 30, 30), Rect::new(60, 50, 30, 30)]).unwrap();
+        assert_eq!((doc.size(), doc.can_undo()), ((80, 70), false));
+        let kinds: Vec<_> = doc.items().iter().map(|i| (i.kind, i.points[0])).collect();
+        let kept = [(Kind::Rect, pt(2.0, 2.0)), (Kind::Arrow, pt(15.0, 15.0)), (Kind::Spotlight, pt(50.0, -5.0))];
+        assert_eq!(kinds, kept);
+        let out = doc.export();
+        // Between them it is clear, also around a spotlight.
+        assert_eq!(([out.get_pixel(5, 60)[3], out.get_pixel(70, 5)[3]]), [0, 0]);
+        assert_eq!((out.get_pixel(25, 5)[3], out.get_pixel(25, 5)[0] < 255), (255, true));
+        assert_eq!(out.get_pixel(40, 35)[3], 255, "the arrow goes across");
+    }
+
+    #[test]
+    fn what_is_hidden_stays_hidden_in_every_part() {
+        let words = |x: u32, y: u32| if (x / 2 + y / 2).is_multiple_of(2) { 0 } else { 255 };
+        let page = RgbaImage::from_fn(100, 80, |x, y| Rgba([words(x, y), words(x, y), words(x, y), 255]));
+        let parts = [Rect::new(0, 0, 40, 80), Rect::new(60, 0, 40, 80)];
+        for kind in [Kind::Blur, Kind::Pixelate, Kind::Erase] {
+            let mut doc = Document::new(page.clone());
+            doc.add(boxed(kind, (20.0, 20.0), (80.0, 60.0)));
+            doc.add(boxed(kind, (2.0, 2.0), (18.0, 18.0)));
+            let mut doc = doc.gathered(&parts).unwrap();
+            assert_eq!(doc.items().len(), 3, "one of them reaches into both parts");
+            let out = doc.export();
+            let grey = |x: u32| (20..60).map(|y| out.get_pixel(x, y)[0]).collect::<Vec<_>>();
+            for x in [20, 30, 39, 60, 70, 79] {
+                let (low, high) = (grey(x).into_iter().min().unwrap(), grey(x).into_iter().max().unwrap());
+                assert!(high - low < 140, "{kind:?} {x}: {low} to {high}");
+                assert!((20..60).all(|y| out.get_pixel(x, y)[3] == 255), "{kind:?} {x}");
+            }
+            assert!((40..60).all(|x| out.get_pixel(x, 40)[3] == 0), "{kind:?}");
+        }
     }
 
     #[test]

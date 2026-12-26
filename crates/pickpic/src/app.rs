@@ -816,11 +816,12 @@ impl App {
             self.last_region = regions.clone();
         }
         if let Some(mut notes) = selection.notes.take().filter(|notes| !notes.is_empty()) {
-            if tasks.open_editor && !pin && regions.len() == 1 {
+            if tasks.open_editor && !pin {
                 // They can still be changed there.
                 let area = selection.desktop.area;
-                let part = notes.into_document().part(rect.translate(-area.x, -area.y));
-                return self.edit(target, part, meta);
+                let parts: Vec<Rect> = regions.iter().map(|part| part.translate(-area.x, -area.y)).collect();
+                let Some(doc) = notes.into_document().gathered(&parts) else { return };
+                return self.edit(target, doc, meta);
             }
             selection.desktop.image = notes.export();
         }

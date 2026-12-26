@@ -208,15 +208,19 @@ pub fn crop(image: &RgbaImage, x: u32, y: u32, w: u32, h: u32) -> RgbaImage {
     image::imageops::crop_imm(image, x, y, w, h).to_image()
 }
 
+/// What of these parts is inside a picture of this size, and the smallest area with all
+/// of them.
+pub fn reach((w, h): (u32, u32), parts: &[Rect]) -> Option<(Vec<Rect>, Rect)> {
+    let whole = Rect::new(0, 0, w, h);
+    let parts: Vec<Rect> = parts.iter().filter_map(|part| part.intersect(&whole)).collect();
+    let area = parts.iter().fold(Rect::default(), |all, part| all.union(part));
+    (!area.is_empty()).then_some((parts, area))
+}
+
 /// Several parts of a picture, with nothing in between: the smallest image that
 /// holds all of them where they were. `None` if no part is inside the picture.
 pub fn gather(image: &RgbaImage, parts: &[Rect]) -> Option<RgbaImage> {
-    let whole = Rect::new(0, 0, image.width(), image.height());
-    let parts: Vec<Rect> = parts.iter().filter_map(|part| part.intersect(&whole)).collect();
-    let area = parts.iter().fold(Rect::default(), |all, part| all.union(part));
-    if parts.is_empty() || area.is_empty() {
-        return None;
-    }
+    let (parts, area) = reach(image.dimensions(), parts)?;
     let mut out = RgbaImage::new(area.w, area.h);
     for part in parts {
         let view = image::imageops::crop_imm(image, part.x as u32, part.y as u32, part.w, part.h);

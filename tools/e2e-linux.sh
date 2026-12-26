@@ -1642,6 +1642,31 @@ if [ "$PICKPIC_E2E_PART" = edit ]; then
     xdotool windowfocus "$editor" key alt+F4
     until_true no_window Editor
 
+    # The same with several regions, between which it is clear.
+    send region
+    until_true overlay_open
+    xdotool key a sleep 0.2 keydown ctrl
+    drag 500 200 599 299
+    drag 700 300 799 399
+    xdotool keyup ctrl sleep 0.4 key r sleep 0.2
+    drag 520 220 560 260
+    drag 720 320 760 360
+    sleep 0.3
+    look several-annotate
+    xdotool mousemove 1126 432 click 1
+    check "several regions continue in the editor" until_true xdotool search --name Editor
+    editor=$(xdotool search --name Editor | head -1)
+    xdotool windowmove "$editor" 100 60 windowfocus "$editor" sleep 0.6 key ctrl+s
+    next
+    check "with all of them" until_true size_is "$file" 300x200
+    check "and what was drawn there" pixel_is "$file" 20 40 E62828
+    check "in each of them" pixel_is "$file" 220 140 E62828
+    clear_at() { [ "$(convert "$file" -format "%[fx:p{$1,$2}.a]" info:)" = 0 ]; }
+    check "it is clear between them" clear_at 150 100
+    look several-editor
+    xdotool windowfocus "$editor" key alt+F4
+    until_true no_window Editor
+
     # A click on the desktop takes the whole screen, with the toolbar inside.
     send region
     until_true overlay_open

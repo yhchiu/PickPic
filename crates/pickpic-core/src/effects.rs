@@ -4,7 +4,7 @@ use crate::annotate::Bounds;
 use crate::{figures, Rect};
 use image::RgbaImage;
 use tiny_skia::{
-    FillRule, FilterQuality, Mask, Paint, PathBuilder, Pattern, PixmapMut, PixmapRef, SpreadMode, Transform,
+    BlendMode, FillRule, FilterQuality, Mask, Paint, PathBuilder, Pattern, PixmapMut, PixmapRef, SpreadMode, Transform,
 };
 
 pub(crate) fn premultiply(image: &mut RgbaImage) {
@@ -97,6 +97,12 @@ pub fn erase(canvas: &mut RgbaImage, area: Rect) {
     let bottom = (y1 < h).then(|| row(y1));
     let left = (x0 > 0).then(|| column(x0 - 1));
     let right = (x1 < w).then(|| column(x1));
+    // If there is something to hide right up to a gap, that is like the edge of the
+    // picture.
+    let solid = (y0..y1).all(|y| (x0..x1).all(|x| canvas.get_pixel(x, y)[3] == 255));
+    let sides = [top, bottom, left, right];
+    let some = sides.iter().flatten().any(|side| side[3] > 0.0);
+    let [top, bottom, left, right] = sides.map(|side| side.filter(|side| !solid || !some || side[3] > 0.0));
 
     // At the edge of the picture the opposite side has to do.
     let pair = |a: Option<[f32; 4]>, b: Option<[f32; 4]>| Some((a.or(b)?, b.or(a)?));
@@ -170,7 +176,7 @@ pub fn magnify(canvas: &mut RgbaImage, lens: Bounds, times: f32) {
     pixmap.fill_path(&oval, &paint, FillRule::Winding, Transform::identity(), None);
 }
 
-/// Darkens everything outside the given areas.
+/// Darkens everything outside the given areas. What is clear stays so.
 pub fn darken_around(canvas: &mut RgbaImage, clear: impl Iterator<Item = Bounds>, percent: u32) {
     let (w, h) = canvas.dimensions();
     let (Some(mut mask), Some(everything)) =
@@ -187,6 +193,7 @@ pub fn darken_around(canvas: &mut RgbaImage, clear: impl Iterator<Item = Bounds>
     mask.invert();
     let mut paint = Paint::default();
     paint.set_color_rgba8(0, 0, 0, (percent.min(100) * 255 / 100) as u8);
+    paint.blend_mode = BlendMode::SourceAtop;
     if let Some(mut pixmap) = PixmapMut::from_bytes(canvas, w, h) {
         pixmap.fill_rect(everything, &paint, Transform::identity(), Some(&mask));
     }
