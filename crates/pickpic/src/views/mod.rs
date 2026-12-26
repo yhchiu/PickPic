@@ -3,6 +3,7 @@
 pub mod annotator;
 pub mod editor;
 pub mod effects;
+mod live;
 pub mod main;
 pub mod options;
 pub mod overlay;
@@ -18,6 +19,7 @@ pub mod workflows;
 use crate::gui::DANGER;
 use egui::{pos2, vec2, Color32, Pos2, Rect, RichText, Sense};
 use pickpic_core::i18n::t;
+use pickpic_core::{output, RgbaImage};
 
 /// Texture coordinates of a whole image.
 pub const FULL: Rect = Rect { min: Pos2::ZERO, max: pos2(1.0, 1.0) };
@@ -30,6 +32,16 @@ const PICTURE_FILES: [&str; 6] = ["png", "jpg", "jpeg", "webp", "bmp", "gif"];
 pub fn fit(size: egui::Vec2, area: Rect) -> Rect {
     let scale = (area.width() / size.x).min(area.height() / size.y).min(1.0);
     Rect::from_center_size(area.center(), size * scale)
+}
+
+/// Puts squares below what is transparent.
+pub(crate) fn squares(image: &mut RgbaImage) {
+    for (x, y, p) in image.enumerate_pixels_mut().filter(|(.., p)| p[3] != 255) {
+        let below = if (x / 8 + y / 8) % 2 == 0 { 200 } else { 235 };
+        let a = p[3] as u32;
+        let [r, g, b] = [p[0], p[1], p[2]].map(|c| ((c as u32 * a + below * (255 - a) + 127) / 255) as u8);
+        *p = output::rgb(r, g, b);
+    }
 }
 
 pub(crate) fn heading(ui: &mut egui::Ui, text: &str) {

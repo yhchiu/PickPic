@@ -68,13 +68,16 @@ pub fn apply_effects(image: Arc<RgbaImage>, meta: Meta, tasks: AfterCapture, set
     });
 }
 
+/// For what is written on a picture that has not been counted yet.
+pub fn effects_context(settings: &Settings, meta: &Meta, width: u32, height: u32) -> naming::Context {
+    let ctx = context(settings, meta, width, height);
+    naming::Context { counter: ctx.counter + 1, ..ctx }
+}
+
 /// `name` is that of the effects, or empty for none.
 pub fn with_effects(image: &RgbaImage, name: &str, meta: &Meta, settings: &Settings) -> Result<RgbaImage> {
-    let mut ctx = context(settings, meta, image.width(), image.height());
-    // It has not been counted yet.
-    ctx.counter += 1;
     match settings.preset(name)? {
-        Some(preset) => preset.apply(image, &ctx),
+        Some(preset) => preset.apply(image, &effects_context(settings, meta, image.width(), image.height())),
         None => Ok(image.clone()),
     }
 }

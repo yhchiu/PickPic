@@ -1,20 +1,24 @@
 //! The annotation editor.
 
 use super::annotator::{draw_tool, icon_button, Annotator, Tool};
-use super::{options, FULL, PICTURE_FILES};
+use super::live::Live;
+use super::main::Page;
+use super::{options, squares, FULL, PICTURE_FILES};
 use crate::app::Command;
 use crate::gui::{Cx, View, ACCENT, DANGER, ON_ACCENT};
-use crate::tasks::Meta;
+use crate::tasks::{self, Meta};
 use egui::{pos2, vec2, Color32, CursorIcon, Event, Key, Modifiers, PointerButton, Pos2, Sense, Stroke, StrokeKind};
 use pickpic_core::annotate::{pt, Document, Kind, Pt};
 use pickpic_core::config::AfterCapture;
 use pickpic_core::i18n::t;
-use pickpic_core::preset::Preset;
+use pickpic_core::preset::{Placement, Preset};
 use pickpic_core::stamps::Stamp;
 use pickpic_core::{Rect, RgbaImage};
 use std::sync::Arc;
 
 const PICTURE: u64 = 1;
+/// What is seen through a picture.
+const SQUARES: u64 = 2;
 
 pub struct Editor {
     notes: Annotator,
@@ -27,14 +31,47 @@ pub struct Editor {
     area_from: Pt,
     /// The tool the area is for.
     area_tool: Tool,
-    /// Points per image pixel; `None` fits the window.
+    /// Points per pixel of what is shown; `None` fits the window.
     zoom: Option<f32>,
     pan: egui::Vec2,
     panning: bool,
     /// Place in the picture that is in the middle of the window.
     middle: Pt,
-    /// Revision of the picture on display.
-    shown: Option<u64>,
+    live: Live,
+    /// Whether to show the effects.
+    preview: bool,
+    /// Size of the picture with squares, in pixels.
+    squares: (u32, u32),
+}
+
+/// How the picture lies in the window.
+#[derive(Clone, Copy)]
+struct Layout {
+    /// The upper left corner of what is shown, and points per pixel of it.
+    origin: Pos2,
+    zoom: f32,
+    placement: Placement,
+}
+
+impl Layout {
+    fn to_image(self, p: Pos2) -> Pt {
+        self.placement.back(pt((p.x - self.origin.x) / self.zoom, (p.y - self.origin.y) / self.zoom))
+    }
+
+    fn to_ui(self, p: Pt) -> Pos2 {
+        let p = self.placement.forth(p);
+        pos2(self.origin.x + p.x * self.zoom, self.origin.y + p.y * self.zoom)
+    }
+
+    /// Points per pixel of the picture without effects.
+    fn scale(self) -> f32 {
+        self.zoom * self.placement.scale()
+    }
+
+    fn shown(self) -> egui::Rect {
+        let (w, h) = self.placement.size;
+        egui::Rect::from_min_size(self.origin, vec2(w as f32, h as f32) * self.zoom)
+    }
 }
 
 impl Editor {
@@ -52,8 +89,31 @@ impl Editor {
             zoom: None,
             pan: egui::Vec2::ZERO,
             panning: false,
-            shown: None,
+            live: Live::new(PICTURE),
+            preview: true,
+            squares: (0, 0),
         }
+    }
+
+    /// Brings what is shown up to date.
+    fn refresh(&mut self, cx: &mut Cx) {
+        // Those tools are for the picture as it is.
+        let plain = !self.preview || matches!(self.notes.tool(), Tool::Crop | Tool::CutOut);
+        let settings = &cx.shared.settings;
+        let preset = if plain { None } else { settings.preset(&self.effects).ok().flatten().cloned() };
+        let settings = preset.as_ref().map(|_| settings.with(self.meta.workflow.as_deref()));
+        let context = |(w, h)| tasks::effects_context(&settings.unwrap_or_default(), &self.meta, w, h);
+        self.live.refresh(&mut self.notes, preset.as_ref(), context, cx);
+    }
+
+    fn layout(&self, area: egui::Rect, ppp: f32) -> Layout {
+        let placement = self.live.placement();
+        let size = vec2(placement.size.0 as f32, placement.size.1 as f32);
+        let zoom = self.zoom.unwrap_or_else(|| super::fit(size / ppp, area.shrink(12.0)).width() / size.x);
+        // Whole physical pixels keep a picture at 100% exact.
+        let origin = area.center() + self.pan - size * zoom / 2.0;
+        let origin = pos2((origin.x * ppp).round() / ppp, (origin.y * ppp).round() / ppp);
+        Layout { origin, zoom, placement }
     }
 
     fn apply_area(&mut self) {
@@ -162,7 +222,7 @@ impl Editor {
         }
     }
 
-    fn style_bar(&mut self, ui: &mut egui::Ui, presets: &[Preset]) {
+    fn style_bar(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         ui.horizontal(|ui| {
             ui.set_min_height(28.0);
             let (hint, apply) = match self.notes.tool() {
@@ -188,7 +248,7 @@ impl Editor {
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (w, h) = self.notes.size();
+                let (w, h) = self.live.placement().size;
                 ui.weak(format!("{w} × {h}"));
                 let fit = ui.selectable_label(self.zoom.is_none(), t("Fit", "符合視窗"));
                 if fit.on_hover_text("Ctrl+0").clicked() {
@@ -197,25 +257,39 @@ impl Editor {
                 if ui.button("100%").clicked() {
                     (self.zoom, self.pan) = (Some(1.0 / ui.ctx().pixels_per_point()), egui::Vec2::ZERO);
                 }
-                if !presets.is_empty() || !self.effects.is_empty() {
-                    let hint = t(
-                        "Applied when you save, copy, upload or finish; not shown here",
-                        "儲存、複製、上傳或完成時才套用，這裡看不到",
-                    );
-                    options::effects(ui, &mut self.effects, presets).on_hover_text(hint);
-                    ui.weak(t("Effects", "圖片效果"));
-                }
+                self.effects_controls(ui, cx);
             });
         });
+    }
+
+    fn effects_controls(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
+        if !self.effects.is_empty() {
+            let (rect, response, color) = icon_button(ui, self.preview, true);
+            draw_eye(ui.painter(), rect, color);
+            if response.on_hover_text(t("Show the effects here", "在這裡顯示效果")).clicked() {
+                self.preview = !self.preview;
+            }
+        }
+        let hint = t(
+            "Applied when you save, copy, upload or finish. Until then you can draw below them",
+            "儲存、複製、上傳或完成時才真正套用，在那之前都可以繼續標註",
+        );
+        let edit = |ui: &mut egui::Ui| {
+            ui.separator();
+            if ui.button(t("Edit the effects…", "編輯圖片效果…")).clicked() {
+                cx.shared.send(Command::ShowPage(Page::Effects));
+                ui.close();
+            }
+        };
+        options::effects(ui, &mut self.effects, &cx.shared.settings.effects, edit).on_hover_text(hint);
+        ui.weak(t("Effects", "圖片效果"));
     }
 
     fn canvas(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let (area, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         let ppp = ui.ctx().pixels_per_point();
-        let (w, h) = self.notes.size();
-        let size = vec2(w as f32, h as f32);
-        let fitted = super::fit(size / ppp, area.shrink(12.0)).width() / size.x;
-
+        self.refresh(cx);
+        let fitted = self.layout(area, ppp).zoom;
         if response.hovered() {
             let (factor, scroll) = ui.input(|i| (i.zoom_delta(), i.smooth_scroll_delta()));
             if factor != 1.0 {
@@ -240,30 +314,29 @@ impl Editor {
             self.pan += response.drag_delta();
             self.panning = !response.drag_stopped();
         }
-        // Whole physical pixels keep a picture at 100% exact.
-        let origin = area.center() + self.pan - size * zoom / 2.0;
-        let origin = pos2((origin.x * ppp).round() / ppp, (origin.y * ppp).round() / ppp);
-        let to_image = |p: Pos2| pt((p.x - origin.x) / zoom, (p.y - origin.y) / zoom);
-        let to_ui = |p: Pt| pos2(origin.x + p.x * zoom, origin.y + p.y * zoom);
-        let middle = to_image(area.center());
-        self.middle = pt(middle.x.clamp(0.0, size.x), middle.y.clamp(0.0, size.y));
+        let layout = self.layout(area, ppp);
+        let middle = layout.to_image(area.center());
+        let (w, h) = self.notes.size();
+        self.middle = pt(middle.x.clamp(0.0, w as f32), middle.y.clamp(0.0, h as f32));
 
         if matches!(self.notes.tool(), Tool::Crop | Tool::CutOut) {
-            self.choose_area(ui, &response, to_image);
+            self.choose_area(ui, &response, |p| layout.to_image(p));
         } else {
-            self.notes.pointer(ui, &response, &to_image, zoom);
+            self.notes.pointer(ui, &response, &|p| layout.to_image(p), layout.scale());
         }
 
-        if self.shown != Some(self.notes.revision()) {
-            cx.pictures.set(PICTURE, Arc::new(self.notes.render()));
-            self.shown = Some(self.notes.revision());
-        }
+        self.refresh(cx);
         let painter = ui.painter_at(area);
         painter.rect_filled(area, 0.0, ui.visuals().extreme_bg_color);
-        // The size may just have changed through a crop.
-        let (w, h) = self.notes.size();
-        let picture = egui::Rect::from_min_size(origin, vec2(w as f32, h as f32) * zoom);
+        // Its size may just have changed.
+        let layout = self.layout(area, ppp);
+        let to_ui = |p: Pt| layout.to_ui(p);
+        let picture = layout.shown();
+        if self.live.is_transparent() {
+            self.paint_squares(&painter, picture.intersect(area), area.size() * ppp, cx);
+        }
         painter.image(egui::TextureId::User(PICTURE), picture, FULL, Color32::WHITE);
+        self.explain(&painter, area, &cx.shared.settings.effects);
 
         self.notes.paint(&painter, to_ui);
         let area = self.area.map(|a| {
@@ -286,7 +359,35 @@ impl Editor {
             }
             painter.rect_stroke(keep, 0.0, Stroke::new(1.5, ACCENT), StrokeKind::Outside);
         }
-        self.notes.text_box(ui, to_ui, zoom);
+        self.notes.text_box(ui, to_ui, layout.scale());
+    }
+
+    /// For what can be seen through the picture, of which `visible` is the part in the
+    /// window. `room` is what they may have to fill, in pixels.
+    fn paint_squares(&mut self, painter: &egui::Painter, visible: egui::Rect, room: egui::Vec2, cx: &mut Cx) {
+        let wanted = (room.x.ceil().max(1.0) as u32, room.y.ceil().max(1.0) as u32);
+        if self.squares != wanted {
+            let mut picture = RgbaImage::new(wanted.0, wanted.1);
+            squares(&mut picture);
+            cx.pictures.set(SQUARES, Arc::new(picture));
+            self.squares = wanted;
+        }
+        let ppp = painter.pixels_per_point();
+        let end = visible.size() * ppp / vec2(wanted.0 as f32, wanted.1 as f32);
+        let part = egui::Rect::from_min_max(Pos2::ZERO, end.to_pos2());
+        painter.image(egui::TextureId::User(SQUARES), visible, part, Color32::WHITE);
+    }
+
+    /// Says why effects cannot be shown.
+    fn explain(&self, painter: &egui::Painter, area: egui::Rect, presets: &[Preset]) {
+        let missing = !self.effects.is_empty() && !presets.iter().any(|preset| preset.name == self.effects);
+        let gone = || format!("{}: {}", t("These image effects do not exist", "找不到這組圖片效果"), self.effects);
+        let Some(reason) = missing.then(gone).or(self.live.failure().map(ToOwned::to_owned)) else { return };
+        let width = area.width() - 48.0;
+        let words = painter.layout(reason, egui::FontId::proportional(14.0), Color32::WHITE, width);
+        let place = egui::Rect::from_min_size(area.min + vec2(12.0, 10.0), words.size() + vec2(24.0, 12.0));
+        painter.rect_filled(place, 6.0, DANGER.gamma_multiply(0.85));
+        painter.galley(place.min + vec2(12.0, 6.0), words, Color32::WHITE);
     }
 
     /// Dragging the part of the picture to keep or remove.
@@ -308,6 +409,20 @@ impl Editor {
             self.area = area.intersect(&Rect::new(0, 0, w, h));
         }
     }
+}
+
+fn draw_eye(painter: &egui::Painter, r: egui::Rect, color: Color32) {
+    let line = Stroke::new(1.6, color);
+    let lid = |up: f32| {
+        let point = |i: i32| {
+            let x = i as f32 / 8.0;
+            r.min + vec2(x, 0.5 - up * (x * std::f32::consts::PI).sin()) * r.size()
+        };
+        painter.line((0..=8).map(point).collect::<Vec<_>>(), line);
+    };
+    lid(0.36);
+    lid(-0.36);
+    painter.circle_filled(r.center(), r.width() * 0.17, color);
 }
 
 /// Asks for a picture to insert, without waiting for the answer.
@@ -332,7 +447,7 @@ impl View for Editor {
         egui::Panel::top("tools").show(ui, |ui| {
             ui.add_space(6.0);
             self.toolbar(ui, cx);
-            self.style_bar(ui, &cx.shared.settings.effects);
+            self.style_bar(ui, cx);
             ui.add_space(4.0);
         });
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.canvas(ui, cx));

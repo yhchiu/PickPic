@@ -68,6 +68,11 @@ pub enum Command {
     Shared(Result<Option<Cast>>),
     Selected(Option<Choice>),
     RedrawOverlays(WindowId),
+    Redraw(WindowId),
+    /// The image effects were changed, which editors may show.
+    EffectsChanged,
+    /// Opens the main window at this page.
+    ShowPage(Page),
     FocusOverlay(WindowId),
     Recorded(Result<Option<Recording>>),
     /// After the external programs, with the reason if one failed.
@@ -1331,6 +1336,20 @@ impl App {
                         gui.window.request_redraw();
                     }
                 }
+            }
+            Command::Redraw(id) => {
+                if let Some(gui) = self.windows.get(&id) {
+                    gui.window.request_redraw();
+                }
+            }
+            Command::EffectsChanged => {
+                for gui in self.windows.values_mut().filter_map(|gui| gui.view.as_any().is::<Editor>().then_some(gui)) {
+                    gui.window.request_redraw();
+                }
+            }
+            Command::ShowPage(page) => {
+                self.show_main(target);
+                self.with_main(|main| main.page = page);
             }
             Command::Recorded(result) => {
                 self.end_job(target);

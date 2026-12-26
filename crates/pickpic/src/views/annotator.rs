@@ -824,8 +824,13 @@ impl Annotator {
     pub fn paint(&self, painter: &egui::Painter, to_ui: impl Fn(Pt) -> Pos2) {
         let Some(item) = self.selected.and_then(|i| self.doc.items().get(i)) else { return };
         let b = item.bounds();
-        let outline = egui::Rect::from_min_max(to_ui(b.min), to_ui(b.max)).expand(3.0);
-        painter.rect_stroke(outline, 0.0, Stroke::new(1.0, ACCENT), StrokeKind::Outside);
+        let corners = [b.min, pt(b.max.x, b.min.y), b.max, pt(b.min.x, b.max.y)].map(&to_ui);
+        if corners[0].y == corners[1].y && corners[0].x < corners[1].x && corners[0].y < corners[3].y {
+            let outline = egui::Rect::from_min_max(corners[0], corners[2]).expand(3.0);
+            painter.rect_stroke(outline, 0.0, Stroke::new(1.0, ACCENT), StrokeKind::Outside);
+        } else {
+            painter.add(egui::Shape::closed_line(around(corners, 3.5), Stroke::new(1.0, ACCENT)));
+        }
         for handle in item.handles() {
             painter.circle(to_ui(handle), 5.0, Color32::WHITE, Stroke::new(1.5, ACCENT));
         }
@@ -854,6 +859,15 @@ impl Annotator {
             self.revision += 1;
         }
     }
+}
+
+/// The corners of a box that may be turned, `by` further out.
+fn around(corners: [Pos2; 4], by: f32) -> Vec<Pos2> {
+    let corner = |i: usize| {
+        let [here, next, before] = [corners[i], corners[(i + 1) % 4], corners[(i + 3) % 4]];
+        here + ((here - next).normalized() + (here - before).normalized()) * by
+    };
+    (0..4).map(corner).collect()
 }
 
 /// Pictures from `first` on, eight in a row; some have a frame. Returns which one
@@ -1074,6 +1088,17 @@ mod tests {
         assert_eq!(constrain(Kind::Rect, pt(10.0, 10.0), pt(40.0, 0.0)), pt(40.0, -20.0));
         let end = constrain(Kind::Line, pt(0.0, 0.0), pt(100.0, 8.0));
         assert!(end.y.abs() < 0.01 && end.x > 99.0);
+    }
+
+    #[test]
+    fn outlines_go_around_turned_boxes() {
+        // One that stands on its tip.
+        let tips = [pos2(0.0, -10.0), pos2(10.0, 0.0), pos2(0.0, 10.0), pos2(-10.0, 0.0)];
+        let out = around(tips, 2.0);
+        for (tip, out) in tips.iter().zip(&out) {
+            let further = out.to_vec2().length() - tip.to_vec2().length();
+            assert!((further - 2.0 * std::f32::consts::SQRT_2).abs() < 0.01, "{out:?}");
+        }
     }
 
     #[test]

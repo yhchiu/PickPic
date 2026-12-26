@@ -12,6 +12,7 @@ use pickpic_core::config::{Action, General, Language, Settings, Theme, Trigger};
 use pickpic_core::history::Entry;
 use pickpic_core::i18n::t;
 use pickpic_core::output::Format;
+use pickpic_core::preset::Preset;
 use pickpic_core::timezone::{self, offset_label, Zone};
 use pickpic_core::{upload, RgbaImage};
 use pickpic_platform::Session;
@@ -73,6 +74,8 @@ enum Thumbnail {
 pub struct Main {
     pub page: Page,
     saved: Settings,
+    /// The image effects that the editors know of.
+    effects: Vec<Preset>,
     search: String,
     zone_search: String,
     thumbnails: HashMap<i64, Thumbnail>,
@@ -89,6 +92,7 @@ impl Main {
         Self {
             page: Page::Capture,
             saved: settings.clone(),
+            effects: settings.effects.clone(),
             search: String::new(),
             zone_search: String::new(),
             thumbnails: HashMap::new(),
@@ -610,6 +614,10 @@ impl View for Main {
         });
         if self.page != Page::Upload {
             std::mem::take(&mut self.servers).leave(cx.shared);
+        }
+        if cx.shared.settings.effects != self.effects {
+            self.effects.clone_from(&cx.shared.settings.effects);
+            cx.shared.send(Command::EffectsChanged);
         }
         // Wait for the end of a drag instead of writing the file at every step.
         if cx.shared.settings != self.saved && !ui.input(|i| i.pointer.any_down()) {

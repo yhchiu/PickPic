@@ -1,6 +1,6 @@
 //! The page that defines sets of image effects, with a preview of each.
 
-use super::{card, fit, heading, name_field, remove_button, FULL, PICTURE_FILES};
+use super::{card, fit, heading, name_field, remove_button, squares, FULL, PICTURE_FILES};
 use crate::app::{Command, Proxy};
 use crate::gui::{Cx, ACCENT, DANGER};
 use egui::{vec2, Color32, RichText, Sense, Slider, Stroke, StrokeKind};
@@ -403,13 +403,7 @@ fn draw(
     let scale = (room.x / w as f32).min(room.y / h as f32).min(1.0);
     let side = |v: u32| ((v as f32 * scale).round() as u32).max(1);
     let mut small = if scale < 1.0 { image::imageops::thumbnail(&image, side(w), side(h)) } else { image };
-    // Squares where it is transparent.
-    for (x, y, p) in small.enumerate_pixels_mut().filter(|(.., p)| p[3] != 255) {
-        let below = if (x / 8 + y / 8) % 2 == 0 { 200 } else { 235 };
-        let a = p[3] as u32;
-        let [r, g, b] = [p[0], p[1], p[2]].map(|c| ((c as u32 * a + below * (255 - a) + 127) / 255) as u8);
-        *p = output::rgb(r, g, b);
-    }
+    squares(&mut small);
     Ok((small, (w, h)))
 }
 

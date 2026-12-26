@@ -294,6 +294,18 @@ bottom = true
 kind = "rotate"
 degrees = 90
 [[effects]]
+name = "Upside down"
+[[effects.steps]]
+kind = "rotate"
+degrees = 180
+[[effects.steps]]
+kind = "scale"
+percent = 150
+[[effects.steps]]
+kind = "border"
+width = 10
+color = [255, 0, 255]
+[[effects]]
 name = "Broken"
 [[effects.steps]]
 kind = "picture"
@@ -309,6 +321,12 @@ action = "region"
 [workflows.after_capture]
 open_editor = true
 effects = "Frame"
+[[workflows]]
+name = "Turned"
+action = "region"
+[workflows.after_capture]
+open_editor = true
+effects = "Upside down"
 [[workflows]]
 name = "Unmarked"
 action = "region"
@@ -370,6 +388,44 @@ TOML
     xdotool windowfocus "$editor" sleep 0.6 key ctrl+s
     next
     check "a saved picture does not get them again" until_true size_is "$file" 220x120
+    xdotool windowfocus "$editor" key alt+F4
+    until_true no_window Editor
+
+    # The editor shows the effects, and what is drawn goes to where the mouse is.
+    send workflow Turned
+    until_true overlay_open
+    drag 540 200 739 299
+    until_true xdotool search --name Editor
+    editor=$(xdotool search --name Editor | head -1)
+    xdotool windowmove "$editor" 100 60 windowfocus "$editor" sleep 0.8
+    on_screen() { # where the border is on the screen
+        "$bin" capture -o "$work/screen.png"
+        convert "$work/screen.png" -fill black +opaque '#FF00FF' -format '%@' info:
+    }
+    place=$(on_screen)
+    check "the editor shows the effects" test "${place%%+*}" = 320x170
+    IFS=x+ read -r _ _ left top <<< "$place"
+    drag $((left + 60)) $((top + 40)) $((left + 160)) $((top + 100))
+    sleep 0.5
+    look editor-turned
+    xdotool key Escape sleep 0.6
+    "$bin" capture "$left,$top,320x170" -o "$work/seen.png"
+    xdotool key ctrl+s
+    next
+    red_at() { [ "$(convert "$1" -format "%[fx:p{$2,$3}.r>0.85&&p{$2,$3}.g<0.2]" info:)" = 1 ]; }
+    check "what was drawn there is saved" until_true red_at "$file" 60 70
+    check "just as it was shown" test "$(compare -metric AE "$file" "$work/seen.png" null: 2>&1)" = 0
+    # Cropping is about the picture as it is, which has the same middle.
+    x=$((left + 160)) y=$((top + 85))
+    xdotool key c sleep 0.6
+    drag $((x - 50)) $((y - 25)) $((x + 49)) $((y + 24))
+    sleep 0.3
+    look editor-crop
+    xdotool key Return sleep 0.8
+    look editor-cropped
+    xdotool key ctrl+s
+    next
+    check "cropping comes before the effects" until_true size_is "$file" 170x95
     xdotool windowfocus "$editor" key alt+F4
     until_true no_window Editor
 

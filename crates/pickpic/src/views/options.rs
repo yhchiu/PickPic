@@ -26,7 +26,7 @@ pub fn after_capture(
         if !presets.is_empty() || !a.effects.is_empty() {
             ui.horizontal(|ui| {
                 ui.label(t("Image effects", "圖片效果"));
-                effects(ui, &mut a.effects, presets);
+                effects(ui, &mut a.effects, presets, |_| {});
             });
         }
         ui.checkbox(&mut a.save_file, t("Save to a file", "儲存成檔案"));
@@ -60,8 +60,13 @@ pub fn after_capture(
     ui.checkbox(&mut a.notify, t("Show a notification", "顯示通知"));
 }
 
-/// A choice of image effects by their name.
-pub fn effects(ui: &mut egui::Ui, chosen: &mut String, presets: &[Preset]) -> egui::Response {
+/// A choice of image effects by their name, with `more` below them.
+pub fn effects(
+    ui: &mut egui::Ui,
+    chosen: &mut String,
+    presets: &[Preset],
+    more: impl FnOnce(&mut egui::Ui),
+) -> egui::Response {
     let none = t("None", "無");
     let missing = !chosen.is_empty() && !presets.iter().any(|preset| preset.name == *chosen);
     let shown = RichText::new(if chosen.is_empty() { none } else { chosen.as_str() });
@@ -71,6 +76,7 @@ pub fn effects(ui: &mut egui::Ui, chosen: &mut String, presets: &[Preset]) -> eg
         for preset in presets {
             ui.selectable_value(chosen, preset.name.clone(), &preset.name);
         }
+        more(ui);
     });
     list.response
 }
