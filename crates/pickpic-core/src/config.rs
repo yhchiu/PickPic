@@ -891,6 +891,7 @@ mod tests {
         let mut settings = Settings::default();
         assert_eq!(settings.preset("").unwrap(), None);
         let steps = crate::preset::Effect::all().to_vec();
+        let count = steps.len();
         settings.effects = vec![Preset { name: "Web".into(), steps }, Preset { name: "Print".into(), steps: vec![] }];
         settings.after_capture.effects = "Print".into();
         let own = AfterCapture { effects: "Web".into(), ..AfterCapture::default() };
@@ -901,7 +902,7 @@ mod tests {
         settings.rename_preset(0, "Site".into());
         let used = |s: &Settings| s.workflows[0].after_capture.as_ref().unwrap().effects.clone();
         assert_eq!((used(&settings).as_str(), settings.after_capture.effects.as_str()), ("Site", "Print"));
-        assert_eq!(settings.preset("Site").unwrap().unwrap().steps.len(), 6);
+        assert_eq!(settings.preset("Site").unwrap().unwrap().steps.len(), count);
         assert!(settings.preset("Web").is_err());
         settings.remove_preset(0);
         assert_eq!((used(&settings).as_str(), settings.after_capture.effects.as_str()), ("", "Print"));
