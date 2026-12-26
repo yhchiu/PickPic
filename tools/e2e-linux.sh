@@ -71,6 +71,12 @@ until_true() { # retries for up to 8 seconds
     done
     return 1
 }
+choices() { # a stand-in for zenity, which rfd falls back to, chooses the files in "chosen"
+    mkdir "$work/bin"
+    printf '#!/bin/sh\ncat "%s"\n' "$work/chosen" > "$work/bin/zenity"
+    chmod +x "$work/bin/zenity"
+    PATH=$work/bin:$PATH
+}
 look() { [ -z "$shots" ] || { mkdir -p "$shots" && "$bin" capture -o "$shots/$1.png"; }; }
 send() { timeout 5 "$bin" "$@" || echo "      no running instance took: $*"; }
 newest() { ls -t "$pictures"/*.png 2>/dev/null | head -1; }
@@ -339,6 +345,7 @@ TOML
     n=0
     next() { n=$((n + 1)) file=$pictures/shot-$n.png; }
     copied_size_is() { xclip -selection clipboard -o -t image/png > "$work/copied.png" && size_is "$work/copied.png" "$1"; }
+    choices
     "$bin" --hidden & app=$!
     pids+=("$app")
     until_true test -S "$XDG_RUNTIME_DIR/pickpic.sock"
@@ -507,6 +514,23 @@ TOML
     check "its colors can be changed" pixel_is "$work/scrap.png" 95 5 DF5FBF
     check "its edge can be torn" clear "$work/scrap.png" 0 100
     [ -z "$shots" ] || cp "$work/card.png" "$work/scrap.png" "$shots/"
+
+    # Files that exist already: first on the command line, then from the page.
+    mkdir "$work/files"
+    convert -size 60x40 xc:'#102030' "$work/files/one.png"
+    convert -size 50x30 xc:'#405060' "$work/files/two.jpg"
+    convert -size 40x20 xc:'#708090' "$work/files/three.gif"
+    echo "no picture" > "$work/files/four.png"
+    sums=$(cd "$work/files" && md5sum -- *.*)
+    ! "$bin" apply Frame "$work"/files/*.* > "$work/applied" 2> "$work/refused"
+    check "effects can be applied to files" test "$(wc -l < "$work/applied")" = 3
+    check "which goes on after one that is no picture" grep -q 'four.png.*not a supported image' "$work/refused"
+    check "a PNG stays one" size_is "$work/files/Frame/one.png" 80x60
+    check "a JPEG stays one" test "$(identify -format '%m %wx%h' "$work/files/Frame/two.jpg")" = "JPEG 70x50"
+    check "a GIF becomes a PNG" size_is "$work/files/Frame/three.png" 60x40
+    check "no file is changed" test "$(cd "$work/files" && md5sum -- *.*)" = "$sums"
+    "$bin" apply Frame "$work/files/one.png" -o "$work/elsewhere" > /dev/null
+    check "they can go elsewhere" size_is "$work/elsewhere/one.png" 80x60
     send show
     until_true xdotool search --name '^PickPic$'
     main=$(xdotool search --name '^PickPic$' | tail -1)
@@ -514,6 +538,26 @@ TOML
     look options
     xdotool mousemove 232 264 click 1 sleep 0.8
     look page
+    printf '%s\n' "$work/files/one.png" "$work/files/two.jpg" > "$work/chosen"
+    xdotool mousemove 832 240 click 1
+    check "several files can be chosen on the page" until_true size_is "$work/files/Frame/one (2).png" 80x60
+    check "and all of them are taken" until_true size_is "$work/files/Frame/two (2).jpg" 70x50
+    sleep 0.5
+    look page-applied
+    convert -size 3000x2000 plasma:fractal "$work/files/large.png"
+    yes "$work/files/large.png" | head -60 > "$work/chosen"
+    xdotool mousemove 832 240 click 1
+    until_true test -s "$work/files/Frame/large (2).png"
+    look page-applying
+    xdotool mousemove 1040 738 click 1
+    results() { ls "$work/files/Frame" | grep -c '^large'; }
+    no_more() { # the current one is finished first
+        count=$(results)
+        sleep 2.5
+        [ "$(results)" = "$count" ] && [ "$count" -lt 30 ]
+    }
+    check "which can be cancelled" until_true no_more
+    look page-cancelled
     has() { grep -qF "$1" "$settings"; }
     lacks() { ! has "$1"; }
     xdotool mousemove 406 382 click 1 sleep 0.4
@@ -581,10 +625,7 @@ while (my $client = $server->accept) {
     close $client;
 }
 PERL
-    mkdir "$work/bin"
-    printf '#!/bin/sh\ncat "%s"\n' "$work/chosen" > "$work/bin/zenity"
-    chmod +x "$work/bin/zenity"
-    PATH=$work/bin:$PATH
+    choices
     "$bin" & app=$!
     pids+=("$app")
     until_true xdotool search --name '^PickPic$'
@@ -626,8 +667,7 @@ PERL
     check "Escape leaves the ruler" until_true overlay_closed
     check "without copying" clipboard_is untouched
 
-    # The page of tools. A stand-in for zenity, which rfd falls back to, chooses
-    # the file whose name is in "chosen".
+    # The page of tools.
     main=$(xdotool search --name '^PickPic$' | tail -1)
     xdotool windowmove "$main" 150 60 windowfocus "$main" sleep 0.8 mousemove 232 464 click 1 sleep 0.6
     look tools

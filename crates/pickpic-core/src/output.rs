@@ -3,9 +3,10 @@
 use crate::Rect;
 use anyhow::{Context as _, Result};
 use image::codecs::png;
-use image::{ExtendedColorType, ImageEncoder, RgbaImage};
+use image::metadata::Orientation;
+use image::{DynamicImage, ExtendedColorType, ImageDecoder, ImageEncoder, ImageReader, Limits, RgbaImage};
 use serde::{Deserialize, Serialize};
-use std::io::Write;
+use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -183,8 +184,19 @@ pub fn encode(image: &RgbaImage, format: Format, compression: &Compression) -> R
     Ok(out)
 }
 
+/// The right way up: cameras store what the sensor sees, and how they were held.
 pub fn decode(bytes: &[u8]) -> Result<RgbaImage> {
-    Ok(image::load_from_memory(bytes).context("not a supported image")?.to_rgba8())
+    let read = || {
+        let mut decoder = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?.into_decoder()?;
+        let mut limits = Limits::default();
+        limits.reserve(decoder.total_bytes())?;
+        decoder.set_limits(limits)?;
+        let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+        let mut image = DynamicImage::from_decoder(decoder)?;
+        image.apply_orientation(orientation);
+        image::ImageResult::Ok(image.into_rgba8())
+    };
+    read().context("not a supported image")
 }
 
 /// An opaque pixel.
@@ -264,6 +276,19 @@ mod tests {
 
     fn sample() -> RgbaImage {
         RgbaImage::from_fn(17, 9, |x, y| Rgba([x as u8 * 10, y as u8 * 20, 77, 255]))
+    }
+
+    #[test]
+    fn photos_are_the_right_way_up() {
+        // Taller than wide, but stored lying down with the note "turn me clockwise".
+        let stored = RgbaImage::from_fn(32, 16, |x, _| if x < 16 { rgb(250, 0, 0) } else { rgb(0, 0, 250) });
+        let mut photo = encode(&stored, Format::Jpeg, &Compression::default()).unwrap();
+        let mut note = b"\xFF\xE1\x00\x22Exif\0\0MM\x00\x2A\x00\x00\x00\x08\x00\x01".to_vec();
+        note.extend(b"\x01\x12\x00\x03\x00\x00\x00\x01\x00\x06\x00\x00\x00\x00\x00\x00");
+        photo.splice(2..2, note);
+        let photo = decode(&photo).unwrap();
+        assert_eq!(photo.dimensions(), (16, 32));
+        assert!(photo.get_pixel(8, 4)[0] > 200 && photo.get_pixel(8, 28)[2] > 200);
     }
 
     #[test]

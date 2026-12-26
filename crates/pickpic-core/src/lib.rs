@@ -2,6 +2,7 @@
 //! the display server, so all of it is testable on a headless machine.
 
 pub mod annotate;
+pub mod batch;
 pub mod checksum;
 pub mod clock;
 pub mod colors;

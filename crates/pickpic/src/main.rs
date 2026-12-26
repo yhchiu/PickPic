@@ -17,12 +17,13 @@ mod tasks;
 mod tray;
 mod views;
 
-use anyhow::{Context as _, Result};
+use anyhow::{ensure, Context as _, Result};
 use app::{App, Command};
 use cli::{Area, Cli};
+use pickpic_core::batch::Batch;
 use pickpic_core::config::{Paths, Settings};
 use pickpic_core::output::{self, Format};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use tasks::Meta;
 
@@ -53,6 +54,7 @@ fn main() -> ExitCode {
         }
         Cli::ReadText(file) => reading::print(&file),
         Cli::Checksum(file) => views::tools::print(&file),
+        Cli::Apply { name, files, folder } => apply(&name, files, folder),
         Cli::Start { hidden } => start(None, hidden),
         Cli::Message(message) => start(Some(message), true),
     };
@@ -86,6 +88,24 @@ fn capture(area: Area, path: &Path, cursor: bool, quality: Option<u8>, effects: 
     }
     std::fs::write(path, output::encode(&image, format, &compression)?)
         .with_context(|| format!("cannot write {}", path.display()))
+}
+
+/// Applies image effects to files, and prints where the results are.
+fn apply(name: &str, files: Vec<PathBuf>, folder: Option<PathBuf>) -> Result<()> {
+    let paths = Paths::discover(pickpic_platform::user_dirs());
+    let settings = Settings::load(&paths.settings_file());
+    let preset = settings.preset(name)?.context("there are no effects without a name")?.clone();
+    let count = files.len();
+    let mut failed = 0;
+    Batch { files, preset, folder, settings }.run(&Default::default(), |file, result| match result {
+        Ok(path) => println!("{}", path.display()),
+        Err(e) => {
+            failed += 1;
+            eprintln!("pickpic: {}: {e:#}", file.display());
+        }
+    });
+    ensure!(failed == 0, "{failed} of {count} files did not work");
+    Ok(())
 }
 
 /// Hands the message to a running instance or becomes the instance.

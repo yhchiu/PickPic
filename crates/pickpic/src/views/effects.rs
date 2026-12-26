@@ -1,7 +1,7 @@
 //! The page that defines sets of image effects, with a preview of each.
 
-use super::{card, fit, heading, name_field, remove_button, squares, FULL, PICTURE_FILES};
-use crate::app::{Command, Proxy};
+use super::{bar, card, fit, heading, name_field, remove_button, squares, FULL, PICTURE_FILES};
+use crate::app::{Command, Proxy, Shared};
 use crate::gui::{Cx, ACCENT, DANGER};
 use egui::{vec2, Color32, RichText, Sense, Slider, Stroke, StrokeKind};
 use pickpic_core::config::Settings;
@@ -45,7 +45,7 @@ pub fn page(ui: &mut egui::Ui, cx: &mut Cx, previews: &mut Previews) {
     for index in 0..names.len() {
         ui.push_id(index, |ui| {
             card(ui, &names[index], |ui| {
-                change = general_part(ui, &cx.shared.settings, index, &names).or(change.take());
+                change = general_part(ui, cx.shared, index, &names).or(change.take());
                 ui.add_space(4.0);
                 ui.horizontal_top(|ui| {
                     ui.vertical(|ui| {
@@ -70,7 +70,8 @@ pub fn page(ui: &mut egui::Ui, cx: &mut Cx, previews: &mut Previews) {
     }
 }
 
-fn general_part(ui: &mut egui::Ui, settings: &Settings, index: usize, names: &[String]) -> Option<Change> {
+fn general_part(ui: &mut egui::Ui, shared: &Shared, index: usize, names: &[String]) -> Option<Change> {
+    let settings = &shared.settings;
     let mut change: Option<Change> = None;
     ui.horizontal(|ui| {
         ui.label(t("Name", "名稱"));
@@ -82,6 +83,15 @@ fn general_part(ui: &mut egui::Ui, settings: &Settings, index: usize, names: &[S
         if ui.checkbox(&mut on, t("Apply to every capture", "每次擷取都套用")).changed() {
             let chosen = if on { names[index].clone() } else { String::new() };
             change = Some(Box::new(move |s| s.after_capture.effects = chosen));
+        }
+        let button = egui::Button::new(t("Apply to files…", "套用到檔案…"));
+        let ready = shared.batch.is_none() && !settings.effects[index].steps.is_empty();
+        let hint = t(
+            "Choose any number of pictures. The results go to a folder next to them, and the files stay as they are.",
+            "可一次選取多張圖片。結果存到圖片旁邊的資料夾，原檔不變。",
+        );
+        if ui.add_enabled(ready, button).on_hover_text(hint).clicked() {
+            choose_files(shared.proxy.clone(), names[index].clone());
         }
         if remove_button(ui, "remove") {
             change = Some(Box::new(move |s| s.remove_preset(index)));
@@ -323,6 +333,36 @@ fn places(ui: &mut egui::Ui, chosen: &mut Place) {
         };
         ui.painter().rect_filled(mark, 1.5, color);
     }
+}
+
+fn choose_files(proxy: Proxy, name: String) {
+    std::thread::spawn(move || {
+        let dialog = rfd::FileDialog::new().add_filter(t("Pictures", "圖片"), &PICTURE_FILES);
+        if let Some(files) = dialog.pick_files() {
+            let _ = proxy.send_event(Command::ApplyToFiles(name, files));
+        }
+    });
+}
+
+/// Below every page of the main window, while files get their effects.
+pub fn strip(ui: &mut egui::Ui, shared: &Shared) {
+    let Some(batch) = &shared.batch else { return };
+    let frame = egui::Frame::NONE.fill(ui.visuals().faint_bg_color).inner_margin(egui::Margin::symmetric(20, 10));
+    egui::Panel::bottom("batch").resizable(false).frame(frame).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(t("Applying image effects", "正在套用圖片效果")).strong());
+            let done = batch.progress.done();
+            ui.label(format!("{} — {done} / {}", batch.name, batch.total));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let button = egui::Button::new(t("Cancel", "取消")).small();
+                if ui.add_enabled(!batch.progress.is_stopped(), button).clicked() {
+                    batch.progress.stop();
+                }
+                bar(ui, ui.available_width(), done as f32 / batch.total.max(1) as f32, ACCENT);
+            });
+        });
+    });
+    ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
 }
 
 fn browse(proxy: Proxy, preset: String, index: usize) {

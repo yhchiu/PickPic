@@ -23,6 +23,7 @@ use crate::views::transfers::Transfers;
 use anyhow::{Context as _, Result};
 use auto::Auto;
 use pickpic_core::annotate::Document;
+use pickpic_core::batch::{self, Batch};
 use pickpic_core::config::{Action, AfterCapture, Language, Paths, RecordFormat, Settings, Trigger, Workflow};
 use pickpic_core::history::{Entry, History};
 use pickpic_core::i18n::{self, t};
@@ -73,6 +74,9 @@ pub enum Command {
     EffectsChanged,
     /// Opens the main window at this page.
     ShowPage(Page),
+    /// The image effects of this name to these files.
+    ApplyToFiles(String, Vec<PathBuf>),
+    Applied(Applied),
     FocusOverlay(WindowId),
     Recorded(Result<Option<Recording>>),
     /// After the external programs, with the reason if one failed.
@@ -163,6 +167,23 @@ pub struct Shared {
     pub auto: Option<Auto>,
     /// Uploads in progress, in the order in which they started.
     pub transfers: Vec<Transfer>,
+    pub batch: Option<Applying>,
+}
+
+/// Image effects on their way to files.
+pub struct Applying {
+    /// That of the effects.
+    pub name: String,
+    pub total: usize,
+    pub progress: Arc<batch::Progress>,
+}
+
+/// What became of the files.
+#[derive(Default)]
+pub struct Applied {
+    saved: Vec<PathBuf>,
+    /// Why the others were left out.
+    failed: Vec<String>,
 }
 
 /// The user's own stamps, read when they are first needed.
@@ -267,6 +288,7 @@ impl App {
             tray: false,
             auto: None,
             transfers: Vec::new(),
+            batch: None,
             settings,
             paths,
             proxy,
@@ -379,7 +401,7 @@ impl App {
             self.main = None;
             let stay = self.background || (self.shared.tray && self.shared.settings.general.close_to_tray);
             if !stay && self.job.is_none() {
-                if self.shared.transfers.is_empty() {
+                if self.is_settled() {
                     return target.exit();
                 }
                 log::info!("the program ends when everything is uploaded");
@@ -545,12 +567,21 @@ impl App {
             return target.exit();
         }
         self.leaving = Some(Leaving::Cancelled(Instant::now() + Duration::from_secs(5)));
+        // The current file is finished, so that no half is left behind.
+        if let Some(batch) = &self.shared.batch {
+            batch.progress.stop();
+        }
         self.cancel_uploads(target);
+    }
+
+    /// Whether nothing is on its way to a server or a file.
+    fn is_settled(&self) -> bool {
+        self.shared.transfers.is_empty() && self.shared.batch.is_none()
     }
 
     /// Whether nothing is left to do before the program ends, or when to look again.
     fn has_left(&mut self, now: Instant) -> Result<bool, Instant> {
-        let settled = self.shared.transfers.is_empty();
+        let settled = self.is_settled();
         match self.leaving {
             None => Ok(false),
             Some(Leaving::Cancelled(until)) if settled || until <= now => Ok(true),
@@ -1054,6 +1085,58 @@ impl App {
         }
     }
 
+    /// Applies the image effects of this name to files, one batch at a time.
+    fn apply_to_files(&mut self, target: &ActiveEventLoop, name: &str, files: Vec<PathBuf>) {
+        let settings = self.shared.settings.clone();
+        let preset = match settings.preset(name) {
+            Ok(Some(preset)) => preset.clone(),
+            Ok(None) => return,
+            Err(e) => return self.fail(target, format!("{e:#}")),
+        };
+        if self.shared.batch.is_some() || files.is_empty() {
+            return;
+        }
+        let progress = Arc::new(batch::Progress::default());
+        let applying = Applying { name: name.to_owned(), total: files.len(), progress: progress.clone() };
+        self.shared.batch = Some(applying);
+        let batch = Batch { files, preset, folder: None, settings };
+        let proxy = self.shared.proxy.clone();
+        std::thread::spawn(move || {
+            let mut applied = Applied::default();
+            batch.run(&progress, |file, result| match result {
+                Ok(path) => applied.saved.push(path),
+                Err(e) => {
+                    let name = file.file_name().unwrap_or_default().to_string_lossy();
+                    applied.failed.push(format!("{name}: {e:#}"));
+                }
+            });
+            let _ = proxy.send_event(Command::Applied(applied));
+        });
+    }
+
+    fn applied(&mut self, target: &ActiveEventLoop, applied: Applied) {
+        let Some(batch) = self.shared.batch.take() else { return };
+        let Applied { saved, failed } = applied;
+        failed.iter().for_each(|reason| log::error!("{} — {reason}", batch.name));
+        let count = format!("{} / {}{}", saved.len(), batch.total, t(" files", " 個檔案"));
+        let (title, detail) = match &failed[..] {
+            [] if batch.progress.is_stopped() => (t("Cancelled", "已取消"), format!("{count} — {}", batch.name)),
+            [] => (t("Image effects applied", "已套用圖片效果"), format!("{count} — {}", batch.name)),
+            [first, rest @ ..] => {
+                let more = format!("{}{}{}", t(" and ", "，另有 "), rest.len(), t(" more", " 個"));
+                let more = if rest.is_empty() { String::new() } else { more };
+                (t("Some files did not work", "部分檔案沒有成功"), format!("{count}\n{first}{more}"))
+            }
+        };
+        let folder = saved.first().and_then(|path| path.parent()).map(Path::to_owned);
+        let mut toast = Toast { target: folder, error: !failed.is_empty(), ..Toast::new(title, detail) };
+        if toast.error {
+            toast.until += Duration::from_secs(4);
+        }
+        self.show_toast(target, toast);
+        self.redraw_main();
+    }
+
     fn edit(&mut self, target: &ActiveEventLoop, doc: Document, meta: Meta) {
         let room = target.primary_monitor().map_or((1200.0, 800.0), |m| {
             let size = m.size().to_logical::<f64>(m.scale_factor());
@@ -1347,6 +1430,8 @@ impl App {
                     gui.window.request_redraw();
                 }
             }
+            Command::ApplyToFiles(name, files) => self.apply_to_files(target, &name, files),
+            Command::Applied(applied) => self.applied(target, applied),
             Command::ShowPage(page) => {
                 self.show_main(target);
                 self.with_main(|main| main.page = page);

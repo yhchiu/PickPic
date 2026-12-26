@@ -15,6 +15,10 @@ Usage:
   pickpic open FILE           Edit an image
   pickpic upload FILE         Upload a file to the chosen destination
   pickpic read-text FILE      Print the text in an image
+  pickpic apply NAME FILE... [-o FOLDER]
+                              Apply the image effects of that name to files. The
+                              results go to the folder, or to one next to each
+                              file. No file is ever changed or replaced
   pickpic checksum FILE       Print CRC-32, MD5, SHA-1, SHA-256 and SHA-512
   pickpic pause               Pause or resume the recording in progress
   pickpic show|folder|quit    Control the running instance
@@ -51,6 +55,12 @@ pub enum Cli {
     Message(String),
     ReadText(PathBuf),
     Checksum(PathBuf),
+    /// The image effects of this name.
+    Apply {
+        name: String,
+        files: Vec<PathBuf>,
+        folder: Option<PathBuf>,
+    },
     Capture {
         area: Area,
         output: PathBuf,
@@ -81,6 +91,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli> {
             None => Cli::Message(first),
         },
         "checksum" => Cli::Checksum(args.next().context("checksum needs a file")?.into()),
+        "apply" => return parse_apply(args),
         "capture" => return parse_capture(args),
         "show" | "folder" | "quit" => Cli::Message(first),
         id if Action::from_id(id).is_some() => Cli::Message(first),
@@ -92,6 +103,21 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli> {
         bail!("unexpected argument {extra:?}");
     }
     Ok(cli)
+}
+
+fn parse_apply(mut args: impl Iterator<Item = String>) -> Result<Cli> {
+    let name = args.next().filter(|name| !name.is_empty()).context("apply needs the name of image effects")?;
+    let (mut files, mut folder) = (Vec::new(), None);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-o" | "--output" => folder = Some(args.next().context("--output needs a folder")?.into()),
+            _ => files.push(arg.into()),
+        }
+    }
+    if files.is_empty() {
+        bail!("apply needs a file");
+    }
+    Ok(Cli::Apply { name, files, folder })
 }
 
 fn parse_capture(mut args: impl Iterator<Item = String>) -> Result<Cli> {
@@ -144,6 +170,13 @@ mod tests {
         assert_eq!(run("read-text a.png").unwrap(), Cli::ReadText("a.png".into()));
         assert_eq!(run("checksum a.iso").unwrap(), Cli::Checksum("a.iso".into()));
         assert!(run("checksum").is_err());
+        let apply = |files: &[&str], folder: Option<&str>| {
+            let files = files.iter().map(Into::into).collect();
+            Cli::Apply { name: "Web".into(), files, folder: folder.map(Into::into) }
+        };
+        assert_eq!(run("apply Web a.png -o out b.jpg").unwrap(), apply(&["a.png", "b.jpg"], Some("out")));
+        assert_eq!(run("apply Web a.png").unwrap(), apply(&["a.png"], None));
+        assert!(run("apply").is_err() && run("apply Web").is_err() && run("apply Web a.png -o").is_err());
         let named = parse(["workflow".to_owned(), "My docs".to_owned()]);
         assert_eq!(named.unwrap(), Cli::Message("workflow\nMy docs".into()));
         assert!(run("workflow").is_err());

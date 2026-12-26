@@ -141,10 +141,14 @@ pub fn sanitize(name: &str) -> String {
     cleaned.trim().to_owned()
 }
 
-/// Finalises a whole file name: sanitised, never empty, and never a reserved
-/// Windows device name.
 pub fn file_stem(pattern: &str, ctx: &Context) -> String {
-    let stem = sanitize(&expand(pattern, ctx));
+    safe(&expand(pattern, ctx))
+}
+
+/// Finalises a whole name for a file or folder: sanitised, never empty, and never a
+/// reserved Windows device name.
+pub fn safe(name: &str) -> String {
+    let stem = sanitize(name);
     let stem = stem.trim_end_matches(['.', ' ']);
     let base = stem.split('.').next().unwrap_or("").to_ascii_uppercase();
     let numbered =

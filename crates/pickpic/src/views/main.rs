@@ -593,6 +593,7 @@ impl View for Main {
         let side = egui::Frame::NONE.fill(ui.visuals().faint_bg_color).inner_margin(egui::Margin::symmetric(12, 0));
         egui::Panel::left("pages").exact_size(168.0).resizable(false).frame(side).show(ui, |ui| self.sidebar(ui, cx));
         transfers::strip(ui, cx.shared);
+        effects::strip(ui, cx.shared);
         let page = egui::Frame::NONE.fill(ui.visuals().panel_fill).inner_margin(egui::Margin::same(20));
         egui::CentralPanel::default().frame(page).show(ui, |ui| {
             // The history scrolls by itself.
