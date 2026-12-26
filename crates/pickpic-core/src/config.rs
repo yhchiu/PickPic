@@ -2,6 +2,7 @@
 //! their default, so files survive both upgrades and downgrades.
 
 use crate::i18n::t;
+use crate::lookup::Site;
 use crate::output::{Compression, Format};
 use crate::preset::Preset;
 use crate::program::Program;
@@ -433,6 +434,8 @@ pub struct Settings {
     pub effects: Vec<Preset>,
     pub programs: Vec<Program>,
     pub servers: Vec<Server>,
+    /// Where text can be sent that was read in a picture.
+    pub sites: Vec<Site>,
     pub workflows: Vec<Workflow>,
 }
 
@@ -456,6 +459,7 @@ impl Default for Settings {
             effects: Vec::new(),
             programs: Vec::new(),
             servers: Vec::new(),
+            sites: Site::usual(),
             workflows: Vec::new(),
         }
     }
@@ -906,6 +910,21 @@ mod tests {
         assert!(settings.preset("Web").is_err());
         settings.remove_preset(0);
         assert_eq!((used(&settings).as_str(), settings.after_capture.effects.as_str()), ("", "Print"));
+    }
+
+    #[test]
+    fn sites_can_be_changed_and_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        std::fs::write(&path, "[general]\nshow_text = true\n").unwrap();
+        let mut settings = Settings::load(&path);
+        assert_eq!(settings.sites, Site::usual());
+        settings.sites.remove(0);
+        settings.save(&path).unwrap();
+        assert_eq!(Settings::load(&path).sites, Site::usual()[1..]);
+        settings.sites.clear();
+        settings.save(&path).unwrap();
+        assert_eq!(Settings::load(&path).sites, []);
     }
 
     #[test]

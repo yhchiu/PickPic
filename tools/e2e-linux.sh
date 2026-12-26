@@ -1307,6 +1307,10 @@ save_file = true
 copy_image = true
 read_text = true
 TOML
+    mkdir "$work/bin"
+    printf '#!/bin/sh\necho "$1" > "%s"\n' "$work/visited" > "$work/bin/xdg-open"
+    chmod +x "$work/bin/xdg-open"
+    PATH=$work/bin:$PATH
     font=$(fc-list | grep -i zenhei | head -1 | cut -d: -f1)
     printf '選取區域時可以直接標註\n完成後照平常的設定存檔。\nError 404: Page not found' > "$work/expected"
     convert -background '#202428' -fill '#E0E0E0' -font "$font" -pointsize 16 label:"$(cat "$work/expected")" \
@@ -1361,6 +1365,19 @@ TOML
     text=$(window | tail -1)
     xdotool windowmove "$text" 100 360 windowfocus "$text" sleep 0.6
     look text
+    # Sent to a site: all of it, or only what is selected.
+    visited() { [ "$(cat "$work/visited" 2>/dev/null)" = "$1" ]; }
+    check "nothing is sent by itself" test ! -e "$work/visited"
+    plain=https://translate.google.com/?sl=auto
+    encoded=$(printf %s "$(cat "$work/expected")" | od -An -v -tx1 | tr -d ' \n' | tr a-f A-F | sed 's/../%&/g' |
+        perl -pe 's/%([2-7][0-9A-F])/my $c = chr hex $1; $c =~ m{[A-Za-z0-9._~-]} ? $c : "%$1"/ge')
+    xdotool mousemove 424 740 click 1
+    check "the text can be translated" until_true visited "$plain&tl=en&op=translate&text=$encoded"
+    xdotool mousemove 400 400 click 1 sleep 0.2 key ctrl+End sleep 0.1 key --repeat 9 --delay 30 shift+Left
+    sleep 0.3
+    look text-selected
+    xdotool mousemove 500 740 click 1
+    check "a part of it can be searched" until_true visited 'https://www.google.com/search?q=not%20found'
     # Joined, changed and copied again.
     xdotool mousemove 223 740 click 1 sleep 0.4 mousemove 400 400 click 1 sleep 0.2 key ctrl+End type ' OK'
     sleep 0.3

@@ -11,6 +11,7 @@ use egui::{pos2, vec2, Color32, RichText, Sense, Stroke, StrokeKind};
 use pickpic_core::config::{Action, General, Language, Settings, Theme, Trigger};
 use pickpic_core::history::Entry;
 use pickpic_core::i18n::t;
+use pickpic_core::lookup::Site;
 use pickpic_core::output::Format;
 use pickpic_core::preset::Preset;
 use pickpic_core::timezone::{self, offset_label, Zone};
@@ -577,11 +578,51 @@ impl Main {
         card(ui, t("Reading text", "辨識文字"), |ui| {
             let label = t("Show the text in a window, to check and change it", "顯示結果視窗，可檢查並修改");
             ui.checkbox(&mut shared.settings.general.show_text, label);
+            ui.add_space(4.0);
+            sites(ui, &mut shared.settings.sites);
         });
         if ui.button(t("Quit PickPic", "結束 PickPic")).clicked() {
             shared.send(Command::Quit);
         }
     }
+}
+
+/// Where the window with the text can send it.
+fn sites(ui: &mut egui::Ui, sites: &mut Vec<Site>) {
+    ui.label(t("Buttons that open a site with the text:", "把文字送到網站的按鈕："));
+    let mut removed = None;
+    for (index, site) in sites.iter_mut().enumerate() {
+        ui.push_id(index, |ui| {
+            ui.horizontal(|ui| {
+                let mut name = if site.name.is_empty() { String::new() } else { site.label().to_owned() };
+                let field = egui::TextEdit::singleline(&mut name).desired_width(110.0);
+                if ui.add(field.hint_text(site.host())).changed() {
+                    site.name = name;
+                }
+                let color = (!site.is_usable()).then_some(DANGER);
+                let address = egui::TextEdit::singleline(&mut site.url).desired_width(400.0);
+                ui.add(address.text_color_opt(color).hint_text("https://www.example.com/?q={text}"));
+                if ui.button(t("Remove", "移除")).clicked() {
+                    removed = Some(index);
+                }
+            });
+        });
+    }
+    if let Some(index) = removed {
+        sites.remove(index);
+    }
+    ui.horizontal(|ui| {
+        if ui.button(t("Add a site", "新增網站")).clicked() {
+            sites.push(Site { name: t("Site", "網站").to_owned(), url: String::new() });
+        }
+        if *sites != Site::usual() && ui.button(t("Back to the usual ones", "還原預設")).clicked() {
+            *sites = Site::usual();
+        }
+    });
+    ui.weak(t(
+        "{text} is replaced by the text and {language} by the language of this program. Nothing is sent before you click such a button.",
+        "{text} 會換成文字，{language} 會換成本程式的語言。按下按鈕之前不會送出任何內容。",
+    ));
 }
 
 impl View for Main {

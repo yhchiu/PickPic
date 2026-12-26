@@ -1,9 +1,12 @@
 //! Shows the text that was read in a picture, to check, change and copy it.
 
 use super::bar;
+use crate::app::Command;
 use crate::gui::{Cx, View, ACCENT, DANGER, ON_ACCENT};
+use crate::tasks;
 use egui::{Event, Key, RichText};
 use pickpic_core::i18n::t;
+use pickpic_core::lookup::Visit;
 use pickpic_core::ocr::{self, Progress};
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,6 +14,8 @@ use std::time::Duration;
 pub struct TextWindow {
     state: State,
     progress: Arc<Progress>,
+    /// The part of the text that was selected when a button was pressed.
+    chosen: String,
 }
 
 enum State {
@@ -29,11 +34,11 @@ enum State {
 
 impl TextWindow {
     pub fn new(progress: Arc<Progress>) -> Self {
-        Self { state: State::Reading, progress }
+        Self { state: State::Reading, progress, chosen: String::new() }
     }
 
     pub fn unavailable(reason: String) -> Self {
-        Self { state: State::Unavailable(reason), progress: Arc::default() }
+        Self { state: State::Unavailable(reason), progress: Arc::default(), chosen: String::new() }
     }
 
     pub fn show(&mut self, text: anyhow::Result<String>, copied: bool) {
@@ -62,11 +67,36 @@ impl TextWindow {
         if ui.add_enabled(text != original, egui::Button::new(t("As it was read", "還原"))).clicked() {
             text.clone_from(original);
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if copied.as_ref() == Some(text) && !text.is_empty() {
-                ui.weak(t("Copied", "已複製"));
+        if !cx.shared.settings.sites.is_empty() {
+            ui.separator();
+        }
+        for site in &cx.shared.settings.sites {
+            let part = if self.chosen.trim().is_empty() { text.as_str() } else { self.chosen.as_str() };
+            let button = egui::Button::new(site.label());
+            let hint = format!(
+                "{} {}\n{}",
+                t("Sends the text, or the part that is selected, to", "把文字（或選取的部分）送到"),
+                site.host(),
+                t("Opens in the browser", "以瀏覽器開啟"),
+            );
+            let ready = site.is_usable() && !part.trim().is_empty();
+            if !ui.add_enabled(ready, button).on_hover_text(hint).clicked() {
+                continue;
             }
-        });
+            match site.visit(part) {
+                Visit::WithText(url) => tasks::open_external(url),
+                Visit::Paste(url) => {
+                    cx.shared.clipboard.set_text(part);
+                    let title = t("The text was copied", "已複製文字").to_owned();
+                    let detail = format!("{} {}", t("Paste it on the page of", "請貼到開啟的網頁："), site.host());
+                    cx.shared.send(Command::Notify(title, detail));
+                    tasks::open_external(url);
+                }
+            }
+        }
+        if copied.as_ref() == Some(text) && !text.is_empty() {
+            ui.weak(t("Copied", "已複製"));
+        }
     }
 }
 
@@ -86,7 +116,7 @@ impl View for TextWindow {
         let margin = egui::Margin::symmetric(12, 8);
         let frame = egui::Frame::NONE.fill(ui.visuals().panel_fill).inner_margin(margin);
         if matches!(self.state, State::Read { .. }) {
-            egui::Panel::bottom("buttons").frame(frame).show(ui, |ui| ui.horizontal(|ui| self.buttons(ui, cx)));
+            egui::Panel::bottom("buttons").frame(frame).show(ui, |ui| ui.horizontal_wrapped(|ui| self.buttons(ui, cx)));
         }
         egui::CentralPanel::default().frame(frame).show(ui, |ui| match &mut self.state {
             State::Reading => {
@@ -105,7 +135,14 @@ impl View for TextWindow {
                 }
                 egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                     let field = egui::TextEdit::multiline(text).font(egui::FontId::proportional(15.0));
-                    ui.add_sized(ui.available_size(), field.frame(egui::Frame::NONE));
+                    let field = ui.add_sized(ui.available_size(), field.frame(egui::Frame::NONE));
+                    // A click on a button takes the focus away, but is about the selection.
+                    let range = || egui::TextEdit::load_state(ui.ctx(), field.id)?.cursor.char_range();
+                    if field.has_focus() {
+                        self.chosen = range().map(|range| range.slice_str(text).to_owned()).unwrap_or_default();
+                    } else if ui.input(|i| !i.pointer.any_down() && !i.pointer.any_released()) {
+                        self.chosen.clear();
+                    }
                 });
             }
             State::Failed(reason) => {
