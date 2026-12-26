@@ -64,6 +64,8 @@ pub struct Selector {
     monitors: Vec<Rect>,
     /// Snap targets, topmost first.
     windows: Vec<Rect>,
+    /// What was found at the pointer, which goes before windows and monitors.
+    pub found: Option<Rect>,
     bounds: Rect,
     /// Done with the first region, without adjusting it.
     pub quick: bool,
@@ -90,6 +92,7 @@ impl Selector {
         Self {
             monitors,
             windows,
+            found: None,
             bounds,
             quick,
             multiple: false,
@@ -143,6 +146,9 @@ impl Selector {
     }
 
     fn target(&self) -> Option<Rect> {
+        if let Some(found) = self.found {
+            return found.intersect(&self.bounds);
+        }
         let (x, y) = self.pointer;
         let window = self.windows.iter().find(|w| w.contains(x, y));
         // A click beside the regions chosen so far should not add everything.
@@ -422,6 +428,25 @@ mod tests {
         drag(&mut s, (200, 200), (299, 299));
         drag(&mut s, (250, 250), (5000, 5000));
         assert_eq!(s.current(), Some(Rect::new(900, 700, 100, 100)));
+    }
+
+    #[test]
+    fn what_was_found_goes_before_windows() {
+        let mut s = selector(false);
+        let found = Rect::new(120, 130, 50, 40);
+        s.found = Some(found);
+        s.moved(125, 135);
+        assert_eq!(s.current(), Some(found));
+        s.pressed(false);
+        assert_eq!(s.released(), Outcome::Continue);
+        // Taken by the click, whatever is found later.
+        s.found = Some(WINDOW);
+        assert_eq!(s.current(), Some(found));
+        assert_eq!(s.confirm(), Outcome::Done(vec![found]));
+        // A drag measures freely.
+        s.back();
+        drag(&mut s, (200, 200), (300, 250));
+        assert_eq!(s.current().map(|r| (r.x, r.y)), Some((200, 200)));
     }
 
     #[test]

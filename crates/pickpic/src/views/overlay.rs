@@ -14,7 +14,7 @@ use egui::{
 use pickpic_core::annotate::{pt, Document, Pt};
 use pickpic_core::config::{Action, AfterCapture};
 use pickpic_core::i18n::t;
-use pickpic_core::{Rect, RgbaImage};
+use pickpic_core::{spacing, Rect, RgbaImage};
 use pickpic_platform::Desktop;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -44,6 +44,8 @@ pub struct Selection {
     pub desktop: Desktop,
     pub selector: Selector,
     pub magnifier: bool,
+    /// Whether to look for edges around the pointer rather than for windows.
+    edges: bool,
     /// Drawn on the whole desktop, so they stay where they are when the region
     /// changes. Exists once there is a region.
     pub notes: Option<Annotator>,
@@ -72,6 +74,7 @@ impl Selection {
             desktop,
             selector,
             magnifier,
+            edges: false,
             notes: None,
             picture: None,
             held: Held::Nothing,
@@ -96,6 +99,22 @@ impl Selection {
 
     fn measures(&self) -> bool {
         self.purpose == Action::Ruler
+    }
+
+    /// Lets the ruler measure up to the edges around the pointer, or windows.
+    pub fn look_for_edges(&mut self, on: bool) {
+        self.edges = on && self.measures();
+        self.look();
+    }
+
+    fn look(&mut self) {
+        let (area, (x, y)) = (self.desktop.area, self.selector.pointer);
+        let screen = self.desktop.monitor_at(x, y).filter(|_| self.edges && !self.selector.is_adjusting());
+        self.selector.found = screen.and_then(|screen| {
+            let within = screen.rect.translate(-area.x, -area.y);
+            let found = spacing::around(&self.desktop.image, (x - area.x, y - area.y), within)?;
+            Some(found.translate(area.x, area.y))
+        });
     }
 
     /// Whether the pointer is being put on an exact pixel.
@@ -455,9 +474,14 @@ impl Overlay {
                 "Enter 複製尺寸 · 拖曳邊框或用方向鍵微調 · Esc 重新測量",
             )
             .to_owned(),
+            Action::Ruler if s.edges => t(
+                "Click to measure up to the edges, or drag · E for windows · M for the magnifier · Esc to close",
+                "點一下量到邊緣，或拖曳測量 · E 改為偵測視窗 · M 切換放大鏡 · Esc 關閉",
+            )
+            .to_owned(),
             Action::Ruler => t(
-                "Drag to measure or click a window · M for the magnifier · Esc to close",
-                "拖曳測量，或點一下測量視窗 · M 切換放大鏡 · Esc 關閉",
+                "Drag to measure or click a window · E to find edges · M for the magnifier · Esc to close",
+                "拖曳測量，或點一下測量視窗 · E 自動偵測邊緣 · M 切換放大鏡 · Esc 關閉",
             )
             .to_owned(),
             _ if s.selector.is_adjusting() => t(
@@ -563,12 +587,14 @@ fn feed(
             Event::PointerMoved(p) => {
                 let (x, y) = to_screen(p);
                 s.selector.moved(x, y);
+                s.look();
                 Outcome::Continue
             }
             Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers } => {
                 let (x, y) = to_screen(pos);
                 if (x, y) != s.selector.pointer {
                     s.selector.moved(x, y);
+                    s.look();
                 }
                 if !pressed {
                     match std::mem::replace(&mut s.held, Held::Nothing) {
@@ -597,6 +623,12 @@ fn feed(
                 if s.measures() || !s.selector.is_adjusting() =>
             {
                 s.magnifier = !s.magnifier;
+                Outcome::Continue
+            }
+            Event::Key { key: Key::E, pressed: true, repeat: false, .. }
+                if s.measures() && !s.selector.is_adjusting() =>
+            {
+                s.look_for_edges(!s.edges);
                 Outcome::Continue
             }
             Event::Key { key: Key::A, pressed: true, repeat: false, .. }
@@ -652,7 +684,7 @@ impl View for Overlay {
         let state = |s: &Selection| {
             let tool = s.notes.as_ref().map(|notes| (notes.tool(), notes.has_selected(), notes.typing_at().is_some()));
             let selector = (s.selector.pointer, s.selector.regions(), s.selector.quick);
-            (selector, s.magnifier, s.revision(), tool, s.held, s.toolbar_shift)
+            (selector, (s.magnifier, s.edges), s.revision(), tool, s.held, s.toolbar_shift)
         };
         let before = state(s);
         let mut toolbar = false;
@@ -667,6 +699,11 @@ impl View for Overlay {
             }
             if before != state(s) {
                 cx.shared.send(Command::RedrawOverlays(cx.window.id()));
+            }
+            if s.measures() && s.edges != cx.shared.settings.general.ruler_edges {
+                let edges = s.edges;
+                cx.shared.settings.general.ruler_edges = edges;
+                cx.shared.send(Command::Change(Box::new(move |s| s.general.ruler_edges = edges)));
             }
             // Text goes to the window it is typed in.
             let pressed = ui.input(|i| i.pointer.primary_pressed());

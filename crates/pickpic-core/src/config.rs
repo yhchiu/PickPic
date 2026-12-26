@@ -156,6 +156,8 @@ pub struct General {
     pub timezone: String,
     /// Shows text that was read in a window, rather than only copying it.
     pub show_text: bool,
+    /// Lets the ruler find edges under the pointer rather than windows.
+    pub ruler_edges: bool,
 }
 
 impl General {
@@ -173,6 +175,7 @@ impl Default for General {
             start_hidden: false,
             timezone: String::new(),
             show_text: true,
+            ruler_edges: false,
         }
     }
 }

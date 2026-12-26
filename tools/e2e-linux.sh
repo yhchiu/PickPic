@@ -659,6 +659,28 @@ PERL
         awk -F, '{ print 220 + $1 + $2, "×", 130 + $3 + $4 }')
     echo "      window with its frame: $frame"
     check "a click measures a window" until_true clipboard_is "$frame"
+    # Up to the edges around the pointer, which is remembered.
+    send ruler
+    until_true overlay_open
+    xdotool mousemove 350 600 sleep 0.2 key e sleep 0.4
+    look ruler-edges
+    xdotool click 1 sleep 0.4 key Return
+    until_true overlay_closed
+    check "a click measures up to the edges" until_true clipboard_is "220 × 130"
+    check "the ruler goes on like that" until_true grep -q '^ruler_edges = true' "$settings"
+    send ruler
+    until_true overlay_open
+    xdotool mousemove 1200 400 sleep 0.4
+    look ruler-room
+    xdotool click 1 sleep 0.4 key Return
+    until_true overlay_closed
+    beside_window() { xclip -selection clipboard -o | grep -q '^1[67][0-9] × 800$'; }
+    check "also up to the end of the screen" until_true beside_window
+    send ruler
+    until_true overlay_open
+    xdotool key e sleep 0.3 key Escape
+    until_true overlay_closed
+    check "until it is switched back" until_true grep -q '^ruler_edges = false' "$settings"
     echo untouched | xclip -selection clipboard
     send ruler
     until_true overlay_open

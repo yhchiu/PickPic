@@ -709,7 +709,8 @@ impl App {
         // ruler is there to be adjusted.
         let quick = options.quick_select && !matches!(action, Action::Record | Action::Scrolling | Action::Ruler);
         let monitors: Vec<Rect> = desktop.monitors.iter().map(|m| m.rect).collect();
-        let selection = Selection::new(action, desktop, quick, options.detect_windows, options.show_magnifier);
+        let mut selection = Selection::new(action, desktop, quick, options.detect_windows, options.show_magnifier);
+        selection.look_for_edges(self.shared.settings.general.ruler_edges);
         let selection = Rc::new(RefCell::new(selection));
         self.selection = Some(selection.clone());
 
@@ -1511,6 +1512,8 @@ impl App {
             Command::ApplyHotkeys => self.apply_hotkeys(),
             Command::Change(change) => {
                 change(&mut self.shared.settings);
+                // The main window would, but may not be there.
+                self.save_settings();
                 self.redraw_main();
             }
             Command::ImportUploader(file) => {
