@@ -4,10 +4,12 @@
 use crate::combine::Combine;
 use crate::i18n::t;
 use crate::lookup::Site;
+use crate::naming::Context;
 use crate::output::{self, Compression, Format};
-use crate::preset::Preset;
+use crate::preset::{Effect, Fit, Preset};
 use crate::program::Program;
 use crate::server::Server;
+use crate::timezone::Zone;
 use crate::RgbaImage;
 use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
@@ -170,8 +172,8 @@ pub struct General {
 }
 
 impl General {
-    pub fn zone(&self) -> crate::timezone::Zone {
-        crate::timezone::Zone::of(&self.timezone)
+    pub fn zone(&self) -> Zone {
+        Zone::of(&self.timezone)
     }
 }
 
@@ -234,6 +236,11 @@ pub struct Output {
     /// JPEG in place of files that get larger than so many KiB.
     pub jpeg_if_large: bool,
     pub large_kb: u32,
+    /// Another file beside each picture, with a small one that is at most so large; 0
+    /// for no limit.
+    pub thumbnail: bool,
+    pub thumbnail_width: u32,
+    pub thumbnail_height: u32,
     #[serde(flatten)]
     pub compression: Compression,
     /// Shared by everything; that of a workflow is ignored.
@@ -254,6 +261,9 @@ impl Default for Output {
             format: Format::Png,
             jpeg_if_large: false,
             large_kb: 2048,
+            thumbnail: false,
+            thumbnail_width: 200,
+            thumbnail_height: 0,
             compression: Compression::default(),
             counter: 0,
         }
@@ -281,6 +291,21 @@ impl Output {
             }
         }
         Ok((format, bytes))
+    }
+
+    /// Saves a small picture beside the one that was saved to `path`, if that is wanted.
+    pub fn save_thumbnail(&self, image: &RgbaImage, path: &Path) -> Result<()> {
+        if !self.thumbnail {
+            return Ok(());
+        }
+        let limit = Effect::Fit(Fit { width: self.thumbnail_width, height: self.thumbnail_height });
+        let names = Context::now(image.width(), image.height(), Zone::System);
+        let small = Preset { name: String::new(), steps: vec![limit] }.apply(image, &names)?;
+        let format = Format::from_path(path).unwrap_or_default();
+        let bytes = output::encode(&small, format, &self.compression)?;
+        let stem = format!("{}-thumbnail", path.file_stem().unwrap_or_default().to_string_lossy());
+        output::save_unique(path.parent().unwrap_or(Path::new("")), &stem, format.extension(), &bytes)?;
+        Ok(())
     }
 }
 
@@ -831,6 +856,25 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+    }
+
+    #[test]
+    fn thumbnails_are_put_beside_the_picture() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shot (2).jpg");
+        let image = RgbaImage::from_pixel(400, 300, output::rgb(200, 100, 50));
+        let mut output = Output::default();
+        output.save_thumbnail(&image, &path).unwrap();
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "only if it is wanted");
+        output.thumbnail = true;
+        output.save_thumbnail(&image, &path).unwrap();
+        // Small pictures get one as well, but it is not made larger.
+        output.save_thumbnail(&output::crop(&image, 0, 0, 80, 60), &path).unwrap();
+        for (name, size) in [("shot (2)-thumbnail.jpg", (200, 150)), ("shot (2)-thumbnail (2).jpg", (80, 60))] {
+            let bytes = std::fs::read(dir.path().join(name)).unwrap();
+            assert_eq!(output::decode(&bytes).unwrap().dimensions(), size, "{name}");
+            assert!(bytes.starts_with(&[0xFF, 0xD8]), "{name} has the format of the picture");
         }
     }
 

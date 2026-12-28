@@ -175,6 +175,7 @@ fn own_settings(ui: &mut egui::Ui, shared: &Shared, workflow: &mut Workflow) {
             options::file_name(ui, output, general.general.zone(), general.output.counter + 1);
             if !recording {
                 options::format(ui, output);
+                options::thumbnail(ui, output);
                 ui.collapsing(t("Compression", "壓縮"), |ui| options::compression(ui, &mut output.compression));
             }
         });

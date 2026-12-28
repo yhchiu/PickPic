@@ -259,6 +259,24 @@ pub fn format(ui: &mut egui::Ui, output: &mut Output) {
     });
 }
 
+pub fn thumbnail(ui: &mut egui::Ui, output: &mut Output) {
+    ui.horizontal(|ui| {
+        let hint = t("Beside the picture, with “-thumbnail” in its name", "放在圖片旁邊，檔名加上「-thumbnail」");
+        ui.checkbox(&mut output.thumbnail, t("Also save a thumbnail", "另存縮圖")).on_hover_text(hint);
+        ui.add_enabled_ui(output.thumbnail, |ui| {
+            let limits = [
+                (t("Width up to", "寬最多"), &mut output.thumbnail_width),
+                (t("Height up to", "高最多"), &mut output.thumbnail_height),
+            ];
+            for (label, limit) in limits {
+                ui.label(label);
+                ui.add(egui::DragValue::new(limit).range(0..=10_000).suffix(" px"));
+            }
+            ui.weak(t("0 for no limit", "0 為不限"));
+        });
+    });
+}
+
 pub fn compression(ui: &mut egui::Ui, c: &mut Compression) {
     egui::Grid::new("compression").num_columns(2).spacing(vec2(18.0, 8.0)).show(ui, |ui| {
         ui.strong("JPEG");

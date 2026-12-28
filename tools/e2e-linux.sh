@@ -150,7 +150,13 @@ if [ "$PICKPIC_E2E_PART" = saving ]; then
     region 1000 200 1199 349
     check "a small one stays a PNG" until_true size_is "$pictures/shot-2.png" 200x150
     xdotool windowfocus "$main" mousemove 102 189 click 1 sleep 0.6
+    xdotool mousemove 229 519 click 1 sleep 0.6
     look page
+    region 980 450 1179 599
+    check "the thumbnail has the format of the picture" until_true size_is "$pictures/shot-3-thumbnail.jpg" 200x150
+    region 100 200 699 499
+    check "it is not larger than allowed" until_true size_is "$pictures/shot-4-thumbnail.png" 200x100
+    check "the picture is saved as before" size_is "$pictures/shot-4.png" 600x300
     "$bin" quit
     finish
 fi

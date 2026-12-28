@@ -100,8 +100,9 @@ pub fn save(job: Job, settings: &Settings, paths: &Paths, proxy: Proxy) {
         let (path, result) = if tasks.save_file {
             match save_now(&image, &meta, &settings, &paths) {
                 Ok(path) => {
+                    let small = settings.output.save_thumbnail(&image, &path);
                     let (path, result) = run_programs(path, &tasks, &settings);
-                    (Some(path), result)
+                    (Some(path), small.and(result))
                 }
                 Err(e) => (None, Err(e)),
             }
