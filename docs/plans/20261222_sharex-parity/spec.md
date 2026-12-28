@@ -22,16 +22,16 @@
 | FTP、FTPS、SFTP、S3 相容儲存 | 完成（0.9.0，[04](issues/04-more-destinations.md)） |
 | 上傳進度與取消 | 完成（0.10.0，[10](issues/10-upload-progress-and-cancel.md)） |
 | 圓角、旋轉、色彩調整、撕紙邊緣、效果預覽與一次套用到多個檔案、步驟的起始編號、把文字送去翻譯或搜尋、略過沒有變化的畫面、尺規偵測邊緣 | 完成（0.12.0，[11](issues/11-finishing-touches.md)） |
+| 偵測視窗裡的按鈕與面板 | 完成（0.13.0，[12](issues/12-parts-of-windows.md)） |
+| 上傳文字與剪貼簿內容 | 完成（0.13.0，[13](issues/13-upload-clipboard.md)） |
+| 合併圖片 | 完成（0.13.0，[14](issues/14-combine-pictures.md)） |
+| 在編輯器裡調整效果參數 | 完成（0.13.0，[15](issues/15-adjust-effects-in-the-editor.md)） |
 
 ## 待辦，依建議順序
 
 | 順序 | 項目 | 說明 |
 |---|---|---|
-| 1 | 偵測視窗裡的按鈕與面板（0.13.0） | [12](issues/12-parts-of-windows.md) |
-| 2 | 上傳文字與剪貼簿內容（0.13.0） | [13](issues/13-upload-clipboard.md) |
-| 3 | 合併圖片（0.13.0） | [14](issues/14-combine-pictures.md) |
-| 4 | 在編輯器裡調整效果參數（0.13.0） | [15](issues/15-adjust-effects-in-the-editor.md) |
-| 5 | 在實機上驗證，其他項目都完成後一次做完 | [01](issues/01-verify-on-real-machines.md) |
+| 1 | 在實機上驗證，其他項目都完成後一次做完 | [01](issues/01-verify-on-real-machines.md) |
 
 實機驗證之後再考慮 1.0：連線與保存密碼最需要實際使用來驗證。
 
