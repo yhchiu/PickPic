@@ -1,7 +1,7 @@
 //! The page with small tools: auto capture, making QR codes, checking files and
 //! combining pictures.
 
-use super::{bar, card, combine, fit, heading, FULL};
+use super::{bar, card, combine, fit, heading, split, FULL};
 use crate::app::auto::{nothing_new, spoken};
 use crate::app::{Command, Proxy, Shared};
 use crate::gui::{Cx, ACCENT, DANGER, ON_ACCENT};
@@ -39,6 +39,15 @@ impl Tools {
                 }
                 let text = t("joins them below each other or side by side", "上下或左右拼成一張");
                 ui.weak(text);
+            });
+        });
+        ui.add_space(6.0);
+        card(ui, t("Split a picture", "分割圖片"), |ui| {
+            ui.horizontal(|ui| {
+                if ui.button(t("Choose a picture…", "選擇圖片…")).clicked() {
+                    split::choose(cx.shared.proxy.clone());
+                }
+                ui.weak(t("cuts it into several, such as pages or squares", "切成好幾張，例如一頁一頁或九宮格"));
             });
         });
     }

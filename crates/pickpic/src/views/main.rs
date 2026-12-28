@@ -348,6 +348,10 @@ impl Main {
                             cx.shared.send(Command::Combine(vec![path.clone()]));
                             ui.close();
                         }
+                        if editable && ui.button(t("Split…", "分割…")).clicked() {
+                            cx.shared.send(Command::Split(path.clone()));
+                            ui.close();
+                        }
                         if ui.button(t("Copy path", "複製路徑")).clicked() {
                             cx.shared.clipboard.set_text(path.display().to_string());
                             ui.close();

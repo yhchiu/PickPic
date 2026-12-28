@@ -1,12 +1,12 @@
 //! Joins pictures into one: a list of them, how they are laid out, and what that looks like.
 
-use super::{fit, shrink, squares, FULL, PICTURE_FILES};
+use super::{fit, squares, Small, FULL, PICTURE_FILES};
 use crate::app::{Command, Proxy};
 use crate::gui::{Cx, View, ACCENT, DANGER, ON_ACCENT};
 use egui::{pos2, vec2, Color32, RichText, Sense};
 use pickpic_core::combine::{Align, Combine, Layout};
 use pickpic_core::i18n::t;
-use pickpic_core::{output, RgbaImage};
+use pickpic_core::RgbaImage;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Sender};
@@ -18,11 +18,6 @@ const GROUND: u64 = 0;
 /// Pictures are shown with up to so many pixels in each direction.
 const PREVIEW: f32 = 900.0;
 const THUMB: egui::Vec2 = vec2(52.0, 38.0);
-
-struct Small {
-    size: (u32, u32),
-    image: Arc<RgbaImage>,
-}
 
 type Slot = Arc<OnceLock<Result<Small, String>>>;
 
@@ -50,12 +45,6 @@ pub struct CombineWindow {
     failure: Option<String>,
 }
 
-fn load(file: &PathBuf) -> Result<Small, String> {
-    let image = std::fs::read(file).map_err(|e| e.to_string())?;
-    let image = output::decode(&image).map_err(|e| format!("{e:#}"))?;
-    Ok(Small { size: image.dimensions(), image: Arc::new(shrink(image, vec2(PREVIEW, PREVIEW))) })
-}
-
 /// Ends when the window is closed.
 fn start_loader(proxy: Proxy, window: WindowId) -> Sender<(PathBuf, Slot)> {
     let (sender, files) = channel::<(PathBuf, Slot)>();
@@ -63,7 +52,7 @@ fn start_loader(proxy: Proxy, window: WindowId) -> Sender<(PathBuf, Slot)> {
         for (file, slot) in files {
             // Nobody waits for those that were removed.
             if Arc::strong_count(&slot) > 1 {
-                let _ = slot.set(load(&file));
+                let _ = slot.set(Small::load(&file, PREVIEW));
                 let _ = proxy.send_event(Command::Redraw(window));
             }
         }

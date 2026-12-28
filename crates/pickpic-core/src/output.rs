@@ -73,6 +73,15 @@ impl Format {
     }
 }
 
+/// The format and the extension of a file, for others that are made from it. What cannot
+/// be written, such as a GIF, becomes a PNG.
+pub fn format_like(file: &Path) -> (Format, String) {
+    match (Format::from_path(file), file.extension()) {
+        (Some(format), Some(ext)) => (format, ext.to_string_lossy().into_owned()),
+        _ => (Format::Png, Format::Png.extension().to_owned()),
+    }
+}
+
 pub fn mime_of(path: &Path) -> &'static str {
     match path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
         "png" => "image/png",

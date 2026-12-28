@@ -2,7 +2,7 @@
 
 use crate::config::Settings;
 use crate::naming::{self, Context};
-use crate::output::{self, Format};
+use crate::output;
 use crate::preset::Preset;
 use anyhow::{Context as _, Result};
 use std::path::{Path, PathBuf};
@@ -60,11 +60,7 @@ impl Batch {
         drop(bytes);
         let now = Context::now(image.width(), image.height(), self.settings.general.zone());
         let image = self.preset.apply(&image, &Context { counter: number, ..now })?;
-        // What cannot be written, such as a GIF, becomes a PNG.
-        let (format, ext) = match (Format::from_path(file), file.extension()) {
-            (Some(format), Some(ext)) => (format, ext.to_string_lossy().into_owned()),
-            _ => (Format::Png, Format::Png.extension().to_owned()),
-        };
+        let (format, ext) = output::format_like(file);
         let bytes = output::encode(&image, format, &self.settings.output.compression)?;
         let beside = || file.parent().unwrap_or(Path::new("")).join(naming::safe(&self.preset.name));
         let folder = self.folder.clone().unwrap_or_else(beside);
@@ -76,6 +72,7 @@ impl Batch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::output::Format;
     use crate::preset::{Border, Effect};
     use crate::RgbaImage;
 

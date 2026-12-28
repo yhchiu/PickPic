@@ -20,6 +20,7 @@ use crate::views::main::{Main, Page};
 use crate::views::overlay::{diagonal, hex, Choice, Overlay, Selection};
 use crate::views::question::Question;
 use crate::views::small::{Bar, Edge, Pin, Toast};
+use crate::views::split::{Pieces, SplitWindow};
 use crate::views::text::TextWindow;
 use crate::views::transfers::Transfers;
 use anyhow::{Context as _, Result};
@@ -114,6 +115,10 @@ pub enum Command {
     Combine(Vec<PathBuf>),
     /// From that window; nothing if it was cancelled.
     Combined(WindowId, Result<Option<RgbaImage>>),
+    /// Shows it in the window that cuts pictures, which is opened if necessary.
+    Split(PathBuf),
+    /// From that window, for this file.
+    SplitDone(WindowId, PathBuf, Result<Pieces, String>),
     /// All of them to the destination of this name.
     UploadTo(Vec<Payload>, String),
     /// For the window that shows it.
@@ -1268,6 +1273,31 @@ impl App {
         self.open(target, attributes, Box::new(view));
     }
 
+    fn split(&mut self, target: &ActiveEventLoop, file: PathBuf) {
+        for gui in self.windows.values_mut() {
+            let Some(view) = gui.view.as_any().downcast_mut::<SplitWindow>() else { continue };
+            view.show(file);
+            gui.window.set_minimized(false);
+            gui.window.focus_window();
+            return gui.window.request_redraw();
+        }
+        let view = SplitWindow::new(file, self.shared.settings.split.clone());
+        let title = format!("PickPic — {}", t("Split a picture", "分割圖片"));
+        let attributes = self.attributes(&title, Style::Normal).with_inner_size(LogicalSize::new(760.0, 640.0));
+        self.open(target, attributes, Box::new(view));
+    }
+
+    fn split_done(&mut self, window: WindowId, file: &PathBuf, result: Result<Pieces, String>) {
+        if let Err(reason) = &result {
+            log::error!("cannot split {}: {reason}", file.display());
+        }
+        let Some(gui) = self.windows.get_mut(&window) else { return };
+        if let Some(view) = gui.view.as_any().downcast_mut::<SplitWindow>() {
+            view.done(file, result);
+            gui.window.request_redraw();
+        }
+    }
+
     fn combined(&mut self, target: &ActiveEventLoop, window: WindowId, result: Result<Option<RgbaImage>>) {
         // Closing the window is another way to say no.
         let Some(gui) = self.windows.get_mut(&window) else { return };
@@ -1567,6 +1597,8 @@ impl App {
             Command::Upload(payload, entry) => self.upload_again(target, payload, entry),
             Command::Combine(files) => self.combine(target, files),
             Command::Combined(window, result) => self.combined(target, window, result),
+            Command::Split(file) => self.split(target, file),
+            Command::SplitDone(window, file, result) => self.split_done(window, &file, result),
             Command::UploadTo(payloads, destination) => self.upload_to(target, payloads, &destination),
             Command::ClipboardRead(window, found) => self.clipboard_read(window, found),
             Command::Saved(saved) => self.saved(target, saved),
@@ -1674,6 +1706,9 @@ impl ApplicationHandler<Command> for App {
                 }
                 if view.is::<CombineWindow>() {
                     return self.combine(target, vec![path]);
+                }
+                if view.is::<SplitWindow>() {
+                    return self.split(target, path);
                 }
                 if view.downcast_ref::<Main>().is_some_and(|main| main.page == Page::Tools) {
                     return self.handle(target, Command::CheckFile(path, false));

@@ -3,6 +3,7 @@
 use anyhow::{bail, Context as _, Result};
 use pickpic_core::combine::{Align, Combine};
 use pickpic_core::config::Action;
+use pickpic_core::split::Split;
 use pickpic_core::Rect;
 use std::path::{Path, PathBuf};
 
@@ -25,6 +26,11 @@ Usage:
                   [--quality 1-100]
                               Join pictures into one, below each other or side by
                               side
+  pickpic split FILE... [--columns NUMBER] [--rows NUMBER] [-o FOLDER]
+  pickpic split FILE... [--width PIXELS] [--height PIXELS] [-o FOLDER]
+                              Cut pictures into several, by their number or their
+                              size. They go to the folder, or to a new one next to
+                              each file
   pickpic checksum FILE       Print CRC-32, MD5, SHA-1, SHA-256 and SHA-512
   pickpic pause               Pause or resume the recording in progress
   pickpic show|folder|quit    Control the running instance
@@ -75,6 +81,12 @@ pub enum Cli {
         options: Combine,
         quality: Option<u8>,
     },
+    /// Pictures into several.
+    Split {
+        files: Vec<PathBuf>,
+        options: Split,
+        folder: Option<PathBuf>,
+    },
     Capture {
         area: Area,
         output: PathBuf,
@@ -107,6 +119,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli> {
         "checksum" => Cli::Checksum(args.next().context("checksum needs a file")?.into()),
         "apply" => return parse_apply(args),
         "combine" => return parse_combine(args),
+        "split" => return parse_split(args),
         "capture" => return parse_capture(args),
         "show" | "folder" | "quit" => Cli::Message(first),
         id if Action::from_id(id).is_some() => Cli::Message(first),
@@ -180,6 +193,45 @@ fn parse_combine(mut args: impl Iterator<Item = String>) -> Result<Cli> {
         bail!("combine needs files");
     }
     Ok(Cli::Combine { files, output: output.context("combine needs -o FILE")?, options, quality })
+}
+
+fn parse_split(mut args: impl Iterator<Item = String>) -> Result<Cli> {
+    let (mut files, mut folder) = (Vec::new(), None);
+    let [mut columns, mut rows, mut width, mut height] = [None; 4];
+    while let Some(arg) = args.next() {
+        let mut value = |what: &str| args.next().with_context(|| format!("{arg} needs {what}"));
+        let place = match arg.as_str() {
+            "-o" | "--output" => {
+                folder = Some(value("a folder")?.into());
+                continue;
+            }
+            "--columns" => &mut columns,
+            "--rows" => &mut rows,
+            "--width" => &mut width,
+            "--height" => &mut height,
+            option if option.starts_with("--") => bail!("unknown option {option}"),
+            _ => {
+                add_files(&mut files, arg)?;
+                continue;
+            }
+        };
+        let number = value("a number")?.parse().ok().filter(|number| *number > 0);
+        *place = Some(number.with_context(|| format!("invalid number for {arg}"))?);
+    }
+    let options = match (columns.or(rows), width.or(height)) {
+        (Some(_), None) => {
+            Split { by_size: false, columns: columns.unwrap_or(1), rows: rows.unwrap_or(1), ..Split::default() }
+        }
+        (None, Some(_)) => {
+            Split { by_size: true, width: width.unwrap_or(0), height: height.unwrap_or(0), ..Split::default() }
+        }
+        (None, None) => bail!("split needs --columns, --rows, --width or --height"),
+        (Some(_), Some(_)) => bail!("split takes a number of pictures or their size, not both"),
+    };
+    if files.is_empty() {
+        bail!("split needs a file");
+    }
+    Ok(Cli::Split { files, options, folder })
 }
 
 fn parse_color(text: &str) -> Option<[u8; 3]> {
@@ -309,6 +361,23 @@ mod tests {
             assert_eq!(parse_color(bad), None, "{bad}");
         }
         assert!(run("combine a.png -o c.png --cros").is_err());
+    }
+
+    #[test]
+    fn parses_how_to_split() {
+        let split = |options, folder: Option<&str>| Cli::Split {
+            files: vec!["a.png".into(), "b.png".into()],
+            options,
+            folder: folder.map(Into::into),
+        };
+        let grid = Split { columns: 3, rows: 1, ..Split::default() };
+        assert_eq!(run("split a.png b.png --columns 3").unwrap(), split(grid, None));
+        let size = Split { by_size: true, width: 0, height: 800, ..Split::default() };
+        assert_eq!(run("split --height 800 a.png -o out b.png").unwrap(), split(size, Some("out")));
+        for bad in ["a.png", "--rows 2", "a.png --rows", "a.png --rows 0", "a.png --rows 2 --width 9", "a.png --row 2"]
+        {
+            assert!(run(&format!("split {bad}")).is_err(), "{bad}");
+        }
     }
 
     #[test]

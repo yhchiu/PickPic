@@ -13,6 +13,7 @@ pub mod question;
 pub mod send;
 pub mod servers;
 pub mod small;
+pub mod split;
 pub mod text;
 pub mod tools;
 pub mod transfers;
@@ -22,6 +23,8 @@ use crate::gui::DANGER;
 use egui::{pos2, vec2, Color32, Pos2, Rect, RichText, Sense};
 use pickpic_core::i18n::t;
 use pickpic_core::{output, RgbaImage};
+use std::path::Path;
+use std::sync::Arc;
 
 /// Texture coordinates of a whole image.
 pub const FULL: Rect = Rect { min: Pos2::ZERO, max: pos2(1.0, 1.0) };
@@ -45,6 +48,21 @@ pub(crate) fn shrink(image: RgbaImage, most: egui::Vec2) -> RgbaImage {
     }
     let size = |v: u32| ((v as f32 * scale) as u32).max(1);
     image::imageops::thumbnail(&image, size(w), size(h))
+}
+
+/// A picture as it is shown before anything is done with it, and its real size.
+pub(crate) struct Small {
+    pub size: (u32, u32),
+    pub image: Arc<RgbaImage>,
+}
+
+impl Small {
+    /// With up to so many pixels in each direction.
+    pub fn load(file: &Path, most: f32) -> Result<Self, String> {
+        let bytes = std::fs::read(file).map_err(|e| e.to_string())?;
+        let image = output::decode(&bytes).map_err(|e| format!("{e:#}"))?;
+        Ok(Self { size: image.dimensions(), image: Arc::new(shrink(image, vec2(most, most))) })
+    }
 }
 
 /// Puts squares below what is transparent.

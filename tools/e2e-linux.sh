@@ -11,14 +11,14 @@
 # reading text, which needs the models: run tools/fetch-models.sh first, "servers"
 # uploads to servers, "uploads" their progress and how they are cancelled, "inside" the
 # parts of windows that a click selects, "clipboard" uploading what was copied, "combine"
-# joining pictures, "adjust" changing the effects of one picture, "saving" what files
+# joining pictures, "split" cutting them, "adjust" changing the effects of one picture, "saving" what files
 # are written.
 set -u
 if [ -z "${PICKPIC_E2E_PART:-}" ]; then
     logs=$(mktemp -d)
     trap 'rm -rf "$logs"' EXIT
     run() { PICKPIC_E2E_PART=$1 "$(dirname "$0")/with-xvfb.sh" dbus-run-session -- "$0" "$2" "${3:-}" > "$logs/$1" 2>&1; }
-    parts="main zh edit flows sound effects text tools servers uploads inside clipboard combine adjust saving" status=0 jobs=()
+    parts="main zh edit flows sound effects text tools servers uploads inside clipboard combine split adjust saving" status=0 jobs=()
     for part in $parts; do run "$part" "$@" & jobs+=($!); done
     for job in "${jobs[@]}"; do wait "$job" || status=1; done
     for part in $parts; do
@@ -240,9 +240,9 @@ if [ "$PICKPIC_E2E_PART" = combine ]; then
     main=$(xdotool search --name '^PickPic$' | tail -1)
     xdotool windowmove "$main" 150 60 windowfocus "$main" sleep 1.2 mousemove 232 464 click 1 sleep 0.6
     printf '%s\n' "$work/files/b green.png" "$work/files/a red.png" > "$work/chosen"
-    xdotool mousemove 700 600 click --repeat 5 --delay 60 5 sleep 0.8
+    xdotool mousemove 700 600 click --repeat 12 --delay 60 5 sleep 0.8
     look tools
-    xdotool mousemove 420 700 click 1
+    xdotool mousemove 420 617 click 1
     window() { xdotool search --onlyvisible --name '^PickPic .*Combine pictures$'; }
     check "a window shows the chosen pictures" until_true window
     combine=$(window | head -1)
@@ -283,6 +283,58 @@ if [ "$PICKPIC_E2E_PART" = combine ]; then
     until_true second_editor
     xdotool windowfocus "$(second_editor | head -1)" sleep 0.8 key ctrl+s
     check "pictures from the history are added" until_true size_is "$pictures/shot-2.png" 800x100
+    "$bin" quit
+    finish
+fi
+
+if [ "$PICKPIC_E2E_PART" = split ]; then
+    mkdir -p "$work/files"
+    # Three stripes, and one color that is only in the last one.
+    convert -size 300x300 xc:'#C02020' xc:'#20A040' xc:'#2040C0' -append "$work/files/long.png"
+    count() { [ "$(ls "$1" 2>/dev/null | wc -l)" = "$2" ]; }
+    "$bin" split "$work/files/long.png" --height 400 > "$work/listed"
+    check "a command cuts pictures" count "$work/files/long" 3
+    check "and prints where they are" test "$(sed -n 3p "$work/listed")" = "$work/files/long/long-3.png"
+    check "the last one is smaller" size_is "$work/files/long/long-3.png" 300x100
+    whole() { ! "$bin" split "$work/files/long.png" --columns 1; }
+    check "nothing to cut is an error" whole
+    choices
+    "$bin" & app=$!
+    pids+=("$app")
+    until_true xdotool search --onlyvisible --name '^PickPic$'
+    main=$(xdotool search --name '^PickPic$' | tail -1)
+    xdotool windowmove "$main" 150 60 windowfocus "$main" sleep 1.2 mousemove 232 464 click 1 sleep 0.6
+    echo "$work/files/long.png" > "$work/chosen"
+    xdotool mousemove 700 600 click --repeat 12 --delay 60 5 sleep 0.8
+    look tools
+    xdotool mousemove 420 700 click 1
+    window() { xdotool search --onlyvisible --name '^PickPic .*Split a picture$'; }
+    check "a window shows the chosen picture" until_true window
+    split=$(window | head -1)
+    xdotool windowmove "$split" 60 40 windowfocus "$split" sleep 1
+    look chosen
+    xdotool mousemove 425 638 click 1 sleep 0.3 key ctrl+a type 3
+    xdotool sleep 0.2 key Return sleep 0.4 mousemove 96 676 click 1
+    check "the pieces go to a new folder" until_true count "$work/files/long (2)" 3
+    check "each has its part" pixel_is "$work/files/long (2)/long-2.png" 150 5 20A040
+    sleep 0.4
+    look done
+    xdotool mousemove 200 638 click 1 sleep 0.4
+    look by-size
+    check "the options are kept" until_true grep -q '^by_size = true' "$settings"
+    # From the history, in the same window.
+    send region
+    until_true overlay_open
+    drag 1080 100 1179 249
+    until_true test -s "$pictures/shot-1.png"
+    xdotool windowraise "$main" windowfocus "$main" sleep 0.5 mousemove 232 199 click 1 sleep 1.2
+    xdotool mousemove 443 343 click 1 sleep 0.5
+    look menu
+    xdotool mousemove 459 479 click 1 sleep 1.2 windowraise "$split" windowfocus "$split" sleep 0.3
+    check "the history uses the same window" test "$(window | wc -l)" = 1
+    xdotool mousemove 110 638 sleep 0.1 mousemove 116 638 click 1 sleep 0.4 mousemove 90 670 sleep 0.1 mousemove 96 676 click 1
+    check "and splits its picture" until_true count "$pictures/shot-1" 3
+    check "into equal parts" size_is "$pictures/shot-1/shot-1-3.png" 100x50
     "$bin" quit
     finish
 fi
@@ -1088,15 +1140,15 @@ PERL
     echo "$work/download.iso" > "$work/chosen"
     xdotool mousemove 410 670 click 1 sleep 1.5 mousemove 700 500 click --repeat 20 5 sleep 0.5
     look tools-checksums
-    xdotool mousemove 444 544 click 1
+    xdotool mousemove 444 448 click 1
     check "a checksum can be copied" until_true clipboard_is "$sha256"
-    xdotool mousemove 650 618 click 1 sleep 0.2 key ctrl+v sleep 0.4 mousemove 700 500 click --repeat 5 5 sleep 0.5
+    xdotool mousemove 650 522 click 1 sleep 0.2 key ctrl+v sleep 0.4 mousemove 700 500 click --repeat 5 5 sleep 0.5
     look tools-same
     # A single byte makes the difference.
     cp "$work/download.iso" "$work/broken.iso"
     printf x >> "$work/broken.iso"
     echo "$work/broken.iso" > "$work/chosen"
-    xdotool mousemove 912 589 click 1 sleep 1.5 mousemove 700 500 click --repeat 5 5 sleep 0.5
+    xdotool mousemove 912 493 click 1 sleep 1.5 mousemove 700 500 click --repeat 5 5 sleep 0.5
     look tools-different
 
     # Auto capture, first from its button.

@@ -28,6 +28,7 @@ pub mod schedule;
 pub mod server;
 pub mod sound;
 pub mod spacing;
+pub mod split;
 pub mod stamps;
 pub mod stitch;
 pub mod text;

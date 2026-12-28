@@ -9,6 +9,7 @@ use crate::output::{self, Compression, Format};
 use crate::preset::{Effect, Fit, Preset};
 use crate::program::Program;
 use crate::server::Server;
+use crate::split::Split;
 use crate::timezone::Zone;
 use crate::RgbaImage;
 use anyhow::{Context as _, Result};
@@ -511,6 +512,7 @@ pub struct Settings {
     pub record: Record,
     pub auto_capture: AutoCapture,
     pub combine: Combine,
+    pub split: Split,
     pub hotkeys: BTreeMap<Action, String>,
     pub effects: Vec<Preset>,
     pub programs: Vec<Program>,
@@ -537,6 +539,7 @@ impl Default for Settings {
             record: Record::default(),
             auto_capture: AutoCapture::default(),
             combine: Combine::default(),
+            split: Split::default(),
             hotkeys: hotkeys.into_iter().map(|(a, k)| (a, k.to_owned())).collect(),
             effects: Vec::new(),
             programs: Vec::new(),

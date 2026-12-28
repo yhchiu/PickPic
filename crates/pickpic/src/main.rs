@@ -25,6 +25,7 @@ use pickpic_core::batch::Batch;
 use pickpic_core::combine::Combine;
 use pickpic_core::config::{Paths, Settings};
 use pickpic_core::output::{self, Format};
+use pickpic_core::split::Split;
 use pickpic_core::RgbaImage;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -59,6 +60,7 @@ fn main() -> ExitCode {
         Cli::Checksum(file) => views::tools::print(&file),
         Cli::Apply { name, files, folder } => apply(&name, files, folder),
         Cli::Combine { files, output, options, quality } => combine(&files, &output, &options, quality),
+        Cli::Split { files, options, folder } => split(&files, &options, folder.as_deref()),
         Cli::Start { hidden } => start(None, hidden),
         Cli::Message(message) => start(Some(message), true),
     };
@@ -130,6 +132,24 @@ fn apply(name: &str, files: Vec<PathBuf>, folder: Option<PathBuf>) -> Result<()>
         }
     });
     ensure!(failed == 0, "{failed} of {count} files did not work");
+    Ok(())
+}
+
+/// Cuts pictures into several, and prints where those are.
+fn split(files: &[PathBuf], options: &Split, folder: Option<&Path>) -> Result<()> {
+    let compression = settings().output.compression;
+    let mut failed = 0;
+    for file in files {
+        let result = options.file(file, folder, &compression, |path| {
+            println!("{}", path.display());
+            true
+        });
+        if let Err(e) = result {
+            failed += 1;
+            eprintln!("pickpic: {}: {e:#}", file.display());
+        }
+    }
+    ensure!(failed == 0, "{failed} of {} files did not work", files.len());
     Ok(())
 }
 
