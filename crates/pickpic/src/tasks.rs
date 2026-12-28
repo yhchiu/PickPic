@@ -153,6 +153,7 @@ pub fn save_now(image: &RgbaImage, meta: &Meta, settings: &Settings, paths: &Pat
     )
 }
 
+#[derive(Clone)]
 pub enum Payload {
     File(PathBuf),
     /// The names of these are derived from the settings.

@@ -321,6 +321,8 @@ pub struct AfterCapture {
     pub copy_file: bool,
     pub copy_path: bool,
     pub upload: bool,
+    /// Shows what and where to first.
+    pub ask_upload: bool,
     pub pin: bool,
     /// Shows the page first.
     pub print: bool,
@@ -342,6 +344,7 @@ impl AfterCapture {
         copy_file: false,
         copy_path: false,
         upload: false,
+        ask_upload: false,
         pin: false,
         print: false,
         read_text: false,
@@ -375,6 +378,7 @@ impl Default for AfterCapture {
             copy_file: false,
             copy_path: false,
             upload: false,
+            ask_upload: false,
             pin: false,
             print: false,
             read_text: false,
@@ -831,6 +835,7 @@ mod tests {
             copy_file: true,
             copy_path: true,
             upload: true,
+            ask_upload: true,
             effects: "Web".into(),
             programs: vec!["Shrink".into()],
             ..AfterCapture::default()

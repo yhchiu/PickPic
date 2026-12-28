@@ -90,18 +90,7 @@ impl SendWindow {
             cx.close = true;
         }
         ui.label(t("to", "到"));
-        let names = destinations(cx.shared);
-        let chosen = if self.destination.is_empty() { t("Choose…", "請選擇…") } else { &self.destination };
-        egui::ComboBox::from_id_salt("destination").width(170.0).selected_text(chosen).show_ui(ui, |ui| {
-            for name in names {
-                ui.selectable_value(&mut self.destination, name.clone(), name);
-            }
-            ui.separator();
-            if ui.button(t("Set up more…", "設定其他目的地…")).clicked() {
-                cx.shared.send(Command::ShowPage(Page::Upload));
-                ui.close();
-            }
-        });
+        choose_destination(ui, cx.shared, &mut self.destination);
         if only_pictures {
             ui.colored_label(ui.visuals().warn_fg_color, t("Imgur takes pictures only", "Imgur 只收圖片"));
         }
@@ -145,8 +134,23 @@ impl SendWindow {
     }
 }
 
+/// A list of the places to upload to.
+pub(super) fn choose_destination(ui: &mut egui::Ui, shared: &Shared, chosen: &mut String) {
+    let shown = if chosen.is_empty() { t("Choose…", "請選擇…") } else { chosen.as_str() };
+    egui::ComboBox::from_id_salt("destination").width(170.0).selected_text(shown).show_ui(ui, |ui| {
+        for name in destinations(shared) {
+            ui.selectable_value(chosen, name.clone(), name);
+        }
+        ui.separator();
+        if ui.button(t("Set up more…", "設定其他目的地…")).clicked() {
+            shared.send(Command::ShowPage(Page::Upload));
+            ui.close();
+        }
+    });
+}
+
 /// The names of all places to upload to that are set up.
-fn destinations(shared: &Shared) -> Vec<String> {
+pub(super) fn destinations(shared: &Shared) -> Vec<String> {
     let imgur = !shared.settings.upload.imgur_client_id.trim().is_empty();
     let servers = shared.settings.servers.iter().map(|server| server.name.clone());
     let uploaders = shared.uploaders.iter().map(|(_, uploader)| uploader.name.clone());

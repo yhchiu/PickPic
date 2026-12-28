@@ -12,8 +12,8 @@
 # "servers" uploads to servers, "uploads" their progress and how they are cancelled,
 # "inside" the parts of windows that a click selects, "clipboard" uploading what was
 # copied, "combine" joining pictures, "split" cutting them, "adjust" changing the effects
-# of one picture, "saving" what files are written, "files" copying them, "print" what
-# comes out of a printer.
+# of one picture, "saving" what files are written, "files" copying them, "asking" the
+# question before an upload, "print" what comes out of a printer.
 set -u
 if [ -z "${PICKPIC_E2E_PART:-}" ]; then
     here=$(dirname "$0")
@@ -26,7 +26,7 @@ if [ -z "${PICKPIC_E2E_PART:-}" ]; then
         echo "($((SECONDS - begun)) s)" >> "$logs/$1"
     }
     # The long ones first. With more of them at once, programs would not be ready in time.
-    parts="tools servers effects edit main uploads inside zh sound text flows print combine split adjust clipboard files saving"
+    parts="tools servers effects edit main uploads inside zh sound text flows print combine split adjust asking clipboard files saving"
     for part in $parts; do
         while [ "$(jobs -rp | wc -l)" -ge "$(nproc)" ]; do wait -n; done
         run "$part" "$@" &
@@ -137,6 +137,177 @@ finish() {
     echo "all checks passed"
     exit 0
 }
+
+receive_uploads() { # by HTTP; each becomes a file with its number in "sent"
+    mkdir -p "$work/sent"
+    cat > "$work/server.pl" <<'PERL'
+use IO::Socket::INET;
+my $server = IO::Socket::INET->new(LocalAddr => "127.0.0.1:8096", Listen => 5, ReuseAddr => 1) or die;
+my $count = 0;
+while (my $client = $server->accept) {
+    my ($length, $head) = (0, "");
+    while (<$client>) {
+        $head .= $_;
+        $length = $1 if /^content-length: (\d+)/i;
+        last if /^\r?$/;
+    }
+    read $client, my $body, $length;
+    $count++;
+    open my $file, ">", "$ARGV[0]/part";
+    print $file $head, $body;
+    close $file;
+    rename "$ARGV[0]/part", "$ARGV[0]/$count";
+    my $link = "https://notes.example/$count";
+    print $client "HTTP/1.1 200 OK\r\nContent-Length: ", length $link, "\r\nConnection: close\r\n\r\n$link";
+    close $client;
+}
+PERL
+    perl "$work/server.pl" "$work/sent" & pids+=($!)
+}
+sent_are() { [ "$(ls "$work/sent" | grep -vc part)" = "$1" ]; }
+has() { grep -qaF -- "$2" "$work/sent/$1"; }
+
+if [ "$PICKPIC_E2E_PART" = asking ]; then
+    mkdir -p "$HOME/.config/pickpic/uploaders"
+    for name in Files Other; do
+        echo '{"Version": "14.0.0", "Name": "'$name'", "RequestURL": "http://127.0.0.1:8096/'$name'",
+            "FileFormName": "file"}' > "$HOME/.config/pickpic/uploaders/$name.sxcu"
+    done
+    cat >> "$settings" <<'TOML'
+[after_capture]
+copy_image = false
+upload = true
+ask_upload = true
+[upload]
+destination = "Files"
+[auto_capture]
+interval_seconds = 1
+limit = 1
+action = "last-region"
+[[workflows]]
+name = "Not kept"
+action = "region"
+destination = ""
+[workflows.after_capture]
+save_file = false
+copy_image = false
+upload = true
+ask_upload = true
+[[workflows]]
+name = "Clip"
+action = "record"
+[workflows.record]
+limit_seconds = 1
+[[workflows]]
+name = "Keep"
+action = "region"
+destination = "Store"
+[[servers]]
+name = "Store"
+protocol = "s3"
+host = "http://127.0.0.1:8096"
+user = "tester"
+bucket = "shots"
+TOML
+    receive_uploads
+    "$bin" --hidden & app=$!
+    pids+=("$app")
+    until_true test -S "$XDG_RUNTIME_DIR/pickpic.sock"
+    sleep 0.5
+    window() { xdotool search --onlyvisible --name '^PickPic .*Upload$'; }
+    closed() { [ -z "$(window)" ]; }
+    region() { # region [WORKFLOW]
+        if [ $# -gt 0 ]; then send workflow "$1"; else send region; fi
+        until_true overlay_open
+        drag 540 200 739 299
+        until_true window && sleep 0.8
+        xdotool windowfocus "$(window | head -1)" sleep 0.2
+    }
+    entries_are() { [ "$(wc -l < "$HOME/.local/share/pickpic/history.jsonl")" = "$1" ]; }
+    linked() { tail -1 "$HOME/.local/share/pickpic/history.jsonl" | grep -q "notes.example/$1"; }
+
+    region
+    look capture
+    check "a capture is shown first" window
+    xdotool key Return sleep 0.5
+    check "Enter alone sends nothing" sent_are 0
+    xdotool key Escape
+    check "Escape closes the window" until_true closed
+    sleep 0.5
+    look cancelled
+    check "and nothing is sent" sent_are 0
+    check "the file is kept" size_is "$pictures/shot-1.png" 200x100
+    check "and is in the history" entries_are 1
+
+    region
+    xdotool key ctrl+Return
+    check "it is uploaded if one agrees" until_true sent_are 1
+    check "to the usual place" has 1 'POST /Files '
+    check "the link is copied" until_true clipboard_is https://notes.example/1
+    check "and in the history" linked 1
+
+    region
+    at() { xdotool mousemove --window "$(window | head -1)" "$@"; }
+    at 160 437 click 1 sleep 0.5
+    look places
+    at 146 356 sleep 0.2 click 1 sleep 0.4
+    look other
+    xdotool key ctrl+Return
+    check "another place can be chosen" until_true sent_are 2
+    check "which gets it" has 2 'POST /Other '
+    check "for this time only" grep -q '^destination = "Files"' "$settings"
+    until_true clipboard_is https://notes.example/2
+
+    # Without a file and a place to go to.
+    region "Not kept"
+    look not-kept
+    xdotool key ctrl+Return sleep 0.5
+    check "it cannot be sent to nowhere" window
+    xdotool key Escape
+    until_true closed
+    check "what is not kept is not in the history" entries_are 3
+    check "nor among the files" test ! -e "$pictures/shot-4.png"
+
+    send workflow Clip
+    until_true overlay_open
+    drag 540 200 739 299
+    xdotool key Return
+    check "a recording is shown first" until_true window
+    sleep 0.8
+    look recording
+    xdotool windowfocus "$(window | head -1)" key alt+F4
+    check "closing the window sends nothing" until_true closed
+    check "the recording is kept" test -s "$(ls "$pictures"/*.gif)"
+    check "so far there are two" sent_are 2
+
+    send auto-capture
+    check "automatic captures are uploaded" until_true sent_are 3
+    check "without a question" closed
+
+    "$bin" quit
+    wait "$app"
+
+    # The program does not end before everything is answered.
+    "$bin" & app=$!
+    pids+=("$app")
+    until_true xdotool search --onlyvisible --name '^PickPic$'
+    sleep 0.5
+    region Keep
+    xdotool windowfocus "$(xdotool search --onlyvisible --name '^PickPic$' | tail -1)" key alt+F4
+    until_true no_window '^PickPic$'
+    sleep 0.5
+    check "the question stays when the main window closes" window
+    xdotool windowfocus "$(window | head -1)" sleep 0.2 key ctrl+Return
+    password() { xdotool search --onlyvisible --name '^PickPic .*Store$'; }
+    check "next is the password" until_true password
+    sleep 0.5
+    xdotool windowfocus "$(password | head -1)" sleep 0.3 type secret
+    xdotool sleep 0.3 key Return
+    check "then it is uploaded" until_true sent_are 4
+    gone() { ! kill -0 "$app"; }
+    check "and the program ends" until_true gone
+    finish
+fi
 
 if [ "$PICKPIC_E2E_PART" = print ]; then
     . "$(dirname "$0")/printers.sh"
@@ -500,34 +671,12 @@ fi
 if [ "$PICKPIC_E2E_PART" = clipboard ]; then
     # One service has a field for text, the other takes files.
     printf '[upload]\ndestination = "Notes"\n' >> "$settings"
-    mkdir -p "$HOME/.config/pickpic/uploaders" "$work/sent"
+    mkdir -p "$HOME/.config/pickpic/uploaders"
     echo '{"Version": "14.0.0", "Name": "Notes", "RequestURL": "http://127.0.0.1:8096/notes",
         "Body": "MultipartFormData", "Arguments": {"content": "{input}"}}' > "$HOME/.config/pickpic/uploaders/notes.sxcu"
     echo '{"Version": "14.0.0", "Name": "Files", "RequestURL": "http://127.0.0.1:8096/files", "FileFormName": "file"}' \
         > "$HOME/.config/pickpic/uploaders/files.sxcu"
-    cat > "$work/server.pl" <<'PERL'
-use IO::Socket::INET;
-my $server = IO::Socket::INET->new(LocalAddr => "127.0.0.1:8096", Listen => 5, ReuseAddr => 1) or die;
-my $count = 0;
-while (my $client = $server->accept) {
-    my ($length, $head) = (0, "");
-    while (<$client>) {
-        $head .= $_;
-        $length = $1 if /^content-length: (\d+)/i;
-        last if /^\r?$/;
-    }
-    read $client, my $body, $length;
-    $count++;
-    open my $file, ">", "$ARGV[0]/part";
-    print $file $head, $body;
-    close $file;
-    rename "$ARGV[0]/part", "$ARGV[0]/$count";
-    my $link = "https://notes.example/$count";
-    print $client "HTTP/1.1 200 OK\r\nContent-Length: ", length $link, "\r\nConnection: close\r\n\r\n$link";
-    close $client;
-}
-PERL
-    perl "$work/server.pl" "$work/sent" & pids+=($!)
+    receive_uploads
     "$bin" --hidden & app=$!
     pids+=("$app")
     until_true test -S "$XDG_RUNTIME_DIR/pickpic.sock"
@@ -538,8 +687,6 @@ PERL
         until_true window && sleep 0.8
         xdotool windowfocus "$(window | head -1)" sleep 0.2
     }
-    sent_are() { [ "$(ls "$work/sent" | grep -vc part)" = "$1" ]; }
-    has() { grep -qaF -- "$2" "$work/sent/$1"; }
 
     printf 'a note & "more"\nin two lines' | xclip -selection clipboard
     ask

@@ -348,8 +348,8 @@ elif [ "$part" = whole ]; then
     check "the main window opens" opens PickPic
     sleep 1
     look main
-    # At 545, 868: the mouse still measures by the former height.
-    mouse "move 545 579" "wait 0.3" click
+    # At 545, 936: the mouse still measures by the former height.
+    mouse "move 545 624" "wait 0.3" click
     check "it is forgotten on request" until_true test ! -e "$token"
     swaymsg "output HEADLESS-1 mode --custom 1280x800@60Hz" > /dev/null
     sleep 0.5

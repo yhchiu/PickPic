@@ -1,7 +1,6 @@
 //! Asks for what a server needs before an upload can go on.
 
 use crate::app::uploads::{Answer, Next};
-use crate::app::{Command, Proxy};
 use crate::gui::{Cx, View, ACCENT, DANGER, ON_ACCENT};
 use egui::{Key, RichText};
 use pickpic_core::i18n::t;
@@ -18,9 +17,10 @@ pub struct Question {
     problem: Problem,
     password: String,
     focused: bool,
-    /// Everything that waits for the answer. Closing the window is one as well.
+    /// Nothing if the user does not want to go on.
+    reply: Option<Reply>,
+    /// Everything that waits for the answer.
     pub next: Vec<Next>,
-    proxy: Proxy,
 }
 
 /// Where passwords go, in a sentence for the user.
@@ -41,8 +41,8 @@ pub fn about_keeping() -> &'static str {
 impl Question {
     pub const SIZE: (f64, f64) = (480.0, 236.0);
 
-    pub fn new(server: Server, problem: Problem, next: Next, proxy: Proxy) -> Self {
-        Self { server, problem, password: String::new(), focused: false, next: vec![next], proxy }
+    pub fn new(server: Server, problem: Problem, next: Next) -> Self {
+        Self { server, problem, password: String::new(), focused: false, reply: None, next: vec![next] }
     }
 
     /// Whether the answer settles this as well.
@@ -53,14 +53,10 @@ impl Question {
         }
     }
 
-    fn answer(&mut self, reply: Option<Reply>) {
-        if self.next.is_empty() {
-            return;
-        }
-        let next = std::mem::take(&mut self.next);
-        let answer = Answer { server: self.server.clone(), problem: self.problem.clone(), reply, next };
-        // Fails only while the application is shutting down.
-        let _ = self.proxy.send_event(Command::Answered(answer.into()));
+    /// To be asked when the window closes, whatever the way.
+    pub fn answer(&mut self) -> Answer {
+        let (reply, next) = (self.reply.take(), std::mem::take(&mut self.next));
+        Answer { server: self.server.clone(), problem: self.problem.clone(), reply, next }
     }
 
     fn password(&mut self, ui: &mut egui::Ui, refused: bool) {
@@ -103,12 +99,6 @@ impl Question {
     }
 }
 
-impl Drop for Question {
-    fn drop(&mut self) {
-        self.answer(None);
-    }
-}
-
 impl View for Question {
     fn as_any(&mut self) -> &mut dyn std::any::Any {
         self
@@ -140,7 +130,7 @@ impl View for Question {
         if agreed {
             let password = std::mem::take(&mut self.password);
             let trust = matches!(problem, Problem::Identity { .. });
-            self.answer(Some(if trust { Reply::Trust } else { Reply::Password(password) }));
+            self.reply = Some(if trust { Reply::Trust } else { Reply::Password(password) });
         }
         cx.close = agreed || cancelled;
     }

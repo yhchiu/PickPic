@@ -15,6 +15,7 @@ use crate::select::beside;
 use crate::tasks::{self, Delivery, Job, Meta, Payload, Saved};
 use crate::tray::Tray;
 use crate::views::combine::CombineWindow;
+use crate::views::confirm::{ConfirmWindow, Preview, Proposal};
 use crate::views::editor::Editor;
 use crate::views::main::{Main, Page};
 use crate::views::overlay::{diagonal, hex, Choice, Overlay, Selection};
@@ -44,7 +45,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use uploads::{Answer, Transfer};
+use uploads::Transfer;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::WindowEvent;
@@ -130,6 +131,8 @@ pub enum Command {
     PrinterSetUp(WindowId, Result<Option<Vec<u8>>, String>),
     /// The printer that has it now, or nothing if it was cancelled.
     Printed(WindowId, Result<Option<String>, String>),
+    /// For the window that asks whether to upload it.
+    Previewed(WindowId, Preview),
     /// All of them to the destination of this name.
     UploadTo(Vec<Payload>, String),
     /// For the window that shows it.
@@ -137,8 +140,6 @@ pub enum Command {
     Saved(Saved),
     Uploaded(Box<Delivery>, Result<Uploaded>),
     CancelUpload(u64),
-    /// To a question about a server.
-    Answered(Box<Answer>),
     /// The start of automatic captures with this number, whether it hides the main
     /// window, and whether the server that they are uploaded to lets us in.
     AutoLoggedIn(u32, bool, Box<Server>, Result<()>),
@@ -428,11 +429,18 @@ impl App {
         if let Some(main) = main {
             std::mem::take(&mut main.servers).leave(&self.shared);
         }
+        if let Some(window) = gui.as_mut().and_then(|gui| gui.view.as_any().downcast_ref::<ConfirmWindow>()) {
+            self.decided(target, window);
+        }
+        // Not by an event: the program may end before that arrives.
+        if let Some(question) = gui.as_mut().and_then(|gui| gui.view.as_any().downcast_mut::<Question>()) {
+            self.answered(target, question.answer());
+        }
         if self.main == Some(id) {
             self.main = None;
             let stay = self.background || (self.shared.tray && self.shared.settings.general.close_to_tray);
             if !stay && self.job.is_none() {
-                if self.is_settled() {
+                if self.is_settled() && !self.is_asking() {
                     return target.exit();
                 }
                 log::info!("the program ends when everything is uploaded");
@@ -610,6 +618,14 @@ impl App {
         self.shared.transfers.is_empty() && self.shared.batch.is_none()
     }
 
+    /// Whether the user has to decide about an upload.
+    fn is_asking(&mut self) -> bool {
+        self.windows.values_mut().any(|gui| {
+            let view = gui.view.as_any();
+            view.is::<Question>() || view.is::<ConfirmWindow>()
+        })
+    }
+
     /// Whether nothing is left to do before the program ends, or when to look again.
     fn has_left(&mut self, now: Instant) -> Result<bool, Instant> {
         let settled = self.is_settled();
@@ -618,10 +634,7 @@ impl App {
             Some(Leaving::Cancelled(until)) if settled || until <= now => Ok(true),
             Some(Leaving::Cancelled(until)) => Err(until),
             // The result should be seen, and questions be answered.
-            Some(Leaving::Uploads) => {
-                let asks = self.windows.values_mut().any(|gui| gui.view.as_any().is::<Question>());
-                Ok(settled && self.toast.is_none() && !asks)
-            }
+            Some(Leaving::Uploads) => Ok(settled && self.toast.is_none() && !self.is_asking()),
         }
     }
 
@@ -1041,16 +1054,16 @@ impl App {
 
     fn saved(&mut self, target: &ActiveEventLoop, saved: Saved) {
         let Saved { image, meta, path, tasks, failure } = saved;
-        let mut entry = None;
-        if path.is_some() || (tasks.upload && failure.is_none()) {
-            entry = self.remember(Entry {
-                path: path.clone(),
-                width: image.width(),
-                height: image.height(),
-                window: meta.title.clone(),
-                ..Entry::default()
-            });
-        }
+        let asks = tasks.ask_upload && meta.auto.is_none();
+        let known = Entry {
+            path: path.clone(),
+            width: image.width(),
+            height: image.height(),
+            window: meta.title.clone(),
+            ..Entry::default()
+        };
+        let keep = path.is_some() || (tasks.upload && !asks && failure.is_none());
+        let entry = if keep { self.remember(known.clone()) } else { None };
         if let Some(run) = meta.auto {
             let settings = self.shared.settings.with(meta.workflow.as_deref());
             let file = path.clone().filter(|_| tasks.upload && failure.is_none());
@@ -1092,8 +1105,16 @@ impl App {
         if tasks.upload {
             let settings = self.shared.settings.with(meta.workflow.as_deref());
             let names = tasks::context(&settings, &meta, image.width(), image.height());
-            let payload = path.map_or(Payload::Image(image), Payload::File);
-            self.upload(target, payload, entry, names, settings);
+            // It may be there to paste it, or still be open in the editor.
+            let fleeting = path.is_none() && !tasks.copy_image && !meta.open;
+            let payload = path.map_or(Payload::Image(image.clone()), Payload::File);
+            if !asks {
+                return self.upload(target, payload, entry, names, settings);
+            }
+            // External programs may have made something else of it.
+            let image = tasks.programs.is_empty().then_some(image);
+            let (entry, notify) = (entry.ok_or(known), tasks.notify);
+            self.propose(target, Proposal { payload, entry, names, settings, notify, fleeting }, image);
         }
     }
 
@@ -1123,8 +1144,8 @@ impl App {
         failure: Option<String>,
     ) {
         log::debug!("recording ready: {}", path.display());
-        let entry = Entry { path: Some(path.clone()), width: rect.w, height: rect.h, ..Entry::default() };
-        let entry = self.remember(entry);
+        let known = Entry { path: Some(path.clone()), width: rect.w, height: rect.h, ..Entry::default() };
+        let entry = self.remember(known.clone());
         let settings = self.shared.settings.with(meta.workflow.as_deref());
         let tasks = &settings.after_capture;
         self.copy_saved(&path, tasks);
@@ -1132,7 +1153,12 @@ impl App {
             self.fail(target, failure);
         } else if tasks.upload {
             let names = tasks::context(&settings, &meta, rect.w, rect.h);
-            self.upload(target, Payload::File(path), entry, names, settings);
+            let (payload, notify) = (Payload::File(path), tasks.notify);
+            if !tasks.ask_upload {
+                return self.upload(target, payload, entry, names, settings);
+            }
+            let entry = entry.ok_or(known);
+            self.propose(target, Proposal { payload, entry, names, settings, notify, fleeting: false }, None);
         } else if tasks.notify {
             let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
             let title = if tasks.copy_file && !tasks.copy_path {
@@ -1700,12 +1726,12 @@ impl App {
             Command::Printed(window, result) => self.printed(target, window, result),
             Command::Split(file) => self.split(target, file),
             Command::SplitDone(window, file, result) => self.split_done(window, &file, result),
+            Command::Previewed(window, preview) => self.previewed(window, preview),
             Command::UploadTo(payloads, destination) => self.upload_to(target, payloads, &destination),
             Command::ClipboardRead(window, found) => self.clipboard_read(window, found),
             Command::Saved(saved) => self.saved(target, saved),
             Command::Uploaded(delivery, result) => self.uploaded(target, delivery, result),
             Command::CancelUpload(id) => self.cancel_upload(target, id),
-            Command::Answered(answer) => self.answered(target, *answer),
             Command::AutoLoggedIn(number, hide, server, result) => {
                 self.auto_logged_in(target, number, hide, *server, result);
             }

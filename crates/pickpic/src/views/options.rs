@@ -67,7 +67,17 @@ pub fn after_capture(
         ui.colored_label(DANGER, t("External programs need the file to be saved", "外部程式需要先儲存成檔案"));
     }
     ui.checkbox(&mut a.upload, t("Upload and copy the link", "上傳並複製連結"));
-    if a.upload && destination.is_empty() {
+    ui.add_enabled_ui(a.upload, |ui| {
+        ui.horizontal(|ui| {
+            ui.add_space(20.0);
+            let hint = t(
+                "Shows the picture and where it goes to. The destination can be changed, and the upload left out.",
+                "先顯示圖片與目的地，可以改選目的地，或略過上傳",
+            );
+            ui.checkbox(&mut a.ask_upload, t("Ask before uploading", "上傳前先詢問")).on_hover_text(hint);
+        });
+    });
+    if a.upload && !a.ask_upload && destination.is_empty() {
         ui.colored_label(DANGER, t("No upload destination is chosen", "尚未選擇上傳目的地"));
     }
     ui.checkbox(&mut a.notify, t("Show a notification", "顯示通知"));

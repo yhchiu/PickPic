@@ -158,13 +158,13 @@ TOML
 # Places to upload to.
 server() { # server NAME PROTOCOL HOST [LINE...]
     printf '%s\n' '[[workflows]]' "name = \"To $1\"" 'action = "fullscreen"' "destination = \"$1\"" \
-        '[workflows.after_capture]' 'copy_image = false' 'upload = true' \
+        '[workflows.after_capture]' 'copy_image = false' 'upload = true' "ask_upload = ${asks:-false}" \
         '[workflows.output]' 'subfolder = "sent"' "file_name = \"$1\"" \
         '[[servers]]' "name = \"$1\"" "protocol = \"$2\"" "host = \"$3\"" 'user = "tester"' "${@:4}" \
         >> "$app/config/settings.toml"
 }
 server Files sftp 127.0.0.1:2222 'folder = "shots"' 'subfolder = "%y"'
-server Backup ftps 127.0.0.1:2121 'folder = "backup"'
+asks=true server Backup ftps 127.0.0.1:2121 'folder = "backup"'
 server Keys sftp 127.0.0.1:2222 'folder = "keys"' 'login = "agent"'
 server Store s3 http://127.0.0.1:7070 'bucket = "shots"'
 server Slow ftps 127.0.0.1:2123 'folder = "slow"'
@@ -411,6 +411,10 @@ answer Files
 answer Files 'correct horse'
 check "uploads over SFTP" until_true sent Files "/home/tester/shots/$year/Files.png"
 timeout 20 wine pickpic.exe workflow 'To Backup'
+until_true text_window >/dev/null && sleep 1.5
+check "an upload can be asked for first" test ! -e /home/tester/backup/Backup.png
+[ -z "$shots" ] || import -window root "$shots/ask.png"
+xdotool windowactivate --sync "$(text_window)" sleep 0.5 key ctrl+Return
 answer Backup
 answer Backup 'correct horse'
 check "uploads over FTPS" until_true sent Backup /home/tester/backup/Backup.png

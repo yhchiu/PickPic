@@ -2,6 +2,7 @@
 
 pub mod annotator;
 pub mod combine;
+pub mod confirm;
 pub mod editor;
 pub mod effects;
 mod live;
@@ -62,7 +63,11 @@ impl Small {
     pub fn load(file: &Path, most: f32) -> Result<Self, String> {
         let bytes = std::fs::read(file).map_err(|e| e.to_string())?;
         let image = output::decode(&bytes).map_err(|e| format!("{e:#}"))?;
-        Ok(Self { size: image.dimensions(), image: Arc::new(shrink(image, vec2(most, most))) })
+        Ok(Self::of(image, most))
+    }
+
+    pub fn of(image: RgbaImage, most: f32) -> Self {
+        Self { size: image.dimensions(), image: Arc::new(shrink(image, vec2(most, most))) }
     }
 }
 

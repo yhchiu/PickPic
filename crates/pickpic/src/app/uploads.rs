@@ -3,22 +3,23 @@
 use super::{App, Command, Leaving, Shared, Style};
 use crate::clipboard::Found;
 use crate::tasks::{self, Delivery, Destination, Meta, Payload};
+use crate::views::confirm::{self, ConfirmWindow, Preview, Proposal};
 use crate::views::question::{Question, Reply};
 use crate::views::send::SendWindow;
 use crate::views::small::Toast;
 use anyhow::{ensure, Context as _, Result};
 use pickpic_core::config::{Action, Settings, Upload};
 use pickpic_core::i18n::t;
-use pickpic_core::naming;
 use pickpic_core::server::{Problem, Protocol, Server, Tested};
 use pickpic_core::transfer::{Cancelled, Pace, Progress, Stage};
 use pickpic_core::upload::{Uploaded, Uploader};
+use pickpic_core::{naming, RgbaImage};
 use pickpic_platform::Session;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event_loop::ActiveEventLoop;
-use winit::window::{WindowId, WindowLevel};
+use winit::window::{WindowAttributes, WindowId, WindowLevel};
 
 /// What to go on with after an answer.
 pub enum Next {
@@ -143,6 +144,59 @@ impl App {
             }
             Err(e) => self.fail(target, format!("{e:#}")),
         }
+    }
+
+    /// Shows it first. `image` is what is in the file, as far as that is known.
+    pub(super) fn propose(&mut self, target: &ActiveEventLoop, proposal: Proposal, image: Option<Arc<RgbaImage>>) {
+        let preview = confirm::preview(&proposal.payload, image);
+        let title = format!("PickPic — {}", t("Upload", "上傳"));
+        let attributes = self.in_front(target, &title, ConfirmWindow::SIZE);
+        let Some(window) = self.open(target, attributes, Box::new(ConfirmWindow::new(proposal))) else { return };
+        let proxy = self.shared.proxy.clone();
+        std::thread::spawn(move || {
+            let _ = proxy.send_event(Command::Previewed(window, preview()));
+        });
+    }
+
+    pub(super) fn previewed(&mut self, window: WindowId, preview: Preview) {
+        let Some(gui) = self.windows.get_mut(&window) else { return };
+        if let Some(view) = gui.view.as_any().downcast_mut::<ConfirmWindow>() {
+            view.show(preview);
+            gui.window.request_redraw();
+        }
+    }
+
+    /// The window has closed, whatever the way.
+    pub(super) fn decided(&mut self, target: &ActiveEventLoop, window: &ConfirmWindow) {
+        let (proposal, destination) = window.decision();
+        let Proposal { payload, entry, names, mut settings, notify, .. } = proposal;
+        if let Some(destination) = destination {
+            settings.upload.destination = destination;
+            let entry = entry.map_or_else(|entry| self.remember(entry), Some);
+            return self.upload(target, payload, entry, names, settings);
+        }
+        log::info!("the user does not want to upload it");
+        if !notify {
+            return;
+        }
+        let toast = if let Payload::File(path) = payload {
+            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            Toast { target: Some(path), ..Toast::new(t("Saved, not uploaded", "已儲存，沒有上傳"), name) }
+        } else {
+            Toast::new(t("Not uploaded", "沒有上傳"), "")
+        };
+        self.show_toast(target, Toast { image: window.picture(), ..toast });
+    }
+
+    /// For a window in the middle of the screen, that nothing should hide.
+    fn in_front(&self, target: &ActiveEventLoop, title: &str, size: (f64, f64)) -> WindowAttributes {
+        let size = LogicalSize::new(size.0, size.1);
+        let attributes = self.attributes(title, Style::Normal).with_inner_size(size);
+        let attributes = attributes.with_window_level(WindowLevel::AlwaysOnTop);
+        let Some(monitor) = target.primary_monitor() else { return attributes };
+        let (at, room, size) = (monitor.position(), monitor.size(), size.to_physical::<i32>(monitor.scale_factor()));
+        let (x, y) = (at.x + (room.width as i32 - size.width) / 2, at.y + (room.height as i32 - size.height) / 2);
+        attributes.with_position(PhysicalPosition::new(x, y))
     }
 
     pub(super) fn deliver(&mut self, target: &ActiveEventLoop, mut delivery: Box<Delivery>) {
@@ -340,19 +394,8 @@ impl App {
             }
         }
         let title = format!("PickPic — {}", server.name);
-        let size = LogicalSize::new(Question::SIZE.0, Question::SIZE.1);
-        let mut attributes = self
-            .attributes(&title, Style::Normal)
-            .with_inner_size(size)
-            .with_resizable(false)
-            .with_window_level(WindowLevel::AlwaysOnTop);
-        if let Some(monitor) = target.primary_monitor() {
-            let (at, room, size) =
-                (monitor.position(), monitor.size(), size.to_physical::<i32>(monitor.scale_factor()));
-            let (x, y) = (at.x + (room.width as i32 - size.width) / 2, at.y + (room.height as i32 - size.height) / 2);
-            attributes = attributes.with_position(PhysicalPosition::new(x, y));
-        }
-        let question = Question::new(server, problem, next, self.shared.proxy.clone());
+        let attributes = self.in_front(target, &title, Question::SIZE).with_resizable(false);
+        let question = Question::new(server, problem, next);
         self.open(target, attributes, Box::new(question));
     }
 
