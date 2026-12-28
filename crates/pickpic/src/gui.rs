@@ -6,7 +6,7 @@ use crate::raster::{Pictures, Raster, Target};
 use anyhow::{anyhow, Context as _, Result};
 use egui::epaint::text::{FontData, FontDefinitions};
 use egui::epaint::ClippedPrimitive;
-use egui::{Color32, CornerRadius, FontFamily, Stroke, ViewportId};
+use egui::{Color32, CornerRadius, Event, FontFamily, RawInput, Stroke, ViewportId};
 use pickpic_core::config::Theme;
 use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle};
 use std::num::NonZeroU32;
@@ -104,15 +104,22 @@ impl Gui {
         self.repaint_at = None;
         let info = self.state.egui_input_mut().viewports.entry(ViewportId::ROOT).or_default();
         egui_winit::update_viewport_info(info, &self.ctx, &self.window, false);
-        let input = self.state.take_egui_input(&self.window);
+        let mut input = self.state.take_egui_input(&self.window);
 
         let (view, pictures, window) = (&mut self.view, &mut self.pictures, &self.window);
         let mut close = false;
-        let mut output = self.ctx.run_ui(input, |ui| {
-            let mut cx = Cx { shared, pictures, window, close: false };
-            view.ui(ui, &mut cx);
-            close |= cx.close;
-        });
+        let mut output = egui::FullOutput::default();
+        for events in one_button_each(std::mem::take(&mut input.events)) {
+            let input = RawInput { events, ..input.take() };
+            output.append(self.ctx.run_ui(input, |ui| {
+                let mut cx = Cx { shared, pictures, window, close: false };
+                view.ui(ui, &mut cx);
+                close |= cx.close;
+            }));
+            if close {
+                break;
+            }
+        }
         for command in &mut output.platform_output.commands {
             if let egui::OutputCommand::CopyText(text) = command {
                 *text = clipboard::for_system(std::mem::take(text));
@@ -152,6 +159,23 @@ impl Gui {
         self.window.pre_present_notify();
         buffer.present().map_err(error).context("cannot show the frame")
     }
+}
+
+/// Divides what happened since the last frame, so that no part has more than one mouse
+/// button pressed or released. egui looks only at the state after all of it: when frames
+/// take long, it would miss quick strokes, or take two of them for one.
+fn one_button_each(events: Vec<Event>) -> Vec<Vec<Event>> {
+    let is_button = |event: &Event| matches!(event, Event::PointerButton { .. });
+    let mut parts = vec![Vec::new()];
+    for event in events {
+        let part = parts.last_mut().expect("there is always one");
+        if !part.is_empty() && (is_button(&event) || part.iter().any(is_button)) {
+            parts.push(vec![event]);
+        } else {
+            part.push(event);
+        }
+    }
+    parts
 }
 
 /// egui's own fonts plus a system font for Chinese, shared by all windows.
@@ -221,4 +245,27 @@ fn apply_theme(ctx: &egui::Context, theme: Theme) {
             font.size *= 1.08;
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{pos2, Modifiers, PointerButton, Pos2};
+
+    fn button(pos: Pos2, pressed: bool) -> Event {
+        Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }
+    }
+
+    #[test]
+    fn quick_strokes_stay_apart() {
+        let (a, b, c) = (pos2(1.0, 1.0), pos2(20.0, 20.0), pos2(50.0, 50.0));
+        let moved = Event::PointerMoved;
+        let events = vec![moved(a), button(a, true), moved(c), moved(b), button(b, false), moved(c), button(c, true)];
+        let parts = one_button_each(events.clone());
+        assert_eq!(parts.iter().map(Vec::len).collect::<Vec<_>>(), [1, 1, 2, 1, 1, 1]);
+        assert_eq!(parts.concat(), events);
+        // Without buttons, or without anything, there is one frame as always.
+        assert_eq!(one_button_each(vec![moved(a), moved(b)]).len(), 1);
+        assert_eq!(one_button_each(Vec::new()).len(), 1);
+    }
 }

@@ -2121,6 +2121,22 @@ if [ "$PICKPIC_E2E_PART" = edit ]; then
     xdotool windowfocus "$editor" key alt+F4
     until_true no_window Editor
 
+    # Two strokes so quick that they come between two frames.
+    send region
+    until_true overlay_open
+    xdotool key a sleep 0.2
+    drag 500 200 799 399
+    sleep 0.4
+    xdotool key r sleep 0.4 mousemove 520 220 sleep 0.3 \
+        mousedown 1 mousemove 540 240 mousemove 560 260 mouseup 1 \
+        mousemove 700 300 mousedown 1 mousemove 740 340 mousemove 760 360 mouseup 1 sleep 0.4
+    look quick
+    xdotool key Return
+    next
+    check "quick strokes are all drawn" until_true pixel_is "$file" 20 40 E62828
+    check "each for itself" pixel_is "$file" 200 140 E62828
+    check "and nothing between them" pixel_is "$file" 20 100 20A040
+
     # The same with several regions, between which it is clear.
     send region
     until_true overlay_open
