@@ -17,6 +17,7 @@ pub mod naming;
 pub mod numbering;
 pub mod ocr;
 pub mod output;
+pub mod parts;
 pub mod preset;
 pub mod program;
 pub mod qr;
