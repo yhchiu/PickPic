@@ -17,6 +17,7 @@
 | 指紋 | `Server::fingerprint` | 主機金鑰或憑證的 SHA-256，使用者確認過一次，用來認出同一台伺服器。 |
 | 密碼保管 | `Vault`、`Secrets` | `Vault` 是系統提供的保存處（DPAPI、Secret Service）；`Secrets` 記住這次執行用過的密碼，成功後才交給 `Vault`。 |
 | 詢問 | `Question`、`Problem`、`Next` | 上傳前必須由使用者解決的問題（`Problem`）、詢問用的視窗，以及回答後接著做的事（`Next`）。 |
+| 上傳提議 | `Proposal`、`ConfirmWindow` | 擷取後準備好、但使用者還沒同意的上傳。`ConfirmWindow` 顯示它並等待決定。注意：「詢問」（`Question`）問的是伺服器的密碼或指紋。 |
 | 剪貼簿內容 | `Found` | 剪貼簿裡的檔案、圖片與文字，在 `SendWindow` 顯示並經使用者確認後才上傳。 |
 | 傳輸 | `Transfer`、`Progress` | 進行中的上傳。`Progress` 記錄送出多少，也用來中止；`Transfer` 是畫面上的一列。重試是新的傳輸。 |
 | 分享 | `Cast` | 使用者在 Wayland 桌面同意讓程式看到的螢幕或視窗，錄影的畫面由此而來。桌面隨時可以收回。 |

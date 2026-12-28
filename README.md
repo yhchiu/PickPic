@@ -22,10 +22,10 @@
 - **圖片效果**：文字或圖片浮水印、邊框、陰影、圓角、撕紙邊緣、旋轉、色彩調整、縮放與限制大小。存成一組就能在擷取後自動套用；編輯器裡直接看得到結果，也能只為一張圖片調整，或[一次套用到許多檔案](#套用到已有的檔案)
 - **錄影**：GIF（內建），或 MP4（需要 [ffmpeg](#錄影)）。MP4 可錄下電腦播放的聲音與麥克風；可暫停、倒數，或錄滿指定時間自動停止。[Wayland 下也能錄](#在-wayland-下錄影)
 - **文字辨識（OCR）**：框選畫面就能複製裡面的文字，支援中文、英文、日文等，不必選擇語言。完全在本機處理，不需要網路；需要時再按一下送去翻譯或搜尋
-- **擷取後動作**：存檔、複製圖片或路徑、開啟編輯器、釘選在螢幕上、[列印](#列印)、辨識文字、上傳、通知
+- **擷取後動作**：存檔、複製圖片、[檔案本身](#複製檔案)或路徑、開啟編輯器、釘選在螢幕上、[列印](#列印)、辨識文字、上傳、通知
 - **工作流程**：每個工作流程有自己的快速鍵，擷取後動作、圖片效果、存檔位置、檔名、格式、錄影與上傳目的地都能各自設定
 - **外部程式**：存檔後自動交給其他程式處理，例如壓縮或轉檔
-- **上傳**：[自己的伺服器](#上傳到自己的伺服器)（SFTP、FTP、S3 相容儲存）、Imgur，或匯入 ShareX 自訂上傳器（`.sxcu`）。也能[上傳文字與剪貼簿的內容](#上傳文字與剪貼簿)。[顯示進度，隨時可取消](#上傳進度與取消)，完成後自動複製連結。預設不上傳，選定目的地後才會送出
+- **上傳**：[自己的伺服器](#上傳到自己的伺服器)（SFTP、FTP、S3 相容儲存）、Imgur，或匯入 ShareX 自訂上傳器（`.sxcu`）。也能[上傳文字與剪貼簿的內容](#上傳文字與剪貼簿)。可以[先看過再決定要不要上傳](#上傳前詢問)，[顯示進度，隨時可取消](#上傳進度與取消)，完成後自動複製連結。預設不上傳，選定目的地後才會送出
 - **小工具**：螢幕尺規、螢幕取色、掃描與產生 QR Code、合併與分割圖片、檔案雜湊、定時自動擷取
 - **其他**：歷史紀錄、全域快速鍵、系統匣、檔名樣式（與 ShareX 相同的 `%y`、`%mo` 等代碼）
 - **圖片格式**：PNG、JPEG、WebP、BMP。JPEG 可設定品質、色彩細節（4:4:4／4:2:2／4:2:0）與漸進式；WebP 可選無損或有損並設定品質。[太大的檔案可自動改存 JPEG，也能另存縮圖](#存檔)
@@ -38,24 +38,24 @@
 
 | 系統 | 完整版（約 35～39 MB） | lite 版（約 9～13 MB） |
 |---|---|---|
-| Windows | `pickpic-0.14.0-windows-x64.zip`、`…-x86.zip` | `pickpic-0.14.0-windows-x64-lite.zip`、`…-x86-lite.zip` |
-| Debian、Ubuntu | `pickpic_0.14.0_amd64.deb` 加上 `pickpic-ocr-models_0.14.0_all.deb` | 只裝 `pickpic_0.14.0_amd64.deb` |
-| 其他 Linux | `pickpic-0.14.0-linux-x86_64.tar.gz` | `pickpic-0.14.0-linux-x86_64-lite.tar.gz` |
+| Windows | `pickpic-0.15.0-windows-x64.zip`、`…-x86.zip` | `pickpic-0.15.0-windows-x64-lite.zip`、`…-x86-lite.zip` |
+| Debian、Ubuntu | `pickpic_0.15.0_amd64.deb` 加上 `pickpic-ocr-models_0.15.0_all.deb` | 只裝 `pickpic_0.15.0_amd64.deb` |
+| 其他 Linux | `pickpic-0.15.0-linux-x86_64.tar.gz` | `pickpic-0.15.0-linux-x86_64-lite.tar.gz` |
 
 **Windows**：解壓縮 zip 後執行 `pickpic.exe`。設定與圖片預設放在同一個資料夾；刪除其中名為 `portable` 的檔案，就會改放在使用者設定檔。
 
 **Debian、Ubuntu**
 
 ```sh
-sudo apt install ./pickpic_0.14.0_amd64.deb ./pickpic-ocr-models_0.14.0_all.deb
+sudo apt install ./pickpic_0.15.0_amd64.deb ./pickpic-ocr-models_0.15.0_all.deb
 ```
 
 從 0.6.0 升級時請兩個一起裝：0.6.0 的模型包在程式的套件裡，只升級程式就不能辨識文字了。從 0.6.1 以後的版本升級時只裝程式即可，模型沒有改變。
 
 **之後才想補裝模型**
 
-- Windows 與 tar.gz：解壓縮 `pickpic-0.14.0-models.zip`，把裡面的 `models` 資料夾放到程式旁邊。
-- Debian、Ubuntu：安裝 `pickpic-ocr-models_0.14.0_all.deb`。
+- Windows 與 tar.gz：解壓縮 `pickpic-0.15.0-models.zip`，把裡面的 `models` 資料夾放到程式旁邊。
+- Debian、Ubuntu：安裝 `pickpic-ocr-models_0.15.0_all.deb`。
 
 不必重新啟動 PickPic。不想要了，刪除 `models` 資料夾或移除套件即可。
 
@@ -147,6 +147,16 @@ sudo apt install ./pickpic_0.14.0_amd64.deb ./pickpic-ocr-models_0.14.0_all.deb
 - **太大就改存 JPEG**：勾選「超過 … 的檔案改存成 JPEG」並設定大小。照片或遊戲畫面存成 PNG 可能有十幾 MB，改存 JPEG 會小很多，但會失去一些細節，透明的部分變成白色，所以預設關閉。JPEG 沒有比較小時維持原本的格式；自己選檔名的「另存新檔」不受影響。
 - **另存縮圖**：在圖片旁邊多存一張小圖，檔名加上 `-thumbnail`。可設定最大的寬與高，0 表示不限；不會放大，也不會上傳。
 
+### 複製檔案
+
+在「擷取之後」勾選「複製檔案」，或在歷史紀錄的「…」選單按「複製檔案」，就能在資料夾、郵件或聊天軟體直接貼上原檔。錄影的 MP4 與 GIF 也可以。
+
+- 要先存檔才能複製，所以勾選時會一併勾選「儲存成檔案」。
+- 剪貼簿一次只能放一樣東西。同時勾選好幾項時，留下的是最後一項，順序是圖片、檔案、路徑、上傳後的連結；選項下方會說明是哪一項。
+- 貼上之前請不要移動或刪除檔案，剪貼簿裡只記著它的位置。
+- Linux 上結束 PickPic 後就不能再貼上，圖片也一樣。只關閉主視窗、縮到系統匣則不受影響。
+- 定時自動擷取不會動到剪貼簿。
+
 ### 列印
 
 ![列印](docs/images/print.png)
@@ -193,6 +203,19 @@ sudo apt install ./pickpic_0.14.0_amd64.deb ./pickpic-ocr-models_0.14.0_all.deb
 - 遠端已有同名的檔案時會直接覆蓋。擔心重複的話，請在檔名加上 `%ra{8}` 或時間。
 - 上傳失敗或取消詢問時，本機的檔案不受影響，可從歷史紀錄再上傳一次。
 - **定時自動擷取**會在開始前先登入一次，該問的當場問完，進行中不再打擾。
+
+### 上傳前詢問
+
+![上傳前詢問](docs/images/ask.png)
+
+在「擷取之後」勾選「上傳並複製連結」底下的「上傳前先詢問」，擷取後就會先顯示要上傳的圖片與目的地。預設關閉；工作流程有自己的擷取後動作時，可以各自設定。
+
+- 按「上傳」（`Ctrl+Enter`）才會送出。只按 `Enter` 沒有作用，以免選取區域時多按了一下就送出去。
+- 旁邊的選單可以改選目的地，只用在這一次。
+- 按「取消」（`Esc`）或關閉視窗只會略過上傳，已經存好的檔案與歷史紀錄都會保留，之後仍可從歷史紀錄上傳。沒有存檔的圖片取消後就不會保留，視窗裡會說明。
+- 錄影也會詢問。GIF 顯示第一格；MP4 只顯示檔名與大小，可以按「開啟檔案」播放。
+- 在編輯器或歷史紀錄按「上傳」、使用 `pickpic upload` 時，會直接送出。
+- 定時自動擷取不會詢問，直接上傳。
 
 ### 上傳文字與剪貼簿
 
@@ -354,7 +377,7 @@ tools/package.sh                # 產生 dist/ 下的安裝檔
 | 上傳到真正的伺服器（OpenSSH、vsftpd、S3 閘道）與鑰匙圈 | `tools/test-servers.sh` |
 | Windows 測試（Wine 模擬 Windows 7） | `docker run --rm --init -v "$PWD:/work" pickpic-windows tools/smoke-windows.sh 執行檔` |
 | Windows 7 相容性 | `python3 tools/check_win7_imports.py 執行檔`（封裝時也會自動執行） |
-| `.deb` 在乾淨的 Debian 上安裝，有模型與沒有模型 | `tools/test-deb.sh dist/pickpic_0.14.0_amd64.deb dist/pickpic-ocr-models_0.14.0_all.deb debian:buster-slim`（後面再加舊版的 `.deb`，會一併測試升級） |
+| `.deb` 在乾淨的 Debian 上安裝，有模型與沒有模型 | `tools/test-deb.sh dist/pickpic_0.15.0_amd64.deb dist/pickpic-ocr-models_0.15.0_all.deb debian:buster-slim`（後面再加舊版的 `.deb`，會一併測試升級） |
 | zip 與 tar.gz，完整版、lite 版與補裝模型 | `tools/test-archives.sh` |
 
 程式分成三個套件：`pickpic-core`（與平台無關的邏輯）、`pickpic-platform`（作業系統介面）、`pickpic`（介面與程式本體）。另有 `pageant`，用來取代不能在 Windows 7 執行的同名程式庫。設計決策記錄在 [docs/adr](docs/adr)。

@@ -30,14 +30,14 @@
 | 分割圖片 | 完成（0.14.0，[17](issues/17-split-pictures.md)） |
 | 另存縮圖 | 完成（0.14.0，[18](issues/18-thumbnails.md)） |
 | 列印 | 完成（0.14.0，[19](issues/19-print.md)） |
+| 複製檔案本身 | 完成（0.15.0，[20](issues/20-copy-the-file.md)） |
+| 上傳前詢問 | 完成（0.15.0，[21](issues/21-ask-before-uploading.md)） |
 
 ## 待辦
 
 | 順序 | 項目 | 說明 |
 |---|---|---|
-| 1 | 複製檔案本身（0.15.0） | [20](issues/20-copy-the-file.md) |
-| 2 | 上傳前詢問（0.15.0） | [21](issues/21-ask-before-uploading.md) |
-| 3 | 在實機上驗證，其他項目都完成後一次做完 | [01](issues/01-verify-on-real-machines.md) |
+| 1 | 在實機上驗證，其他項目都完成後一次做完 | [01](issues/01-verify-on-real-machines.md) |
 
 實機驗證之後再考慮 1.0：連線與保存密碼最需要實際使用來驗證。
 
