@@ -38,24 +38,24 @@
 
 | 系統 | 完整版（約 35～39 MB） | lite 版（約 9～13 MB） |
 |---|---|---|
-| Windows | `pickpic-0.12.0-windows-x64.zip`、`…-x86.zip` | `pickpic-0.12.0-windows-x64-lite.zip`、`…-x86-lite.zip` |
-| Debian、Ubuntu | `pickpic_0.12.0_amd64.deb` 加上 `pickpic-ocr-models_0.12.0_all.deb` | 只裝 `pickpic_0.12.0_amd64.deb` |
-| 其他 Linux | `pickpic-0.12.0-linux-x86_64.tar.gz` | `pickpic-0.12.0-linux-x86_64-lite.tar.gz` |
+| Windows | `pickpic-0.13.0-windows-x64.zip`、`…-x86.zip` | `pickpic-0.13.0-windows-x64-lite.zip`、`…-x86-lite.zip` |
+| Debian、Ubuntu | `pickpic_0.13.0_amd64.deb` 加上 `pickpic-ocr-models_0.13.0_all.deb` | 只裝 `pickpic_0.13.0_amd64.deb` |
+| 其他 Linux | `pickpic-0.13.0-linux-x86_64.tar.gz` | `pickpic-0.13.0-linux-x86_64-lite.tar.gz` |
 
 **Windows**：解壓縮 zip 後執行 `pickpic.exe`。設定與圖片預設放在同一個資料夾；刪除其中名為 `portable` 的檔案，就會改放在使用者設定檔。
 
 **Debian、Ubuntu**
 
 ```sh
-sudo apt install ./pickpic_0.12.0_amd64.deb ./pickpic-ocr-models_0.12.0_all.deb
+sudo apt install ./pickpic_0.13.0_amd64.deb ./pickpic-ocr-models_0.13.0_all.deb
 ```
 
 從 0.6.0 升級時請兩個一起裝：0.6.0 的模型包在程式的套件裡，只升級程式就不能辨識文字了。從 0.6.1 以後的版本升級時只裝程式即可，模型沒有改變。
 
 **之後才想補裝模型**
 
-- Windows 與 tar.gz：解壓縮 `pickpic-0.12.0-models.zip`，把裡面的 `models` 資料夾放到程式旁邊。
-- Debian、Ubuntu：安裝 `pickpic-ocr-models_0.12.0_all.deb`。
+- Windows 與 tar.gz：解壓縮 `pickpic-0.13.0-models.zip`，把裡面的 `models` 資料夾放到程式旁邊。
+- Debian、Ubuntu：安裝 `pickpic-ocr-models_0.13.0_all.deb`。
 
 不必重新啟動 PickPic。不想要了，刪除 `models` 資料夾或移除套件即可。
 
@@ -127,6 +127,8 @@ sudo apt install ./pickpic_0.12.0_amd64.deb ./pickpic-ocr-models_0.12.0_all.deb
 - 重新開啟的檔案與歷史紀錄裡的圖可能已經有效果，不會自動再加一次；需要時在編輯器裡選。
 - 辨識文字使用套用效果前的圖片。
 - 效果失敗時（例如找不到浮水印圖片），只會保留沒有效果的原圖並顯示原因，不會複製或上傳。
+
+![在編輯器調整圖片效果](docs/images/adjust.png)
 
 #### 套用到已有的檔案
 
@@ -254,6 +256,8 @@ MP4 需要 ffmpeg：Debian 與 Ubuntu 請執行 `sudo apt install ffmpeg`；Wind
 - **檔案雜湊**：選檔案或拖進視窗，一次算出 CRC-32、MD5、SHA-1、SHA-256、SHA-512。把網站提供的值貼到「核對」，就會說明是否相符；也可以選另一個檔案來比較。
 - **合併圖片**：把幾張圖片上下或左右拼成一張，也能排成好幾列。可調整順序、對齊、間距與背景，或把較小的放大成相同的寬或高。預覽會跟著改變，按「合併並編輯」就在編輯器開啟結果。圖片可以從檔案選、拖進視窗，或在歷史紀錄的「…」選單按「與其他圖片合併」。
 
+![合併圖片](docs/images/combine.png)
+
 **定時自動擷取**每隔 1 秒到 1 天擷取一次，可限制張數。內容可以是全螢幕、目前螢幕、作用中視窗、開始時選的區域，或某個工作流程。
 
 - 一定會存檔，並照設定套用圖片效果、執行外部程式與上傳。不會複製，也不會開視窗，以免打擾你正在做的事。
@@ -325,7 +329,7 @@ tools/package.sh                # 產生 dist/ 下的安裝檔
 | 上傳到真正的伺服器（OpenSSH、vsftpd、S3 閘道）與鑰匙圈 | `tools/test-servers.sh` |
 | Windows 測試（Wine 模擬 Windows 7） | `docker run --rm --init -v "$PWD:/work" pickpic-windows tools/smoke-windows.sh 執行檔` |
 | Windows 7 相容性 | `python3 tools/check_win7_imports.py 執行檔`（封裝時也會自動執行） |
-| `.deb` 在乾淨的 Debian 上安裝，有模型與沒有模型 | `tools/test-deb.sh dist/pickpic_0.12.0_amd64.deb dist/pickpic-ocr-models_0.12.0_all.deb debian:buster-slim`（後面再加舊版的 `.deb`，會一併測試升級） |
+| `.deb` 在乾淨的 Debian 上安裝，有模型與沒有模型 | `tools/test-deb.sh dist/pickpic_0.13.0_amd64.deb dist/pickpic-ocr-models_0.13.0_all.deb debian:buster-slim`（後面再加舊版的 `.deb`，會一併測試升級） |
 | zip 與 tar.gz，完整版、lite 版與補裝模型 | `tools/test-archives.sh` |
 
 程式分成三個套件：`pickpic-core`（與平台無關的邏輯）、`pickpic-platform`（作業系統介面）、`pickpic`（介面與程式本體）。另有 `pageant`，用來取代不能在 Windows 7 執行的同名程式庫。設計決策記錄在 [docs/adr](docs/adr)。
