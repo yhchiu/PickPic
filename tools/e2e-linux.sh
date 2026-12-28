@@ -138,11 +138,13 @@ finish() {
     exit 0
 }
 
-receive_uploads() { # by HTTP; each becomes a file with its number in "sent"
+# By HTTP. Each becomes a file with its number in "sent". Parts run at the same time, so
+# each needs a port of its own.
+receive_uploads() { # receive_uploads PORT
     mkdir -p "$work/sent"
     cat > "$work/server.pl" <<'PERL'
 use IO::Socket::INET;
-my $server = IO::Socket::INET->new(LocalAddr => "127.0.0.1:8096", Listen => 5, ReuseAddr => 1) or die;
+my $server = IO::Socket::INET->new(LocalAddr => "127.0.0.1:$ARGV[1]", Listen => 5, ReuseAddr => 1) or die;
 my $count = 0;
 while (my $client = $server->accept) {
     my ($length, $head) = (0, "");
@@ -162,7 +164,7 @@ while (my $client = $server->accept) {
     close $client;
 }
 PERL
-    perl "$work/server.pl" "$work/sent" & pids+=($!)
+    perl "$work/server.pl" "$work/sent" "$1" & pids+=($!)
 }
 sent_are() { [ "$(ls "$work/sent" | grep -vc part)" = "$1" ]; }
 has() { grep -qaF -- "$2" "$work/sent/$1"; }
@@ -170,7 +172,7 @@ has() { grep -qaF -- "$2" "$work/sent/$1"; }
 if [ "$PICKPIC_E2E_PART" = asking ]; then
     mkdir -p "$HOME/.config/pickpic/uploaders"
     for name in Files Other; do
-        echo '{"Version": "14.0.0", "Name": "'$name'", "RequestURL": "http://127.0.0.1:8096/'$name'",
+        echo '{"Version": "14.0.0", "Name": "'$name'", "RequestURL": "http://127.0.0.1:8095/'$name'",
             "FileFormName": "file"}' > "$HOME/.config/pickpic/uploaders/$name.sxcu"
     done
     cat >> "$settings" <<'TOML'
@@ -205,11 +207,11 @@ destination = "Store"
 [[servers]]
 name = "Store"
 protocol = "s3"
-host = "http://127.0.0.1:8096"
+host = "http://127.0.0.1:8095"
 user = "tester"
 bucket = "shots"
 TOML
-    receive_uploads
+    receive_uploads 8095
     "$bin" --hidden & app=$!
     pids+=("$app")
     until_true test -S "$XDG_RUNTIME_DIR/pickpic.sock"
@@ -676,7 +678,7 @@ if [ "$PICKPIC_E2E_PART" = clipboard ]; then
         "Body": "MultipartFormData", "Arguments": {"content": "{input}"}}' > "$HOME/.config/pickpic/uploaders/notes.sxcu"
     echo '{"Version": "14.0.0", "Name": "Files", "RequestURL": "http://127.0.0.1:8096/files", "FileFormName": "file"}' \
         > "$HOME/.config/pickpic/uploaders/files.sxcu"
-    receive_uploads
+    receive_uploads 8096
     "$bin" --hidden & app=$!
     pids+=("$app")
     until_true test -S "$XDG_RUNTIME_DIR/pickpic.sock"
