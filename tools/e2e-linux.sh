@@ -348,7 +348,7 @@ if [ "$PICKPIC_E2E_PART" = inside ]; then
         -stroke none -fill '#2563EB' -draw 'roundrectangle 60,50 179,89 6,6' \
         \( -size 120x90 xc:gray +noise Random \) -geometry +200+110 -composite "$work/window.png"
     display -title "A program" -geometry +10+150 "$work/window.png" & pids+=($!)
-    until_true xdotool search --name '^A program$'
+    until_true xdotool search --onlyvisible --name '^A program$'
     sleep 0.5
     window=$(xdotool search --onlyvisible --name '^A program$' | head -1)
     # xdotool adds the frame twice.
