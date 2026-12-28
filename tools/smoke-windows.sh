@@ -152,6 +152,8 @@ microphone = true
 [workflows.output]
 subfolder = "films"
 file_name = "film"
+[workflows.after_capture]
+copy_file = true
 TOML
 # Places to upload to.
 server() { # server NAME PROTOCOL HOST [LINE...]
@@ -364,6 +366,12 @@ check "recording ends" timeout 20 wine pickpic.exe record
 check "recording is ready" until_true grep -q 'recording ready' data/pickpic.log
 check "recording is saved" test -s Screenshots/films/film.mp4
 check "nothing else is left behind" test "$(ls Screenshots/films)" = film.mp4
+# Wine writes every character as a number.
+film_copied() {
+    printf '%b' "$(xclip -selection clipboard -o -t text/uri-list | sed 's/%/\\x/g')" | tr -d '\r' |
+        grep -q '^file://.*/Screenshots/films/film\.mp4$'
+}
+check "the file itself is copied" until_true film_copied
 heard() { # heard NUMBER: length in seconds and loudness in dB of 440, 1000 and 2000 Hz
     local file
     file=$(ls heard-*-"$1".raw) && IFS=- read -r _ rate channels _ <<< "$file" &&

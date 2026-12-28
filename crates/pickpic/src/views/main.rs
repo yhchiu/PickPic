@@ -313,7 +313,7 @@ impl Main {
                         cx.shared.send(Command::Open(path.clone()));
                     }
                     if editable && ui.small_button(t("Copy", "複製")).clicked() {
-                        cx.shared.send(Command::CopyFile(path.clone()));
+                        cx.shared.send(Command::CopyPicture(path.clone()));
                     }
                 }
                 ui.menu_button(RichText::new("…").small(), |ui| {
@@ -354,6 +354,11 @@ impl Main {
                         }
                         if editable && ui.button(t("Print…", "列印…")).clicked() {
                             cx.shared.send(Command::PrintFile(path.clone()));
+                            ui.close();
+                        }
+                        let hint = t("To paste it into a folder, a mail or a chat", "可貼到資料夾、郵件或聊天軟體");
+                        if ui.button(t("Copy file", "複製檔案")).on_hover_text(hint).clicked() {
+                            cx.shared.send(Command::CopyFile(path.clone()));
                             ui.close();
                         }
                         if ui.button(t("Copy path", "複製路徑")).clicked() {

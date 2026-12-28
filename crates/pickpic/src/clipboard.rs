@@ -11,6 +11,7 @@ use std::sync::Arc;
 enum Job {
     Text(String),
     Image(Arc<RgbaImage>),
+    Files(Vec<PathBuf>),
     Read(Box<dyn FnOnce(Found) + Send>),
 }
 
@@ -51,14 +52,18 @@ impl Clipboard {
                     job => job,
                 };
                 let Some(clipboard) = &mut clipboard else { continue };
-                let set = |clipboard: &mut arboard::Clipboard| match &job {
-                    Job::Text(text) => clipboard.set_text(text.clone()),
-                    Job::Image(image) => clipboard.set_image(arboard::ImageData {
-                        width: image.width() as usize,
-                        height: image.height() as usize,
-                        bytes: Cow::Borrowed(image.as_raw()),
-                    }),
-                    Job::Read(_) => Ok(()),
+                let set = |clipboard: &mut arboard::Clipboard| -> anyhow::Result<()> {
+                    match &job {
+                        Job::Text(text) => clipboard.set_text(text.clone())?,
+                        Job::Image(image) => clipboard.set_image(arboard::ImageData {
+                            width: image.width() as usize,
+                            height: image.height() as usize,
+                            bytes: Cow::Borrowed(image.as_raw()),
+                        })?,
+                        Job::Files(files) => pickpic_platform::copy_files(files)?,
+                        Job::Read(_) => {}
+                    }
+                    Ok(())
                 };
                 // On Windows another program may be holding the clipboard open.
                 let mut result = set(clipboard);
@@ -70,7 +75,7 @@ impl Clipboard {
                     result = set(clipboard);
                 }
                 if let Err(e) = result {
-                    log::error!("cannot set the clipboard: {e}");
+                    log::error!("cannot set the clipboard: {e:#}");
                 }
             }
         };
@@ -86,6 +91,11 @@ impl Clipboard {
 
     pub fn set_image(&self, image: Arc<RgbaImage>) {
         let _ = self.0.send(Job::Image(image));
+    }
+
+    /// The files themselves, so that they can be pasted into a folder.
+    pub fn set_files(&self, files: Vec<PathBuf>) {
+        let _ = self.0.send(Job::Files(files));
     }
 
     /// Answers on another thread, as the program that owns the content may be slow.

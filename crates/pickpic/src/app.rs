@@ -102,6 +102,9 @@ pub enum Command {
     /// Pictures to keep as stamps, for this editor.
     AddStamps(WindowId, Vec<PathBuf>),
     RemoveStamp(PathBuf),
+    /// The picture in this file.
+    CopyPicture(PathBuf),
+    /// The file itself.
     CopyFile(PathBuf),
     ReadFile(PathBuf),
     /// Works out its checksums on the page of tools, as the file that another one
@@ -990,7 +993,7 @@ impl App {
         }
         if tasks.read_text {
             // Not in the place of something else that should be copied.
-            let taken = tasks.copy_image || tasks.copy_path || tasks.upload;
+            let taken = tasks.copy_image || tasks.copy_file || tasks.copy_path || tasks.upload;
             self.read_text(target, image.clone(), !taken);
         }
         if !tasks.effects.is_empty() || meta.effects.is_some() {
@@ -1063,8 +1066,8 @@ impl App {
             };
             return self.auto_done(target, run, path, failure);
         }
-        if let Some(path) = path.as_ref().filter(|_| tasks.copy_path) {
-            self.shared.clipboard.set_text(path.display().to_string());
+        if let Some(path) = &path {
+            self.copy_saved(path, &tasks);
         }
         let remark = self.remark.take();
         if let Some(failure) = failure {
@@ -1075,6 +1078,7 @@ impl App {
         if (tasks.notify && !tasks.upload) || remark.is_some() {
             let title = match (&path, tasks.copy_image) {
                 _ if remark.is_some() => remark.unwrap_or_default(),
+                (Some(_), _) if tasks.copy_file && !tasks.copy_path => t("Saved, file copied", "已儲存並複製檔案"),
                 (Some(_), true) => t("Saved and copied", "已儲存並複製"),
                 (Some(_), false) => t("Saved", "已儲存"),
                 (None, true) => t("Copied", "已複製"),
@@ -1090,6 +1094,15 @@ impl App {
             let names = tasks::context(&settings, &meta, image.width(), image.height());
             let payload = path.map_or(Payload::Image(image), Payload::File);
             self.upload(target, payload, entry, names, settings);
+        }
+    }
+
+    /// Only one of them can be on the clipboard, where the picture may be already.
+    fn copy_saved(&self, path: &Path, tasks: &AfterCapture) {
+        if tasks.copy_path {
+            self.shared.clipboard.set_text(path.display().to_string());
+        } else if tasks.copy_file {
+            self.shared.clipboard.set_files(vec![path.to_owned()]);
         }
     }
 
@@ -1113,17 +1126,21 @@ impl App {
         let entry = Entry { path: Some(path.clone()), width: rect.w, height: rect.h, ..Entry::default() };
         let entry = self.remember(entry);
         let settings = self.shared.settings.with(meta.workflow.as_deref());
-        if settings.after_capture.copy_path {
-            self.shared.clipboard.set_text(path.display().to_string());
-        }
+        let tasks = &settings.after_capture;
+        self.copy_saved(&path, tasks);
         if let Some(failure) = failure {
             self.fail(target, failure);
-        } else if settings.after_capture.upload {
+        } else if tasks.upload {
             let names = tasks::context(&settings, &meta, rect.w, rect.h);
             self.upload(target, Payload::File(path), entry, names, settings);
-        } else if settings.after_capture.notify {
+        } else if tasks.notify {
             let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let toast = Toast { target: Some(path), ..Toast::new(t("Recording saved", "錄影已儲存"), name) };
+            let title = if tasks.copy_file && !tasks.copy_path {
+                t("Recording saved, file copied", "錄影已儲存並複製檔案")
+            } else {
+                t("Recording saved", "錄影已儲存")
+            };
+            let toast = Toast { target: Some(path), ..Toast::new(title, name) };
             self.show_toast(target, toast);
         }
     }
@@ -1656,7 +1673,12 @@ impl App {
             Command::Insert(window, path) => self.insert(target, window, &path),
             Command::AddStamps(window, files) => self.add_stamps(target, window, &files),
             Command::RemoveStamp(path) => self.remove_stamp(target, &path),
-            Command::CopyFile(path) => match read_image(&path) {
+            Command::CopyFile(path) => {
+                let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                self.shared.clipboard.set_files(vec![path]);
+                self.show_toast(target, Toast::new(t("File copied", "已複製檔案"), name));
+            }
+            Command::CopyPicture(path) => match read_image(&path) {
                 Ok(image) => {
                     let tasks = AfterCapture { copy_image: true, notify: true, ..AfterCapture::NOTHING };
                     self.finish(target, Arc::new(image), Meta::default(), tasks);

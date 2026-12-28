@@ -12,7 +12,8 @@
 # "servers" uploads to servers, "uploads" their progress and how they are cancelled,
 # "inside" the parts of windows that a click selects, "clipboard" uploading what was
 # copied, "combine" joining pictures, "split" cutting them, "adjust" changing the effects
-# of one picture, "saving" what files are written, "print" what comes out of a printer.
+# of one picture, "saving" what files are written, "files" copying them, "print" what
+# comes out of a printer.
 set -u
 if [ -z "${PICKPIC_E2E_PART:-}" ]; then
     here=$(dirname "$0")
@@ -25,7 +26,7 @@ if [ -z "${PICKPIC_E2E_PART:-}" ]; then
         echo "($((SECONDS - begun)) s)" >> "$logs/$1"
     }
     # The long ones first. With more of them at once, programs would not be ready in time.
-    parts="tools servers effects edit main uploads inside zh sound text flows print combine split adjust clipboard saving"
+    parts="tools servers effects edit main uploads inside zh sound text flows print combine split adjust clipboard files saving"
     for part in $parts; do
         while [ "$(jobs -rp | wc -l)" -ge "$(nproc)" ]; do wait -n; done
         run "$part" "$@" &
@@ -230,6 +231,56 @@ if [ "$PICKPIC_E2E_PART" = print ]; then
     check "but not without a printer" window
     xdotool key Escape
     check "Escape closes the window" until_true no_window '^PickPic .*Print$'
+    "$bin" quit
+    finish
+fi
+
+if [ "$PICKPIC_E2E_PART" = files ]; then
+    sed -i 's/^file_name = .*/file_name = "a shot %i"/' "$settings"
+    cat >> "$settings" <<'TOML'
+[[workflows]]
+name = "Clip"
+action = "record"
+[workflows.record]
+limit_seconds = 1
+[workflows.after_capture]
+copy_file = true
+TOML
+    "$bin" & app=$!
+    pids+=("$app")
+    until_true xdotool search --onlyvisible --name '^PickPic$'
+    main=$(xdotool search --name '^PickPic$' | tail -1)
+    xdotool windowmove "$main" 20 10 windowfocus "$main" sleep 1
+    look page
+    as() { xclip -selection clipboard -o -t "$1"; }
+    copied_is() { [ "$(as text/uri-list | tr -d '\r')" = "file://$1" ]; }
+    folder=$HOME/Pictures/PickPic
+    # It cannot be copied without being saved, so that comes with it.
+    xdotool mousemove 231 402 click 1 sleep 0.3 mousemove 231 470 click 1 sleep 0.5
+    look chosen
+    send region
+    until_true overlay_open
+    drag 980 200 1179 299
+    check "the file itself is copied" until_true copied_is "$folder/a%20shot%201.png"
+    look toast
+    check "it is the capture" size_is "$folder/a shot 1.png" 200x100
+    check "file managers can paste it" test "$(as x-special/gnome-copied-files)" = $'copy\n'"file://$folder/a%20shot%201.png"
+    check "text fields get its path" clipboard_is "$folder/a shot 1.png"
+
+    # What is copied next takes its place, and the other way round.
+    echo untouched | xclip -selection clipboard
+    check "something else can be copied" clipboard_is untouched
+    send workflow Clip
+    until_true overlay_open
+    drag 980 200 1179 299
+    xdotool key Return
+    check "a recording is copied as well" until_true copied_is "$folder/a%20shot%202.gif"
+    echo untouched | xclip -selection clipboard
+    # The recording comes first, and cannot be copied as a picture.
+    xdotool windowfocus "$main" mousemove 102 149 click 1 sleep 0.8 mousemove 221 293 click 1 sleep 0.5
+    look history
+    xdotool mousemove 245 360 click 1
+    check "the history has it too" until_true copied_is "$folder/a%20shot%202.gif"
     "$bin" quit
     finish
 fi

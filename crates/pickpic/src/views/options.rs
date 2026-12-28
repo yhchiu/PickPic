@@ -32,7 +32,19 @@ pub fn after_capture(
         ui.checkbox(&mut a.save_file, t("Save to a file", "儲存成檔案"));
         ui.checkbox(&mut a.copy_image, t("Copy the image", "複製圖片到剪貼簿"));
     }
+    let hint = t("To paste it into a folder, a mail or a chat", "可貼到資料夾、郵件或聊天軟體");
+    if ui.checkbox(&mut a.copy_file, t("Copy the file", "複製檔案")).on_hover_text(hint).changed() && a.copy_file {
+        a.save_file = true;
+    }
+    if a.copy_file && !a.save_file && !recording {
+        ui.colored_label(DANGER, t("Only a saved file can be copied", "需要先儲存成檔案才能複製"));
+    }
     ui.checkbox(&mut a.copy_path, t("Copy the file path", "複製檔案路徑"));
+    let copies = [a.copy_image && !recording, a.copy_file, a.copy_path];
+    if copies.iter().filter(|on| **on).count() > 1 && (a.save_file || recording) {
+        let last = if a.copy_path { t("the path", "檔案路徑") } else { t("the file", "檔案") };
+        ui.weak(format!("{}{last}", t("The clipboard keeps only one: ", "剪貼簿只會留下一項：")));
+    }
     if !recording {
         ui.checkbox(&mut a.open_editor, t("Open the editor first", "先開啟編輯器"));
         ui.checkbox(&mut a.pin, t("Pin to the screen", "釘選在螢幕上"));

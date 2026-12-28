@@ -106,13 +106,14 @@ pub fn save(job: Job, settings: &Settings, paths: &Paths, proxy: Proxy) {
                 }
                 Err(e) => (None, Err(e)),
             }
-        } else if tasks.programs.is_empty() {
-            (None, Ok(()))
+        } else if !tasks.programs.is_empty() {
+            let reason = t("External programs need the capture to be saved", "要執行外部程式，必須先儲存成檔案");
+            (None, Err(anyhow!(reason)))
+        } else if tasks.copy_file {
+            let reason = t("The file can only be copied if the capture is saved", "要複製檔案，必須先儲存成檔案");
+            (None, Err(anyhow!(reason)))
         } else {
-            (
-                None,
-                Err(anyhow!(t("External programs need the capture to be saved", "要執行外部程式，必須先儲存成檔案"))),
-            )
+            (None, Ok(()))
         };
         let failure = result.err().map(|e| format!("{e:#}")).or(failure);
         let _ = proxy.send_event(Command::Saved(Saved { image, meta, path, tasks, failure }));

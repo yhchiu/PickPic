@@ -1,4 +1,5 @@
 mod cast;
+mod clipboard;
 mod library;
 mod pipewire;
 mod pod;
@@ -20,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub use cast::Cast;
+pub use clipboard::copy_files;
 pub use print::{papers, print, printer_settings, printers};
 pub use sound::Sound;
 pub use vault::Vault;
