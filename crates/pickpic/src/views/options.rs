@@ -239,11 +239,23 @@ pub fn file_name(ui: &mut egui::Ui, output: &mut Output, zone: Zone, next: u64) 
     });
 }
 
-pub fn format(ui: &mut egui::Ui, chosen: &mut Format) {
+pub fn format(ui: &mut egui::Ui, output: &mut Output) {
     ui.horizontal(|ui| {
         for format in Format::ALL {
-            ui.selectable_value(chosen, format, format.label());
+            ui.selectable_value(&mut output.format, format, format.label());
         }
+    });
+    ui.add_enabled_ui(output.format != Format::Jpeg, |ui| {
+        ui.horizontal(|ui| {
+            let hint = t(
+                "For photos and games. JPEG loses fine detail, and transparent parts become white",
+                "適合照片與遊戲畫面。JPEG 會失去細節，透明的部分會變成白色",
+            );
+            ui.checkbox(&mut output.jpeg_if_large, t("Files larger than", "超過")).on_hover_text(hint);
+            let size = egui::DragValue::new(&mut output.large_kb).range(1..=Output::LARGEST_KB).speed(10).suffix(" KB");
+            ui.add_enabled(output.jpeg_if_large, size);
+            ui.label(t("are saved as JPEG", "的檔案改存成 JPEG"));
+        });
     });
 }
 

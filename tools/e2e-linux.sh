@@ -10,14 +10,15 @@
 # sound, "effects" image effects, "tools" the ruler and the page of tools, "text"
 # reading text, which needs the models: run tools/fetch-models.sh first, "servers"
 # uploads to servers, "uploads" their progress and how they are cancelled, "inside" the
-# parts of windows that a click selects, "clipboard" uploading what was copied, "combine" joining pictures,
-# "adjust" changing the effects of one picture.
+# parts of windows that a click selects, "clipboard" uploading what was copied, "combine"
+# joining pictures, "adjust" changing the effects of one picture, "saving" what files
+# are written.
 set -u
 if [ -z "${PICKPIC_E2E_PART:-}" ]; then
     logs=$(mktemp -d)
     trap 'rm -rf "$logs"' EXIT
     run() { PICKPIC_E2E_PART=$1 "$(dirname "$0")/with-xvfb.sh" dbus-run-session -- "$0" "$2" "${3:-}" > "$logs/$1" 2>&1; }
-    parts="main zh edit flows sound effects text tools servers uploads inside clipboard combine adjust" status=0 jobs=()
+    parts="main zh edit flows sound effects text tools servers uploads inside clipboard combine adjust saving" status=0 jobs=()
     for part in $parts; do run "$part" "$@" & jobs+=($!); done
     for job in "${jobs[@]}"; do wait "$job" || status=1; done
     for part in $parts; do
@@ -125,6 +126,34 @@ finish() {
     echo "all checks passed"
     exit 0
 }
+
+if [ "$PICKPIC_E2E_PART" = saving ]; then
+    # Noise makes large files.
+    head -c 360000 /dev/urandom | convert -size 400x300 -depth 8 rgb:- "$work/noise.png"
+    display -title "Noise" -geometry +800+400 "$work/noise.png" & pids+=($!)
+    until_true xdotool search --onlyvisible --name '^Noise$'
+    sed -i '1a jpeg_if_large = true\nlarge_kb = 40' "$settings"
+    "$bin" & app=$!
+    pids+=("$app")
+    until_true xdotool search --onlyvisible --name '^PickPic$'
+    main=$(xdotool search --name '^PickPic$' | tail -1)
+    xdotool windowmove "$main" 20 10 windowfocus "$main" sleep 1
+    region() { # region X1 Y1 X2 Y2
+        send region
+        until_true overlay_open
+        drag "$@"
+        until_true overlay_closed
+    }
+    region 980 450 1179 599
+    check "a large file becomes a JPEG" until_true size_is "$pictures/shot-1.jpg" 200x150
+    check "and nothing else" test "$(ls "$pictures" | wc -l)" = 1
+    region 1000 200 1199 349
+    check "a small one stays a PNG" until_true size_is "$pictures/shot-2.png" 200x150
+    xdotool windowfocus "$main" mousemove 102 189 click 1 sleep 0.6
+    look page
+    "$bin" quit
+    finish
+fi
 
 if [ "$PICKPIC_E2E_PART" = adjust ]; then
     cat >> "$settings" <<'TOML'

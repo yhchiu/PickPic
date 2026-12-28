@@ -142,11 +142,7 @@ fn run_programs(path: PathBuf, tasks: &AfterCapture, settings: &Settings) -> (Pa
 
 pub fn save_now(image: &RgbaImage, meta: &Meta, settings: &Settings, paths: &Paths) -> Result<PathBuf> {
     let ctx = context(settings, meta, image.width(), image.height());
-    let format = settings.output.format.or_png(image.width(), image.height());
-    if format != settings.output.format {
-        log::info!("saving as PNG, since the image is too large for {}", settings.output.format.label());
-    }
-    let bytes = output::encode(image, format, &settings.output.compression)?;
+    let (format, bytes) = settings.output.encode(image)?;
     output::save_unique(
         &paths.output_dir(&settings.output, &ctx),
         &naming::file_stem(&settings.output.file_name, &ctx),
@@ -219,9 +215,8 @@ fn deliver(delivery: &Delivery, secrets: &Arc<Secrets>) -> Result<Uploaded> {
     let source = match payload {
         Payload::File(path) => Source::open(path)?,
         Payload::Image(image) => {
-            let format = settings.output.format.or_png(image.width(), image.height());
+            let (format, bytes) = settings.output.encode(image)?;
             let stem = naming::file_stem(&settings.output.file_name, names);
-            let bytes = output::encode(image, format, &settings.output.compression)?;
             Source::from_bytes(format!("{stem}.{}", format.extension()), bytes)
         }
         Payload::Text(text) => {

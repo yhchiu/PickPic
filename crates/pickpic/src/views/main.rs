@@ -380,7 +380,7 @@ impl Main {
         });
         let next = output.counter + 1;
         card(ui, t("File name", "檔名"), |ui| options::file_name(ui, output, zone, next));
-        card(ui, t("Format", "格式"), |ui| options::format(ui, &mut output.format));
+        card(ui, t("Format", "格式"), |ui| options::format(ui, output));
         card(ui, t("Compression", "壓縮"), |ui| options::compression(ui, &mut output.compression));
     }
 

@@ -1,12 +1,4 @@
-# 8. Printing with a window of our own
-
-Date: 2026-12-28
-
-## Status
-
-Accepted
-
-## Context
+# Print with a window of our own
 
 Captures should be printable on Windows 7 and Debian 10 and later. Every system has a
 print dialog, but none that both share, and we do not link against GTK or Qt.
@@ -16,8 +8,6 @@ print dialog, but none that both share, and we do not link against GTK or Qt.
 - On Linux the desktop portal has a dialog, but Debian 10 does not install portals by
   default. CUPS has no dialog; its commands `lp`, `lpstat` and `lpoptions` are there
   wherever printers are set up.
-
-## Decision
 
 One window for both systems shows the page as it will be printed, and asks for the
 printer, the paper, the copies and the layout. The layout is worked out in
@@ -29,7 +19,7 @@ printer, the paper, the copies and the layout. The layout is worked out in
   orientation of the paper, with what is on them turned if necessary, so that nothing
   depends on how the filters of a CUPS version turn pages.
 
-## Consequences
+What follows from this:
 
 - The preview, the layout and most tests are the same on both systems.
 - Without the commands of CUPS (package `cups-client`) nothing can be printed on Linux;

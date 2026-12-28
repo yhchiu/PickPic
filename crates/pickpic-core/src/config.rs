@@ -4,10 +4,11 @@
 use crate::combine::Combine;
 use crate::i18n::t;
 use crate::lookup::Site;
-use crate::output::{Compression, Format};
+use crate::output::{self, Compression, Format};
 use crate::preset::Preset;
 use crate::program::Program;
 use crate::server::Server;
+use crate::RgbaImage;
 use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -230,6 +231,9 @@ pub struct Output {
     pub subfolder: String,
     pub file_name: String,
     pub format: Format,
+    /// JPEG in place of files that get larger than so many KiB.
+    pub jpeg_if_large: bool,
+    pub large_kb: u32,
     #[serde(flatten)]
     pub compression: Compression,
     /// Shared by everything; that of a workflow is ignored.
@@ -248,9 +252,35 @@ impl Default for Output {
             subfolder: "%y-%mo".into(),
             file_name: "%y%mo%d_%h%mi%s_%ra{6}".into(),
             format: Format::Png,
+            jpeg_if_large: false,
+            large_kb: 2048,
             compression: Compression::default(),
             counter: 0,
         }
+    }
+}
+
+impl Output {
+    pub const LARGEST_KB: u32 = 1 << 20;
+
+    /// The picture as a file in the chosen format, or in another if it does not fit into
+    /// that one or gets too large.
+    pub fn encode(&self, image: &RgbaImage) -> Result<(Format, Vec<u8>)> {
+        let (w, h) = image.dimensions();
+        let format = self.format.or_png(w, h);
+        if format != self.format {
+            log::info!("saving as PNG, since the image is too large for {}", self.format.label());
+        }
+        let bytes = output::encode(image, format, &self.compression)?;
+        let large = bytes.len() > self.large_kb as usize * 1024;
+        if self.jpeg_if_large && large && format != Format::Jpeg && Format::Jpeg.fits(w, h) {
+            let smaller = output::encode(image, Format::Jpeg, &self.compression)?;
+            if smaller.len() < bytes.len() {
+                log::info!("saving as JPEG, since {} bytes are too many", bytes.len());
+                return Ok((Format::Jpeg, smaller));
+            }
+        }
+        Ok((format, bytes))
     }
 }
 
@@ -650,6 +680,7 @@ impl Settings {
         let own = &mut self.workflows;
         for output in std::iter::once(&mut self.output).chain(own.iter_mut().filter_map(|w| w.output.as_mut())) {
             output.compression = output.compression.clone().clamped();
+            output.large_kb = output.large_kb.clamp(1, Output::LARGEST_KB);
         }
         for record in std::iter::once(&mut self.record).chain(own.iter_mut().filter_map(|w| w.record.as_mut())) {
             record.fps = record.fps.clamp(1, 60);
@@ -801,6 +832,33 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         }
+    }
+
+    #[test]
+    fn large_files_become_jpeg_if_that_helps() {
+        // Noise is hard for PNG; one color is not.
+        let mut state = 1u32;
+        let noise = RgbaImage::from_fn(200, 100, |_, _| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            image::Rgba([(state >> 24) as u8, (state >> 16) as u8, (state >> 8) as u8, 255])
+        });
+        let plain = RgbaImage::from_pixel(200, 100, output::rgb(1, 2, 3));
+        let mut output = Output { large_kb: 50, ..Output::default() };
+        let format = |output: &Output, image| {
+            let (format, bytes) = output.encode(image).unwrap();
+            assert!(output::decode(&bytes).unwrap().dimensions() == (200, 100));
+            format
+        };
+        assert_eq!(format(&output, &noise), Format::Png, "only if it is wanted");
+        output.jpeg_if_large = true;
+        assert_eq!([format(&output, &noise), format(&output, &plain)], [Format::Jpeg, Format::Png]);
+        output.large_kb = 60;
+        assert_eq!(format(&output, &noise), Format::Png, "60 kB of noise are not too large");
+        // JPEG would only make it larger.
+        output.large_kb = 0;
+        assert_eq!(format(&output, &plain), Format::Png);
+        let long = RgbaImage::from_fn(2, 70_000, |_, y| output::rgb(y as u8, (y >> 3) as u8, (y * 7) as u8));
+        assert_eq!(output.encode(&long).unwrap().0, Format::Png, "too long for JPEG");
     }
 
     #[test]
