@@ -2933,7 +2933,7 @@ dependencies = [
 
 [[package]]
 name = "pickpic"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "anyhow",
  "arboard",
@@ -2958,7 +2958,7 @@ dependencies = [
 
 [[package]]
 name = "pickpic-core"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2995,7 +2995,7 @@ dependencies = [
 
 [[package]]
 name = "pickpic-platform"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "anyhow",
  "image",
