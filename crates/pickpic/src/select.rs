@@ -59,11 +59,24 @@ fn edges_of(rect: Rect, x: i32, y: i32) -> Option<(i8, i8)> {
     (within && edges != (0, 0)).then_some(edges)
 }
 
+/// Something a click selects, and what was found in it.
+struct Surface {
+    rect: Rect,
+    parts: Vec<Rect>,
+}
+
 pub struct Selector {
-    /// Monitors, used when a click hits no window.
-    monitors: Vec<Rect>,
-    /// Snap targets, topmost first.
-    windows: Vec<Rect>,
+    /// Topmost first, with the monitors behind all windows.
+    surfaces: Vec<Surface>,
+    /// How many of them are windows.
+    windows: usize,
+    /// Whether a click takes the smallest part at the pointer rather than the window.
+    pub inside: bool,
+    /// Whether the windows are unknown, so that they can only be found as parts of the
+    /// monitor. Otherwise a click on the desktop takes all of it.
+    pub blind: bool,
+    /// The larger or smaller part that was asked for. Counts while the pointer is in it.
+    chosen: Option<Rect>,
     /// What was found at the pointer, which goes before windows and monitors.
     pub found: Option<Rect>,
     bounds: Rect,
@@ -89,9 +102,14 @@ pub struct Selector {
 impl Selector {
     pub fn new(monitors: Vec<Rect>, windows: Vec<Rect>, quick: bool, pointer: (i32, i32)) -> Self {
         let bounds = monitors.iter().fold(Rect::default(), |all, m| all.union(m));
+        let count = windows.len();
+        let surfaces = windows.into_iter().chain(monitors).map(|rect| Surface { rect, parts: Vec::new() });
         Self {
-            monitors,
-            windows,
+            surfaces: surfaces.collect(),
+            windows: count,
+            inside: false,
+            blind: false,
+            chosen: None,
             found: None,
             bounds,
             quick,
@@ -149,11 +167,59 @@ impl Selector {
         if let Some(found) = self.found {
             return found.intersect(&self.bounds);
         }
+        let (levels, whole, is_window) = self.levels();
+        let usual = if self.inside && (is_window || self.blind) { 0 } else { whole };
+        self.chosen.filter(|chosen| levels.contains(chosen)).or_else(|| levels.get(usual).copied())
+    }
+
+    /// What is at the pointer, from the smallest part to the window and the monitor, which
+    /// of them is the window or, without one, the monitor, and whether it is a window.
+    fn levels(&self) -> (Vec<Rect>, usize, bool) {
         let (x, y) = self.pointer;
-        let window = self.windows.iter().find(|w| w.contains(x, y));
+        let mut at_pointer = self.surfaces.iter().enumerate().filter(|(_, surface)| surface.rect.contains(x, y));
+        let Some((index, top)) = at_pointer.next() else { return (Vec::new(), 0, false) };
+        let mut levels: Vec<Rect> = top.parts.iter().copied().filter(|part| part.contains(x, y)).collect();
+        levels.sort_by_key(|part| part.w as u64 * part.h as u64);
+        let whole = levels.len();
         // A click beside the regions chosen so far should not add everything.
-        let monitors = if self.others.is_empty() { &self.monitors[..] } else { &[] };
-        window.or_else(|| monitors.iter().find(|m| m.contains(x, y)))?.intersect(&self.bounds)
+        let whole_monitor = |index: usize| index < self.windows || self.others.is_empty();
+        let monitor = at_pointer.find(|(index, _)| *index >= self.windows);
+        for (index, surface) in [Some((index, top)), monitor].into_iter().flatten() {
+            let visible = surface.rect.intersect(&self.bounds).filter(|_| whole_monitor(index));
+            levels.extend(visible.filter(|visible| !levels.contains(visible)));
+        }
+        (levels, whole, index < self.windows)
+    }
+
+    /// Chooses something larger or smaller at the pointer. Returns whether there is any.
+    pub fn resize_target(&mut self, larger: bool) -> bool {
+        if self.phase != Phase::Hover || self.found.is_some() {
+            return false;
+        }
+        let (levels, ..) = self.levels();
+        let now = self.target().and_then(|target| levels.iter().position(|level| *level == target));
+        let next = now.and_then(|now| if larger { now.checked_add(1) } else { now.checked_sub(1) });
+        let next = next.and_then(|next| levels.get(next).copied());
+        self.chosen = next.or(self.chosen);
+        next.is_some()
+    }
+
+    /// Goes back to what a click usually takes.
+    pub fn look_inside(&mut self, on: bool) {
+        (self.inside, self.chosen) = (on, None);
+    }
+
+    /// Windows and monitors by their number, topmost first, with what is in front of each.
+    pub fn surfaces(&self) -> Vec<(Rect, Vec<Rect>)> {
+        let windows: Vec<Rect> = self.surfaces[..self.windows].iter().map(|surface| surface.rect).collect();
+        let before = |index: usize| windows[..index.min(windows.len())].to_vec();
+        self.surfaces.iter().enumerate().map(|(index, surface)| (surface.rect, before(index))).collect()
+    }
+
+    pub fn found_in(&mut self, surface: usize, parts: Vec<Rect>) {
+        if let Some(surface) = self.surfaces.get_mut(surface) {
+            surface.parts = parts;
+        }
     }
 
     /// Edges of the selection under the pointer, as in [`Grab::Resize`].
@@ -164,6 +230,8 @@ impl Selector {
 
     pub fn moved(&mut self, x: i32, y: i32) {
         self.pointer = (x, y);
+        // Elsewhere it is forgotten, so that coming back starts anew.
+        self.chosen = self.chosen.filter(|chosen| self.levels().0.contains(chosen));
         if let Phase::Drag { from } = self.phase {
             self.rising = (x > from.0) != (y > from.1) && x != from.0 && y != from.1;
         }
@@ -428,6 +496,62 @@ mod tests {
         drag(&mut s, (200, 200), (299, 299));
         drag(&mut s, (250, 250), (5000, 5000));
         assert_eq!(s.current(), Some(Rect::new(900, 700, 100, 100)));
+    }
+
+    #[test]
+    fn a_click_takes_the_smallest_part_and_the_wheel_goes_further() {
+        let mut s = selector(true);
+        let (panel, button) = (Rect::new(120, 120, 200, 100), Rect::new(140, 140, 60, 30));
+        s.found_in(0, vec![panel, button]);
+        // Of the window behind, which does not matter here.
+        s.found_in(1, vec![Rect::new(145, 145, 10, 10)]);
+        s.moved(150, 150);
+        assert_eq!(s.current(), Some(WINDOW));
+        s.look_inside(true);
+        assert_eq!(s.current(), Some(button));
+        let mut seen = Vec::new();
+        while s.resize_target(true) {
+            seen.push(s.current().unwrap());
+        }
+        assert_eq!(seen, [panel, WINDOW, MAIN]);
+        assert!(s.resize_target(false) && s.resize_target(false));
+        // It stays while the pointer is in it, also over something smaller.
+        s.moved(125, 125);
+        s.moved(150, 150);
+        assert_eq!(s.current(), Some(panel));
+        s.moved(110, 110);
+        assert_eq!(s.current(), Some(WINDOW));
+        s.moved(150, 150);
+        assert_eq!(s.current(), Some(button));
+        // A click takes it; nothing changes while a region is adjusted.
+        s.quick = false;
+        drag(&mut s, (150, 150), (151, 151));
+        assert!(!s.resize_target(true));
+        assert_eq!(s.confirm(), Outcome::Done(vec![button]));
+    }
+
+    #[test]
+    fn windows_come_first_where_they_are_usual() {
+        let mut s = selector(true);
+        let panel = Rect::new(120, 120, 200, 100);
+        s.found_in(0, vec![panel]);
+        s.moved(150, 150);
+        assert!(s.resize_target(false));
+        assert_eq!(s.current(), Some(panel));
+        assert!(!s.resize_target(false));
+        // Without a window the monitor has parts of its own.
+        s.found_in(2, vec![Rect::new(800, 600, 50, 50)]);
+        s.moved(810, 610);
+        assert_eq!(s.current(), Some(MAIN));
+        assert!(s.resize_target(false));
+        assert_eq!(s.current(), Some(Rect::new(800, 600, 50, 50)));
+        // Also if parts come first, unless no windows are known.
+        s.look_inside(true);
+        assert_eq!(s.current(), Some(MAIN));
+        s.blind = true;
+        assert_eq!(s.current(), Some(Rect::new(800, 600, 50, 50)));
+        let surfaces = s.surfaces();
+        assert_eq!((surfaces.len(), surfaces[0].1.len(), surfaces[1].1[0], surfaces[3].1.len()), (4, 0, WINDOW, 2));
     }
 
     #[test]

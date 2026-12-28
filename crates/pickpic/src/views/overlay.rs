@@ -6,10 +6,11 @@ use super::annotator::{icon_button, pasted, Annotator, Tool};
 use super::FULL;
 use crate::app::Command;
 use crate::gui::{Cx, View, ACCENT, DANGER, ON_ACCENT};
+use crate::inside::Inside;
 use crate::select::{beside, Outcome, Selector};
 use egui::{
-    pos2, vec2, Align2, Color32, CursorIcon, Event, FontId, Key, Modifiers, Order, PointerButton, Pos2, Sense, Stroke,
-    StrokeKind,
+    pos2, vec2, Align2, Color32, CursorIcon, Event, FontId, Key, Modifiers, MouseWheelUnit, Order, PointerButton, Pos2,
+    Sense, Stroke, StrokeKind,
 };
 use pickpic_core::annotate::{pt, Document, Pt};
 use pickpic_core::config::{Action, AfterCapture};
@@ -19,6 +20,7 @@ use pickpic_platform::Desktop;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use winit::window::WindowId;
 
 /// How the selector was left.
@@ -39,6 +41,31 @@ enum Held {
     Controls,
 }
 
+/// Turns of the mouse wheel, of which touchpads report small parts.
+#[derive(Default)]
+struct Wheel {
+    turned: f32,
+    last: Option<Instant>,
+}
+
+impl Wheel {
+    /// Whether to go up or down now. Under X11 a wheel without an axis, as with remote
+    /// desktops, counts twice: when its button is pressed and when it is released. So
+    /// two steps have to be some time apart.
+    fn turn(&mut self, steps: f32, now: Instant) -> Option<bool> {
+        const APART: Duration = Duration::from_millis(25);
+        if self.last.is_some_and(|last| now.duration_since(last) < APART) {
+            return None;
+        }
+        self.turned += steps;
+        let up = self.turned > 0.0;
+        (self.turned.abs() >= 1.0).then(|| {
+            (self.turned, self.last) = (0.0, Some(now));
+            up
+        })
+    }
+}
+
 pub struct Selection {
     pub purpose: Action,
     pub desktop: Desktop,
@@ -46,6 +73,9 @@ pub struct Selection {
     pub magnifier: bool,
     /// Whether to look for edges around the pointer rather than for windows.
     edges: bool,
+    /// Looks for the parts of windows, if windows are detected at all.
+    inside: Option<Inside>,
+    wheel: Wheel,
     /// Drawn on the whole desktop, so they stay where they are when the region
     /// changes. Exists once there is a region.
     pub notes: Option<Annotator>,
@@ -75,6 +105,8 @@ impl Selection {
             selector,
             magnifier,
             edges: false,
+            inside: None,
+            wheel: Wheel::default(),
             notes: None,
             picture: None,
             held: Held::Nothing,
@@ -117,6 +149,43 @@ impl Selection {
         });
     }
 
+    /// Lets a click take parts of windows. Recordings and the like are about whole
+    /// windows, so there it takes the mouse wheel to get to their parts.
+    pub fn look_inside(&mut self, inside: Inside, on: bool) {
+        if self.purpose == Action::ColorPicker {
+            return;
+        }
+        self.inside = Some(inside);
+        let whole = matches!(self.purpose, Action::Record | Action::Scrolling | Action::Ruler);
+        self.selector.look_inside(on && !whole);
+        if on {
+            self.search();
+        }
+    }
+
+    fn search(&mut self) {
+        if let Some(inside) = &mut self.inside {
+            inside.search(&self.desktop, self.selector.surfaces(), self.selector.pointer);
+        }
+    }
+
+    fn fetch_parts(&mut self) {
+        for (surface, parts) in self.inside.iter().flat_map(Inside::results) {
+            self.selector.found_in(surface, parts);
+        }
+    }
+
+    /// Takes larger parts, or smaller ones if `steps` is negative.
+    fn turn(&mut self, steps: f32) {
+        if self.selector.is_adjusting() || self.inside.is_none() {
+            return;
+        }
+        self.search();
+        if let Some(larger) = self.wheel.turn(steps, Instant::now()) {
+            self.selector.resize_target(larger);
+        }
+    }
+
     /// Whether the pointer is being put on an exact pixel.
     fn is_aiming(&self) -> bool {
         !self.selector.is_adjusting() || (self.measures() && self.held == Held::Region)
@@ -128,7 +197,7 @@ impl Selection {
             return None;
         }
         let image = &self.desktop.image;
-        let new = || Annotator::new(Document::new(image.clone()), Tool::Select, false);
+        let new = || Annotator::new(Document::new(RgbaImage::clone(image)), Tool::Select, false);
         Some(self.notes.get_or_insert_with(new))
     }
 
@@ -490,12 +559,23 @@ impl Overlay {
             )
             .to_owned(),
             Action::Scrolling => t(
-                "Click the window to capture or drag over the part that scrolls · Esc ends it early",
-                "點一下要擷取的視窗，或拖曳選取會捲動的部分 · 捲動中按 Esc 可提前完成",
+                "Click the window to capture or drag over the part that scrolls · mouse wheel for parts of the window · Esc ends it early",
+                "點一下要擷取的視窗，或拖曳選取會捲動的部分 · 滾輪可縮小到視窗的一部分 · 捲動中按 Esc 可提前完成",
             )
             .to_owned(),
             _ => {
-                let mut parts = vec![t("Drag to select or click a window", "拖曳選取區域，或點一下選取視窗")];
+                let mut parts = if s.selector.inside {
+                    vec![
+                        t("Drag to select or click what is marked", "拖曳選取區域，或點一下選取框起的部分"),
+                        t("mouse wheel for larger or smaller", "滾輪換大換小"),
+                        t("E for windows only", "E 只選視窗"),
+                    ]
+                } else {
+                    vec![t("Drag to select or click a window", "拖曳選取區域，或點一下選取視窗")]
+                };
+                if s.inside.is_some() && !s.selector.inside {
+                    parts.push(t("E for parts of windows", "E 選取視窗的一部分"));
+                }
                 if s.selector.multiple {
                     parts.push(t("Ctrl for several", "按住 Ctrl 可選多個"));
                 }
@@ -514,7 +594,7 @@ impl Overlay {
         // Keep out of the way of the pointer.
         let low = pointer.y < screen.bottom() - 120.0;
         let y = if low { screen.bottom() - 48.0 } else { screen.top() + 24.0 };
-        let galley = painter.layout_no_wrap(hint, FontId::proportional(14.0), Color32::WHITE);
+        let galley = painter.layout(hint, FontId::proportional(14.0), Color32::WHITE, screen.width() - 60.0);
         let size = galley.size() + vec2(28.0, 14.0);
         let area = egui::Rect::from_center_size(pos2(screen.center().x, y), size);
         painter.rect_filled(area, 8.0, Color32::from_black_alpha(190));
@@ -631,6 +711,20 @@ fn feed(
                 s.look_for_edges(!s.edges);
                 Outcome::Continue
             }
+            Event::Key { key: Key::E, pressed: true, repeat: false, .. }
+                if s.inside.is_some() && !s.selector.is_adjusting() =>
+            {
+                s.selector.look_inside(!s.selector.inside);
+                s.search();
+                Outcome::Continue
+            }
+            Event::MouseWheel { unit, delta, .. } => {
+                s.turn(match unit {
+                    MouseWheelUnit::Point => delta.y / 40.0,
+                    MouseWheelUnit::Line | MouseWheelUnit::Page => delta.y,
+                });
+                Outcome::Continue
+            }
             Event::Key { key: Key::A, pressed: true, repeat: false, .. }
                 if s.has_notes() && !s.selector.is_adjusting() =>
             {
@@ -683,9 +777,10 @@ impl View for Overlay {
 
         let state = |s: &Selection| {
             let tool = s.notes.as_ref().map(|notes| (notes.tool(), notes.has_selected(), notes.typing_at().is_some()));
-            let selector = (s.selector.pointer, s.selector.regions(), s.selector.quick);
+            let selector = (s.selector.pointer, s.selector.regions(), s.selector.quick, s.selector.inside);
             (selector, (s.magnifier, s.edges), s.revision(), tool, s.held, s.toolbar_shift)
         };
+        s.fetch_parts();
         let before = state(s);
         let mut toolbar = false;
         if !s.finished {
@@ -871,7 +966,7 @@ mod tests {
     fn selection(purpose: Action) -> Selection {
         let area = Rect::new(-100, 0, 500, 300);
         let monitors = vec![Monitor { rect: area, primary: true }];
-        let image = RgbaImage::new(area.w, area.h);
+        let image = Arc::new(RgbaImage::new(area.w, area.h));
         let desktop = Desktop { area, image, monitors, windows: Vec::new(), active: None, cursor: Some((0, 0)) };
         Selection::new(purpose, desktop, true, true, true)
     }
@@ -936,6 +1031,25 @@ mod tests {
         assert_eq!(escape(), (Outcome::Continue, true, true));
         assert_eq!(escape(), (Outcome::Continue, false, true));
         assert_eq!(escape(), (Outcome::Cancel, false, true));
+    }
+
+    #[test]
+    fn small_turns_of_the_wheel_add_up_and_double_ones_do_not() {
+        let (mut wheel, begin) = (Wheel::default(), Instant::now());
+        let mut turn = |steps, ms| wheel.turn(steps, begin + Duration::from_millis(ms));
+        assert_eq!(
+            [turn(1.0, 0), turn(1.0, 1), turn(1.0, 100), turn(-1.0, 200)],
+            [Some(true), None, Some(true), Some(false)]
+        );
+        assert_eq!([turn(0.4, 300), turn(0.4, 310), turn(0.4, 320), turn(0.4, 350)], [None, None, Some(true), None]);
+    }
+
+    #[test]
+    fn the_wheel_needs_the_detection_of_windows() {
+        let mut s = selection(Action::Region);
+        s.turn(1.0);
+        assert!(s.wheel.last.is_none());
+        assert_eq!(s.selector.current(), Some(s.desktop.area));
     }
 
     /// Happens on slow machines, where a whole drag fits into one frame.

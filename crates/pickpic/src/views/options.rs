@@ -86,7 +86,15 @@ pub fn capture(ui: &mut egui::Ui, c: &mut Capture) {
     let quick = t("Finish when the mouse is released, without drawing first", "放開滑鼠即完成選取，不先標註");
     let hint = t("The A key switches this while selecting", "選取時按 A 可臨時切換");
     ui.checkbox(&mut c.quick_select, quick).on_hover_text(hint);
-    ui.checkbox(&mut c.detect_windows, t("Detect windows", "自動偵測視窗"));
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut c.detect_windows, t("Detect windows", "自動偵測視窗"));
+        let hint = t(
+            "Buttons, panels, pictures and the like. The mouse wheel goes to larger and smaller ones, and the E key switches this while selecting.",
+            "例如按鈕、面板與圖片。選取時用滾輪換成較大或較小的部分，按 E 可臨時切換。",
+        );
+        let parts = egui::Checkbox::new(&mut c.detect_parts, t("and parts of them", "與其中的部分"));
+        ui.add_enabled(c.detect_windows, parts).on_hover_text(hint);
+    });
     ui.checkbox(&mut c.show_magnifier, t("Show the magnifier", "顯示放大鏡"));
     ui.horizontal(|ui| {
         ui.add(egui::DragValue::new(&mut c.delay_seconds).range(0..=60));

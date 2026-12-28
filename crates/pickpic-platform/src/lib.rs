@@ -2,6 +2,7 @@
 
 use anyhow::Result;
 use pickpic_core::{Rect, RgbaImage};
+use std::sync::Arc;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -52,7 +53,7 @@ pub struct WindowInfo {
 #[derive(Clone)]
 pub struct Desktop {
     pub area: Rect,
-    pub image: RgbaImage,
+    pub image: Arc<RgbaImage>,
     pub monitors: Vec<Monitor>,
     /// Topmost first. Empty where the system does not tell.
     pub windows: Vec<WindowInfo>,
@@ -93,7 +94,7 @@ impl Screen {
         let (area, image, monitors) = self.capture_all(cursor)?;
         Ok(Desktop {
             area,
-            image,
+            image: Arc::new(image),
             monitors,
             windows: self.windows(),
             active: self.active_window(),
@@ -114,6 +115,7 @@ mod tests {
             Monitor { rect: Rect::new(-10, 0, 10, 10), primary: false },
             Monitor { rect: Rect::new(0, 0, 10, 10), primary: true },
         ];
+        let image = Arc::new(image);
         let mut desktop = Desktop { area, image, monitors, windows: vec![], active: None, cursor: Some((-3, 2)) };
         let part = desktop.crop(Rect::new(-2, 1, 100, 3)).unwrap();
         assert_eq!((part.dimensions(), part.get_pixel(0, 0)[0]), ((12, 3), 8));

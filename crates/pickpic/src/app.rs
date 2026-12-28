@@ -7,6 +7,7 @@ pub mod uploads;
 use crate::clipboard::Clipboard;
 use crate::gui::{Gui, View};
 use crate::hotkeys::Hotkeys;
+use crate::inside::Inside;
 use crate::reading;
 use crate::recorder::{self, Control, Ending, Recording};
 use crate::secrets::Secrets;
@@ -69,6 +70,8 @@ pub enum Command {
     Shared(Result<Option<Cast>>),
     Selected(Option<Choice>),
     RedrawOverlays(WindowId),
+    /// Parts of another window were found, which the selection fetches.
+    PartsFound,
     Redraw(WindowId),
     /// The image effects were changed, which editors may show.
     EffectsChanged,
@@ -711,14 +714,22 @@ impl App {
         let monitors: Vec<Rect> = desktop.monitors.iter().map(|m| m.rect).collect();
         let mut selection = Selection::new(action, desktop, quick, options.detect_windows, options.show_magnifier);
         selection.look_for_edges(self.shared.settings.general.ruler_edges);
-        let selection = Rc::new(RefCell::new(selection));
-        self.selection = Some(selection.clone());
-
         // Wayland outputs are matched by their arrangement.
         let mut outputs: Vec<_> = target.available_monitors().collect();
         outputs.sort_by_key(|m| (m.position().x, m.position().y));
         let mut order: Vec<usize> = (0..monitors.len()).collect();
         order.sort_by_key(|i| (monitors[*i].x, monitors[*i].y));
+
+        let mut scales = vec![1.0; monitors.len()];
+        for (rank, index) in order.iter().enumerate() {
+            scales[*index] = outputs.get(rank).map_or(1.0, |output| output.scale_factor() as f32);
+        }
+        selection.selector.blind = self.shared.session == Session::Wayland;
+        if options.detect_windows {
+            selection.look_inside(Inside::new(self.shared.proxy.clone(), scales), options.detect_parts);
+        }
+        let selection = Rc::new(RefCell::new(selection));
+        self.selection = Some(selection.clone());
 
         for (rank, index) in order.into_iter().enumerate() {
             let rect = monitors[index];
@@ -824,7 +835,7 @@ impl App {
                 let Some(doc) = notes.into_document().gathered(&parts) else { return };
                 return self.edit(target, doc, meta);
             }
-            selection.desktop.image = notes.export();
+            selection.desktop.image = Arc::new(notes.export());
         }
         let Some(image) = selection.desktop.gather(&regions) else { return };
         match purpose {
@@ -1414,6 +1425,9 @@ impl App {
             Command::Selected(choice) => self.selected(target, choice),
             Command::FocusOverlay(id) => {
                 self.focus_overlay(id);
+            }
+            Command::PartsFound => {
+                self.overlays.iter().filter_map(|id| self.windows.get(id)).for_each(|gui| gui.window.request_redraw());
             }
             Command::RedrawOverlays(except) => {
                 for id in self.overlays.iter().filter(|id| **id != except) {

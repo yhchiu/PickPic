@@ -7,6 +7,7 @@ mod clipboard;
 mod gui;
 mod hotkeys;
 mod icon;
+mod inside;
 mod logging;
 mod raster;
 mod reading;

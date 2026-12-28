@@ -189,6 +189,8 @@ pub struct Capture {
     /// confirmation.
     pub quick_select: bool,
     pub detect_windows: bool,
+    /// Also buttons, panels and the like in them.
+    pub detect_parts: bool,
     pub show_magnifier: bool,
     /// Least time between two pictures of a scrolling capture, for content that
     /// loads late.
@@ -204,6 +206,7 @@ impl Default for Capture {
             delay_seconds: 0,
             quick_select: true,
             detect_windows: true,
+            detect_parts: true,
             show_magnifier: true,
             scroll_delay_ms: 350,
             scroll_from_top: false,

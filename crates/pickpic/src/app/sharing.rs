@@ -9,6 +9,7 @@ use pickpic_core::i18n::t;
 use pickpic_core::Rect;
 use pickpic_platform::{Cast, Desktop, Monitor, Session};
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 use winit::dpi::{LogicalSize, PhysicalSize};
 use winit::event_loop::ActiveEventLoop;
@@ -99,7 +100,7 @@ impl App {
         }
         let desktop = Desktop {
             area: all,
-            image: cast.capture(all)?,
+            image: Arc::new(cast.capture(all)?),
             monitors: vec![Monitor { rect: all, primary: true }],
             windows: Vec::new(),
             active: None,

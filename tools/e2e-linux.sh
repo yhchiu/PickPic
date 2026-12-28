@@ -9,13 +9,14 @@
 # while selecting, "flows" external programs and workflows, "sound" recordings with
 # sound, "effects" image effects, "tools" the ruler and the page of tools, "text"
 # reading text, which needs the models: run tools/fetch-models.sh first, "servers"
-# uploads to servers, "uploads" their progress and how they are cancelled.
+# uploads to servers, "uploads" their progress and how they are cancelled, "inside" the
+# parts of windows that a click selects.
 set -u
 if [ -z "${PICKPIC_E2E_PART:-}" ]; then
     logs=$(mktemp -d)
     trap 'rm -rf "$logs"' EXIT
     run() { PICKPIC_E2E_PART=$1 "$(dirname "$0")/with-xvfb.sh" dbus-run-session -- "$0" "$2" "${3:-}" > "$logs/$1" 2>&1; }
-    parts="main zh edit flows sound effects text tools servers uploads" status=0 jobs=()
+    parts="main zh edit flows sound effects text tools servers uploads inside" status=0 jobs=()
     for part in $parts; do run "$part" "$@" & jobs+=($!); done
     for job in "${jobs[@]}"; do wait "$job" || status=1; done
     for part in $parts; do
@@ -123,6 +124,115 @@ finish() {
     echo "all checks passed"
     exit 0
 }
+
+if [ "$PICKPIC_E2E_PART" = inside ]; then
+    # A window with a panel that has a border, and a button and a photo in it.
+    convert -size 600x400 xc:'#F0F1F3' -fill white -stroke '#C8CCD2' -draw 'rectangle 40,30 339,229' \
+        -stroke none -fill '#2563EB' -draw 'roundrectangle 60,50 179,89 6,6' \
+        \( -size 120x90 xc:gray +noise Random \) -geometry +200+110 -composite "$work/window.png"
+    display -title "A program" -geometry +10+150 "$work/window.png" & pids+=($!)
+    until_true xdotool search --name '^A program$'
+    sleep 0.5
+    window=$(xdotool search --onlyvisible --name '^A program$' | head -1)
+    # xdotool adds the frame twice.
+    read -r X Y WIDTH HEIGHT < <(xwininfo -id "$window" | awk '/Absolute|Width|Height/ { printf "%s ", $NF }')
+    read -r left right top bottom < <(xprop -id "$window" _NET_FRAME_EXTENTS | sed 's/.*= //; s/,//g')
+    framed=$((WIDTH + left + right))x$((HEIGHT + top + bottom))
+    echo "      window at $X, $Y, with its frame $framed"
+    "$bin" --hidden & app=$!
+    pids+=("$app")
+    sleep 1.5
+    at() { xdotool mousemove $((X + $1)) $((Y + $2)) sleep 0.3; }
+    begin() { # begin COMMAND X Y
+        before=$(newest)
+        send "$1"
+        until_true overlay_open
+        at "$2" "$3"
+    }
+    larger() { xdotool click --repeat "$1" --delay 100 4 sleep 0.3; }
+    smaller() { xdotool click --repeat "$1" --delay 100 5 sleep 0.3; }
+    another() { [ "$(newest)" != "$before" ]; }
+    taken_is() { until_true another && until_true size_is "$(newest)" "$1"; }
+    click() { xdotool click 1; until_true overlay_closed; }
+
+    begin region 80 70
+    look button
+    click
+    check "a click takes the button at the pointer" taken_is 120x40
+    check "and nothing around it" pixel_is "$(newest)" 60 0 2563EB
+    begin region 260 150
+    look photo
+    click
+    check "a photo is one part" taken_is 120x90
+    begin region 80 70
+    larger 1
+    look panel
+    # It stays while the pointer is in it.
+    at 210 120
+    click
+    check "the wheel goes to the panel with its border" taken_is 300x200
+    begin region 80 70
+    larger 3
+    click
+    check "then, after what is in its frame, to the window" taken_is "$framed"
+    begin region 80 70
+    larger 9
+    smaller 3
+    click
+    check "up to the screen and back again" taken_is 300x200
+    begin region 80 70
+    xdotool key e sleep 0.3
+    look windows-only
+    click
+    check "E is for whole windows" taken_is "$framed"
+    begin region 80 70
+    drag $((X + 80)) $((Y + 70)) $((X + 129)) $((Y + 99))
+    until_true overlay_closed
+    check "a drag is not held up by parts" taken_is 50x30
+    # The toolbar appears below the first one.
+    begin region 260 150
+    xdotool keydown ctrl sleep 0.2 click 1 sleep 0.4
+    at 80 70
+    xdotool click 1 sleep 0.4 keyup ctrl sleep 0.2
+    look two-parts
+    xdotool key Return
+    until_true overlay_closed
+    check "several parts can be combined" taken_is 260x150
+
+    begin ruler 80 70
+    smaller 1
+    look ruler
+    xdotool click 1 sleep 0.4 key Return
+    until_true overlay_closed
+    check "the ruler gets to parts with the wheel" until_true clipboard_is "600 × 400"
+    begin region 800 -60
+    click
+    check "a click on the desktop still takes all of it" taken_is 1280x800
+    begin region 800 -60
+    smaller 1
+    look desktop
+    click
+    check "and the wheel the half in one color" taken_is 640x800
+    begin read-text 80 70
+    xdotool key Escape
+    check "Escape still cancels" until_true overlay_closed
+
+    "$bin" quit
+    until_true no_window '^PickPic'
+    sed -i 's/^detect_parts = .*/detect_parts = false/' "$settings"
+    "$bin" --hidden & app=$!
+    pids+=("$app")
+    sleep 1
+    begin region 80 70
+    click
+    check "the setting turns it off" taken_is "$framed"
+    begin region 80 70
+    xdotool key e sleep 0.6
+    click
+    check "and E on again" taken_is 120x40
+    "$bin" quit
+    finish
+fi
 
 if [ "$PICKPIC_E2E_PART" = zh ]; then
     cat >> "$settings" <<TOML
