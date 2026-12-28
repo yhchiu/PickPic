@@ -32,6 +32,7 @@ Actions:
   region fullscreen monitor window last-region scrolling record
   color-picker scan-qr read-text pin-region ruler
   auto-capture (starts or stops it)
+  upload-clipboard (shows it first)
 Areas:
   fullscreen (default), monitor, window, or X,Y,WIDTHxHEIGHT
 ";

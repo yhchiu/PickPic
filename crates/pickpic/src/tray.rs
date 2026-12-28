@@ -9,7 +9,9 @@ use pickpic_core::i18n::t;
 fn entries(workflows: &[String]) -> Vec<Option<(String, String)>> {
     let entry = |id: &str, label: &str| Some((id.to_owned(), label.to_owned()));
     let mut list: Vec<_> = Action::starting().map(|a| entry(a.id(), a.label())).collect();
-    list.push(entry(Action::AutoCapture.id(), Action::AutoCapture.label()));
+    for action in [Action::AutoCapture, Action::UploadClipboard] {
+        list.push(entry(action.id(), action.label()));
+    }
     list.push(None);
     if !workflows.is_empty() {
         list.extend(workflows.iter().map(|name| entry(&format!("workflow\n{name}"), name)));
@@ -160,7 +162,7 @@ mod tests {
     fn every_menu_entry_is_understood() {
         let list = entries(&["For the docs".to_owned()]);
         let commands: Vec<_> = list.iter().flatten().map(|(message, _)| Command::from_message(message)).collect();
-        assert_eq!(commands.len(), Action::starting().count() + 5);
+        assert_eq!(commands.len(), Action::starting().count() + 6);
         assert!(commands.iter().all(Option::is_some));
         let named = |c: &Option<Command>| matches!(c, Some(Command::RunAsIs(Trigger::Workflow(name))) if name == "For the docs");
         assert_eq!(commands.iter().filter(|c| named(c)).count(), 1);

@@ -448,6 +448,27 @@ check "uploads again after a restart" until_true test -s "/home/tester/shots/$ye
 check "without a question" questions_are Files 0
 sleep 1
 [ -z "$shots" ] || import -window root "$shots/uploaded.png"
+
+# What was copied elsewhere, after a look at it.
+send_window() { xdotool search --onlyvisible --name '^PickPic . [^A-Za-z]' 2>/dev/null; }
+send_clipboard() {
+    timeout 20 wine pickpic.exe upload-clipboard
+    until_true send_window && sleep 1.5
+    [ -z "$shots" ] || import -window root "$shots/send-$1.png"
+    xdotool windowactivate --sync "$(send_window | head -1)" sleep 0.5 key ctrl+Return
+    until_true no_send_window
+}
+no_send_window() { [ -z "$(send_window)" ]; }
+printf '中文 and\nmore' | xclip -selection clipboard
+send_clipboard text
+# The upload that was cancelled did not get as far as keeping it.
+answer Slow 'correct horse'
+text_arrived() { [ "$(cat /home/tester/slow/*.txt | tr -d '\r')" = $'中文 and\nmore' ]; }
+check "copied text is uploaded" until_true text_arrived
+sleep 1
+printf 'file://%s\r\n' "$work/logo.png" | xclip -selection clipboard -t text/uri-list
+send_clipboard files
+check "copied files are uploaded" until_true cmp -s "$work/logo.png" /home/tester/slow/logo.png
 timeout 20 wine pickpic.exe quit
 until_true none_left
 check "no errors were logged then" no_errors

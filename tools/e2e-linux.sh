@@ -10,13 +10,13 @@
 # sound, "effects" image effects, "tools" the ruler and the page of tools, "text"
 # reading text, which needs the models: run tools/fetch-models.sh first, "servers"
 # uploads to servers, "uploads" their progress and how they are cancelled, "inside" the
-# parts of windows that a click selects.
+# parts of windows that a click selects, "clipboard" uploading what was copied.
 set -u
 if [ -z "${PICKPIC_E2E_PART:-}" ]; then
     logs=$(mktemp -d)
     trap 'rm -rf "$logs"' EXIT
     run() { PICKPIC_E2E_PART=$1 "$(dirname "$0")/with-xvfb.sh" dbus-run-session -- "$0" "$2" "${3:-}" > "$logs/$1" 2>&1; }
-    parts="main zh edit flows sound effects text tools servers uploads inside" status=0 jobs=()
+    parts="main zh edit flows sound effects text tools servers uploads inside clipboard" status=0 jobs=()
     for part in $parts; do run "$part" "$@" & jobs+=($!); done
     for job in "${jobs[@]}"; do wait "$job" || status=1; done
     for part in $parts; do
@@ -124,6 +124,96 @@ finish() {
     echo "all checks passed"
     exit 0
 }
+
+if [ "$PICKPIC_E2E_PART" = clipboard ]; then
+    # One service has a field for text, the other takes files.
+    printf '[upload]\ndestination = "Notes"\n' >> "$settings"
+    mkdir -p "$HOME/.config/pickpic/uploaders" "$work/sent"
+    echo '{"Version": "14.0.0", "Name": "Notes", "RequestURL": "http://127.0.0.1:8096/notes",
+        "Body": "MultipartFormData", "Arguments": {"content": "{input}"}}' > "$HOME/.config/pickpic/uploaders/notes.sxcu"
+    echo '{"Version": "14.0.0", "Name": "Files", "RequestURL": "http://127.0.0.1:8096/files", "FileFormName": "file"}' \
+        > "$HOME/.config/pickpic/uploaders/files.sxcu"
+    cat > "$work/server.pl" <<'PERL'
+use IO::Socket::INET;
+my $server = IO::Socket::INET->new(LocalAddr => "127.0.0.1:8096", Listen => 5, ReuseAddr => 1) or die;
+my $count = 0;
+while (my $client = $server->accept) {
+    my ($length, $head) = (0, "");
+    while (<$client>) {
+        $head .= $_;
+        $length = $1 if /^content-length: (\d+)/i;
+        last if /^\r?$/;
+    }
+    read $client, my $body, $length;
+    $count++;
+    open my $file, ">", "$ARGV[0]/part";
+    print $file $head, $body;
+    close $file;
+    rename "$ARGV[0]/part", "$ARGV[0]/$count";
+    my $link = "https://notes.example/$count";
+    print $client "HTTP/1.1 200 OK\r\nContent-Length: ", length $link, "\r\nConnection: close\r\n\r\n$link";
+    close $client;
+}
+PERL
+    perl "$work/server.pl" "$work/sent" & pids+=($!)
+    "$bin" --hidden & app=$!
+    pids+=("$app")
+    until_true test -S "$XDG_RUNTIME_DIR/pickpic.sock"
+    window() { xdotool search --onlyvisible --name '^PickPic .*Upload the clipboard$'; }
+    no_upload_window() { [ -z "$(window)" ]; }
+    ask() { # opens the window for what is on the clipboard
+        send upload-clipboard
+        until_true window && sleep 0.8
+        xdotool windowfocus "$(window | head -1)" sleep 0.2
+    }
+    sent_are() { [ "$(ls "$work/sent" | grep -vc part)" = "$1" ]; }
+    has() { grep -qaF -- "$2" "$work/sent/$1"; }
+
+    printf 'a note & "more"\nin two lines' | xclip -selection clipboard
+    ask
+    look text
+    check "nothing is sent before one agrees" sent_are 0
+    xdotool key ctrl+Return
+    check "text goes to the service" until_true sent_are 1
+    check "into its field for text" has 1 $'name="content"\r\n\r\na note & "more"\nin two lines\r\n'
+    check "and not as a file" sh -c '! grep -qa filename= "$0"' "$work/sent/1"
+    check "the link is copied" until_true clipboard_is https://notes.example/1
+    check "the window closes" until_true no_upload_window
+
+    printf 'secret' | xclip -selection clipboard
+    ask
+    xdotool key Escape
+    check "Escape sends nothing" until_true no_upload_window
+    check "so far there is one" sent_are 1
+
+    printf 'old' | xclip -selection clipboard
+    ask
+    xdotool mousemove --window "$(window | head -1)" 200 100 click 1 sleep 0.2 key ctrl+a sleep 0.1 type 'new words'
+    xdotool sleep 0.3 key ctrl+Return
+    check "the text can be changed" until_true sent_are 2
+    check "to other words" has 2 $'\r\n\r\nnew words\r\n'
+    # Copied when the reply is there, which must not replace what comes next.
+    until_true clipboard_is https://notes.example/2
+
+    convert -size 120x80 xc:'#C02020' "$work/red.png"
+    xclip -selection clipboard -t image/png -i "$work/red.png"
+    ask
+    look picture
+    xdotool key ctrl+Return
+    check "a picture is uploaded" until_true sent_are 3
+    check "as a file" has 3 'Content-Type: image/png'
+    until_true clipboard_is https://notes.example/3
+
+    printf 'file://%s\r\nfile://%s\r\nfile://%s\r\n' "$work/red.png" "$settings" "$work" |
+        xclip -selection clipboard -t text/uri-list
+    ask
+    look files
+    xdotool key ctrl+Return
+    check "files are uploaded, but no folders" until_true sent_are 5
+    check "with their names" sh -c 'cat "$0/4" "$0/5" | grep -qa "filename=\"settings.toml\""' "$work/sent"
+    "$bin" quit
+    finish
+fi
 
 if [ "$PICKPIC_E2E_PART" = inside ]; then
     # A window with a panel that has a border, and a button and a photo in it.

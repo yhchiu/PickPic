@@ -4,33 +4,61 @@
 
 use pickpic_core::RgbaImage;
 use std::borrow::Cow;
+use std::path::PathBuf;
 use std::sync::mpsc::{channel, Sender};
 use std::sync::Arc;
 
-enum Content {
+enum Job {
     Text(String),
     Image(Arc<RgbaImage>),
+    Read(Box<dyn FnOnce(Found) + Send>),
 }
 
-pub struct Clipboard(Sender<Content>);
+/// What is there, in every form that is of use. Programs often offer several.
+#[derive(Default)]
+pub struct Found {
+    pub files: Vec<PathBuf>,
+    pub image: Option<RgbaImage>,
+    pub text: Option<String>,
+}
+
+impl Found {
+    fn read(clipboard: &mut arboard::Clipboard) -> Self {
+        let image = clipboard
+            .get_image()
+            .ok()
+            .and_then(|image| RgbaImage::from_raw(image.width as u32, image.height as u32, image.bytes.into_owned()));
+        Self { files: clipboard.get().file_list().unwrap_or_default(), image, text: clipboard.get_text().ok() }
+    }
+}
+
+pub struct Clipboard(Sender<Job>);
 
 impl Clipboard {
     pub fn start() -> Self {
-        let (sender, receiver) = channel::<Content>();
+        let (sender, receiver) = channel::<Job>();
         let run = move || {
             let mut clipboard = None;
-            for content in receiver {
+            for job in receiver {
                 if clipboard.is_none() {
                     clipboard = arboard::Clipboard::new().map_err(|e| log::error!("no clipboard: {e}")).ok();
                 }
+                let job = match job {
+                    Job::Read(answer) => {
+                        answer(clipboard.as_mut().map(Found::read).unwrap_or_default());
+                        continue;
+                    }
+                    job => job,
+                };
                 let Some(clipboard) = &mut clipboard else { continue };
-                let set = |clipboard: &mut arboard::Clipboard| match &content {
-                    Content::Text(text) => clipboard.set_text(text.clone()),
-                    Content::Image(image) => clipboard.set_image(arboard::ImageData {
+                let set = |clipboard: &mut arboard::Clipboard| match &job {
+                    Job::Text(text) => clipboard.set_text(text.clone()),
+                    Job::Image(image) => clipboard.set_image(arboard::ImageData {
                         width: image.width() as usize,
                         height: image.height() as usize,
                         bytes: Cow::Borrowed(image.as_raw()),
                     }),
+                    Job::Read(_) => Ok(()),
                 };
                 // On Windows another program may be holding the clipboard open.
                 let mut result = set(clipboard);
@@ -53,11 +81,16 @@ impl Clipboard {
     }
 
     pub fn set_text(&self, text: impl Into<String>) {
-        let _ = self.0.send(Content::Text(for_system(text.into())));
+        let _ = self.0.send(Job::Text(for_system(text.into())));
     }
 
     pub fn set_image(&self, image: Arc<RgbaImage>) {
-        let _ = self.0.send(Content::Image(image));
+        let _ = self.0.send(Job::Image(image));
+    }
+
+    /// Answers on another thread, as the program that owns the content may be slow.
+    pub fn read(&self, answer: impl FnOnce(Found) + Send + 'static) {
+        let _ = self.0.send(Job::Read(Box::new(answer)));
     }
 }
 

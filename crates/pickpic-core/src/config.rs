@@ -68,10 +68,12 @@ pub enum Action {
     AutoCapture,
     /// Pauses or resumes the recording in progress.
     Pause,
+    /// Shows what is on the clipboard, to upload it.
+    UploadClipboard,
 }
 
 impl Action {
-    pub const ALL: [Action; 14] = [
+    pub const ALL: [Action; 15] = [
         Action::Region,
         Action::Fullscreen,
         Action::Monitor,
@@ -86,12 +88,15 @@ impl Action {
         Action::Ruler,
         Action::AutoCapture,
         Action::Pause,
+        Action::UploadClipboard,
     ];
 
     /// Those that take a picture or do something with one place on the screen.
     /// They have a tile and can be the action of a workflow.
     pub fn starting() -> impl Iterator<Item = Action> {
-        Self::ALL.into_iter().filter(|action| !matches!(action, Action::Pause | Action::AutoCapture))
+        Self::ALL
+            .into_iter()
+            .filter(|action| !matches!(action, Action::Pause | Action::AutoCapture | Action::UploadClipboard))
     }
 
     /// Whether it can be done again and again without anybody around.
@@ -116,6 +121,7 @@ impl Action {
             Action::Ruler => "ruler",
             Action::AutoCapture => "auto-capture",
             Action::Pause => "pause",
+            Action::UploadClipboard => "upload-clipboard",
         }
     }
 
@@ -139,6 +145,7 @@ impl Action {
             Action::Ruler => t("Ruler", "螢幕尺規"),
             Action::AutoCapture => t("Start or stop auto capture", "開始或停止自動擷取"),
             Action::Pause => t("Pause or resume the recording", "暫停或繼續錄影"),
+            Action::UploadClipboard => t("Upload the clipboard", "上傳剪貼簿"),
         }
     }
 }

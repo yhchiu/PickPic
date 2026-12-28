@@ -1,11 +1,13 @@
 //! Uploads, and the questions that have to be answered before some of them work.
 
 use super::{App, Command, Leaving, Shared, Style};
+use crate::clipboard::Found;
 use crate::tasks::{self, Delivery, Destination, Meta, Payload};
 use crate::views::question::{Question, Reply};
+use crate::views::send::SendWindow;
 use crate::views::small::Toast;
 use anyhow::{ensure, Context as _, Result};
-use pickpic_core::config::{Settings, Upload};
+use pickpic_core::config::{Action, Settings, Upload};
 use pickpic_core::i18n::t;
 use pickpic_core::naming;
 use pickpic_core::server::{Problem, Protocol, Server, Tested};
@@ -16,7 +18,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event_loop::ActiveEventLoop;
-use winit::window::WindowLevel;
+use winit::window::{WindowId, WindowLevel};
 
 /// What to go on with after an answer.
 pub enum Next {
@@ -60,6 +62,7 @@ impl Transfer {
         let name = match &delivery.payload {
             Payload::File(path) => path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
             Payload::Image(_) => t("Picture", "圖片").to_owned(),
+            Payload::Text(_) => t("Text", "文字").to_owned(),
         };
         let leaves_parts =
             matches!(&delivery.destination, Destination::Server(server) if server.protocol != Protocol::S3);
@@ -207,6 +210,40 @@ impl App {
         let meta = Meta { title: known.map(|e| e.window.clone()).unwrap_or_default(), ..Meta::default() };
         let names = tasks::context(&settings, &meta, width, height);
         self.upload(target, payload, entry, names, settings);
+    }
+
+    /// To this place, whatever the settings say.
+    pub(super) fn upload_to(&mut self, target: &ActiveEventLoop, payloads: Vec<Payload>, destination: &str) {
+        let mut settings = self.shared.settings.clone();
+        destination.clone_into(&mut settings.upload.destination);
+        for payload in payloads {
+            let (width, height) = match &payload {
+                Payload::Image(image) => image.dimensions(),
+                _ => (0, 0),
+            };
+            let names = tasks::context(&settings, &Meta::default(), width, height);
+            self.upload(target, payload, None, names, settings.clone());
+        }
+    }
+
+    /// Opens a window with what is on the clipboard.
+    pub(super) fn show_clipboard(&mut self, target: &ActiveEventLoop) {
+        let title = format!("PickPic — {}", Action::UploadClipboard.label());
+        let attributes = self.attributes(&title, Style::Normal).with_inner_size(LogicalSize::new(560.0, 380.0));
+        let view = SendWindow::new(self.shared.settings.upload.destination.clone());
+        let Some(window) = self.open(target, attributes, Box::new(view)) else { return };
+        let proxy = self.shared.proxy.clone();
+        self.shared.clipboard.read(move |found| {
+            let _ = proxy.send_event(Command::ClipboardRead(window, found));
+        });
+    }
+
+    pub(super) fn clipboard_read(&mut self, window: WindowId, found: Found) {
+        let Some(gui) = self.windows.get_mut(&window) else { return };
+        if let Some(view) = gui.view.as_any().downcast_mut::<SendWindow>() {
+            view.show(found);
+            gui.window.request_redraw();
+        }
     }
 
     pub(super) fn uploaded(&mut self, target: &ActiveEventLoop, delivery: Box<Delivery>, result: Result<Uploaded>) {

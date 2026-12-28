@@ -4,7 +4,7 @@ pub mod auto;
 pub mod sharing;
 pub mod uploads;
 
-use crate::clipboard::Clipboard;
+use crate::clipboard::{Clipboard, Found};
 use crate::gui::{Gui, View};
 use crate::hotkeys::Hotkeys;
 use crate::inside::Inside;
@@ -107,6 +107,10 @@ pub enum Command {
     /// With the image effects of this name, if any.
     SaveAs(Arc<RgbaImage>, Meta, String),
     Upload(Payload, Option<i64>),
+    /// All of them to the destination of this name.
+    UploadTo(Vec<Payload>, String),
+    /// For the window that shows it.
+    ClipboardRead(WindowId, Found),
     Saved(Saved),
     Uploaded(Box<Delivery>, Result<Uploaded>),
     CancelUpload(u64),
@@ -607,6 +611,9 @@ impl App {
     fn run(&mut self, target: &ActiveEventLoop, trigger: Trigger, hide: bool) {
         if trigger == Trigger::Action(Action::AutoCapture) {
             return self.toggle_auto(target, hide);
+        }
+        if trigger == Trigger::Action(Action::UploadClipboard) {
+            return self.show_clipboard(target);
         }
         let pause = trigger == Trigger::Action(Action::Pause);
         if let Some(job) = &self.job {
@@ -1511,6 +1518,8 @@ impl App {
             Command::TextRead(window, copy, text) => self.text_read(target, window, copy, text),
             Command::SaveAs(image, meta, effects) => self.save_as(image, meta, effects),
             Command::Upload(payload, entry) => self.upload_again(target, payload, entry),
+            Command::UploadTo(payloads, destination) => self.upload_to(target, payloads, &destination),
+            Command::ClipboardRead(window, found) => self.clipboard_read(window, found),
             Command::Saved(saved) => self.saved(target, saved),
             Command::Uploaded(delivery, result) => self.uploaded(target, delivery, result),
             Command::CancelUpload(id) => self.cancel_upload(target, id),

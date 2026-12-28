@@ -50,6 +50,8 @@ pub struct Source {
     pub name: String,
     pub size: u64,
     data: Box<dyn Data>,
+    /// If it is text, which some services want as such rather than in a file.
+    text: Option<String>,
     progress: Arc<Progress>,
 }
 
@@ -65,12 +67,16 @@ impl Source {
             std::io::Result::Ok((file, size))
         };
         let (file, size) = open().with_context(|| format!("cannot read {}", path.display()))?;
-        Ok(Self { name, size, data: Box::new(file), progress: Arc::default() })
+        Ok(Self { name, size, data: Box::new(file), text: None, progress: Arc::default() })
     }
 
     pub fn from_bytes(name: impl Into<String>, bytes: Vec<u8>) -> Self {
         let size = bytes.len() as u64;
-        Self { name: name.into(), size, data: Box::new(Cursor::new(bytes)), progress: Arc::default() }
+        Self { name: name.into(), size, data: Box::new(Cursor::new(bytes)), text: None, progress: Arc::default() }
+    }
+
+    pub fn from_text(name: impl Into<String>, text: String) -> Self {
+        Self { text: Some(text.clone()), ..Self::from_bytes(name, text.into_bytes()) }
     }
 
     /// Tells this how much of it was sent.
@@ -125,10 +131,50 @@ struct Response {
 }
 
 /// What a template may refer to.
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct Env<'a> {
     file_name: &'a str,
+    /// The text to upload, if it is one.
+    input: &'a str,
     response: Option<&'a Response>,
+    within: Within,
+}
+
+/// What the result is a part of, where the name and the text must not end anything.
+#[derive(Clone, Copy, Default)]
+enum Within {
+    #[default]
+    Nothing,
+    Address,
+    Json,
+    Xml,
+}
+
+impl Within {
+    fn escape(self, text: String) -> String {
+        match self {
+            Within::Nothing => text,
+            Within::Address => {
+                let keep = |b: &u8| b.is_ascii_alphanumeric() || b"-._~".contains(b);
+                text.bytes().map(|b| if keep(&b) { char::from(b).to_string() } else { format!("%{b:02X}") }).collect()
+            }
+            Within::Json => {
+                let quoted = Value::String(text).to_string();
+                quoted[1..quoted.len() - 1].to_owned()
+            }
+            Within::Xml => {
+                let entity = |c: char| match c {
+                    '&' => "&amp;".to_owned(),
+                    '<' => "&lt;".to_owned(),
+                    '>' => "&gt;".to_owned(),
+                    '"' => "&quot;".to_owned(),
+                    '\'' => "&apos;".to_owned(),
+                    c => c.to_string(),
+                };
+                text.chars().map(entity).collect()
+            }
+        }
+    }
 }
 
 impl Uploader {
@@ -160,6 +206,14 @@ impl Uploader {
             error_message: "{json:data.error}".into(),
             ..Self::default()
         }
+    }
+
+    /// Whether it has a place for text, rather than for files only.
+    fn takes_text(&self) -> bool {
+        let refers = |s: &str| s.to_ascii_lowercase().contains("{input}");
+        let maps = [&self.parameters, &self.headers, &self.arguments];
+        let mut values = maps.into_iter().flat_map(Map::values).filter_map(Value::as_str);
+        refers(&self.request_url) || refers(&self.data) || values.any(refers)
     }
 
     /// `{}` syntax arrived with 13.7.1; files without a version predate it unless
@@ -200,14 +254,17 @@ impl Uploader {
 
     fn send(&self, source: &mut Source, progress: &Progress) -> Result<Uploaded> {
         let file_name = &source.name.clone();
-        let env = Env { file_name, response: None };
-        let mut url = expand(&self.request_url, &env)?;
+        let text = source.text.take().filter(|_| self.takes_text());
+        let env = Env { file_name, input: text.as_deref().unwrap_or_default(), ..Env::default() };
+        let mut url = expand(&self.request_url, &Env { within: Within::Address, ..env })?;
         let parameters = self.pairs(&self.parameters, &env)?;
         if !parameters.is_empty() {
             url.push(if url.contains('?') { '&' } else { '?' });
             url.push_str(&form_encode(&parameters));
         }
-        let body = self.body(file_name, &env)?;
+        // Sent as text, it is not sent as a file as well, unless there is a field for it.
+        let with_file = text.is_none() || !self.file_form_name.is_empty();
+        let body = self.body(file_name, with_file, &env)?;
 
         let method = if self.request_method.is_empty() { "POST" } else { &self.request_method };
         let mut request = ureq::http::Request::builder()
@@ -251,7 +308,7 @@ impl Uploader {
     }
 
     fn interpret(&self, file_name: &str, response: &Response) -> Result<Uploaded> {
-        let env = Env { file_name, response: Some(response) };
+        let env = Env { file_name, response: Some(response), ..Env::default() };
         if !(200..300).contains(&response.status) {
             let detail = Some(&self.error_message)
                 .filter(|m| !m.is_empty())
@@ -279,7 +336,7 @@ impl Uploader {
             .collect()
     }
 
-    fn body(&self, file_name: &str, env: &Env) -> Result<Body> {
+    fn body(&self, file_name: &str, with_file: bool, env: &Env) -> Result<Body> {
         let mime = crate::output::mime_of(Path::new(file_name));
         let text = |kind: &str, text: String| Body::text(Some(kind.to_owned()), text);
         Ok(match self.body.as_str() {
@@ -297,6 +354,11 @@ impl Uploader {
                         .as_bytes(),
                     );
                 }
+                let content_type = Some(format!("multipart/form-data; boundary={boundary}"));
+                if !with_file {
+                    out.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+                    return Ok(Body { content_type, before: out, with_file, after: Vec::new() });
+                }
                 out.extend_from_slice(
                     format!(
                         "--{boundary}\r\nContent-Disposition: form-data; name=\"{}\"; filename=\"{}\"\r\nContent-Type: {mime}\r\n\r\n",
@@ -305,19 +367,14 @@ impl Uploader {
                     )
                     .as_bytes(),
                 );
-                Body {
-                    content_type: Some(format!("multipart/form-data; boundary={boundary}")),
-                    before: out,
-                    with_file: true,
-                    after: format!("\r\n--{boundary}--\r\n").into_bytes(),
-                }
+                Body { content_type, before: out, with_file, after: format!("\r\n--{boundary}--\r\n").into_bytes() }
             }
             "Binary" => Body { with_file: true, ..text(mime, String::new()) },
             "FormURLEncoded" => {
                 text("application/x-www-form-urlencoded", form_encode(&self.pairs(&self.arguments, env)?))
             }
-            "JSON" => text("application/json", expand(&self.data, env)?),
-            "XML" => text("text/xml", expand(&self.data, env)?),
+            "JSON" => text("application/json", expand(&self.data, &Env { within: Within::Json, ..*env })?),
+            "XML" => text("text/xml", expand(&self.data, &Env { within: Within::Xml, ..*env })?),
             "None" => Body::text(None, String::new()),
             other => bail!("unsupported body type {other:?}"),
         })
@@ -470,8 +527,13 @@ fn expand(template: &str, env: &Env) -> Result<String> {
                 match end {
                     Some(end) if known && (chars[after] == ':' || after == end) => {
                         let raw: String = chars[(after + 1).min(end)..end].iter().collect();
-                        let args = split_args(&raw).iter().map(|a| expand(a, env)).collect::<Result<Vec<_>>>()?;
-                        out += &call(&name.to_ascii_lowercase(), &args, env)?;
+                        let inner = Env { within: Within::Nothing, ..*env };
+                        let args = split_args(&raw).iter().map(|a| expand(a, &inner)).collect::<Result<Vec<_>>>()?;
+                        let name = name.to_ascii_lowercase();
+                        let result = call(&name, &args, env)?;
+                        // Other functions may well give a part of an address.
+                        let foreign = matches!(name.as_str(), "filename" | "input");
+                        out += &if foreign { env.within.escape(result) } else { result };
                         i = end + 1;
                     }
                     _ => {
@@ -537,7 +599,7 @@ fn call(name: &str, args: &[String], env: &Env) -> Result<String> {
     let response = || env.response.ok_or_else(|| anyhow!("{{{name}}} is only available after the upload"));
     Ok(match name {
         "filename" => env.file_name.to_owned(),
-        "input" => String::new(),
+        "input" => env.input.to_owned(),
         "response" => response()?.body.clone(),
         "responseurl" => response()?.url.clone(),
         "header" => {
@@ -677,7 +739,7 @@ pub(crate) mod tests {
     pub fn stopping(name: &str) -> Source {
         let progress = Arc::new(Progress::default());
         let data = Box::new(Stopping(progress.clone(), 0));
-        Source { name: name.into(), size: 1 << 40, data, progress }
+        Source { name: name.into(), size: 1 << 40, data, text: None, progress }
     }
 
     /// Stops it after a moment.
@@ -710,7 +772,7 @@ pub(crate) mod tests {
 
     fn eval(template: &str, body: &str) -> String {
         let response = response(body);
-        expand(template, &Env { file_name: "a b.png", response: Some(&response) }).unwrap()
+        expand(template, &Env { file_name: "a b.png", response: Some(&response), ..Env::default() }).unwrap()
     }
 
     #[test]
@@ -739,7 +801,7 @@ pub(crate) mod tests {
     #[test]
     fn missing_fields_are_errors_not_empty_links() {
         let response = response("{}");
-        let env = Env { file_name: "", response: Some(&response) };
+        let env = Env { response: Some(&response), ..Env::default() };
         assert!(expand("{json:data.link}", &env).is_err());
         assert!(expand("{response}", &Env::default()).is_err());
     }
@@ -809,6 +871,46 @@ pub(crate) mod tests {
         assert!(text.to_lowercase().contains("x-token: abc"));
         assert!(text.contains("name=\"img\"; filename=\"shot.png\"\r\nContent-Type: image/png"));
         assert!(request.windows(6).any(|w| w == b"\x89PNG\x00\xff"));
+    }
+
+    #[test]
+    fn text_goes_where_the_service_wants_it() {
+        const TEXT: &str = "say \"hi\" & <b>中</b>\nC:\\";
+        let send = |definition: &str| {
+            let (base, server) = serve("200 OK", "https://p.example/1");
+            let json = format!(r#"{{"Version":"14.0.0","RequestURL":"{base}/{{input}}",{definition}}}"#);
+            let json = if definition.contains("{input}") { json.replacen("/{input}", "/up", 1) } else { json };
+            let uploader = Uploader::parse(&json).unwrap();
+            uploader.upload(&mut Source::from_text("a note.txt", TEXT.to_owned())).unwrap();
+            String::from_utf8(server.join().unwrap()).unwrap()
+        };
+        let form = send(r#""Body":"MultipartFormData","Arguments":{"content":"{input}","lang":"text"}"#);
+        assert!(form.contains(&format!("name=\"content\"\r\n\r\n{TEXT}\r\n")), "{form}");
+        assert!(!form.contains("filename="), "{form}");
+        // As a file as well, if the service has a field for that.
+        let both = send(r#""Body":"MultipartFormData","FileFormName":"f","Arguments":{"title":"{input}"}"#);
+        assert!(both.contains("name=\"f\"; filename=\"a note.txt\"\r\nContent-Type: text/plain"), "{both}");
+        let json = send(r#""Body":"JSON","Data":"{\"text\":\"{input}\",\"raw\":\"{base64:{input}}\"}""#);
+        let value: Value = serde_json::from_str(json.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(value["text"], TEXT);
+        // Functions get it as it is.
+        assert_eq!(value["raw"], "c2F5ICJoaSIgJiA8Yj7kuK08L2I+CkM6XA==");
+        let xml = send(r#""Body":"XML","Data":"<t>{input}</t>""#);
+        assert!(xml.ends_with("<t>say &quot;hi&quot; &amp; &lt;b&gt;中&lt;/b&gt;\nC:\\</t>"), "{xml}");
+        let address = send(r#""Body":"None""#);
+        assert!(
+            address.starts_with("POST /say%20%22hi%22%20%26%20%3Cb%3E%E4%B8%AD%3C%2Fb%3E%0AC%3A%5C HTTP"),
+            "{address}"
+        );
+    }
+
+    #[test]
+    fn text_is_a_file_where_only_files_are_expected() {
+        let (base, server) = serve("200 OK", "https://i.example/1");
+        let uploader = Uploader { request_url: base, ..Uploader::default() };
+        uploader.upload(&mut Source::from_text("note.txt", "short".into())).unwrap();
+        let request = String::from_utf8(server.join().unwrap()).unwrap();
+        assert!(request.contains("filename=\"note.txt\"\r\nContent-Type: text/plain\r\n\r\nshort\r\n"), "{request}");
     }
 
     fn small() -> Source {

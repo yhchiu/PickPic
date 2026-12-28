@@ -147,8 +147,9 @@ pub fn save_now(image: &RgbaImage, meta: &Meta, settings: &Settings, paths: &Pat
 
 pub enum Payload {
     File(PathBuf),
-    /// Its name is derived from the settings.
+    /// The names of these are derived from the settings.
     Image(Arc<RgbaImage>),
+    Text(String),
 }
 
 pub enum Destination {
@@ -212,6 +213,10 @@ fn deliver(delivery: &Delivery, secrets: &Arc<Secrets>) -> Result<Uploaded> {
             let stem = naming::file_stem(&settings.output.file_name, names);
             let bytes = output::encode(image, format, &settings.output.compression)?;
             Source::from_bytes(format!("{stem}.{}", format.extension()), bytes)
+        }
+        Payload::Text(text) => {
+            let stem = naming::file_stem(&settings.output.file_name, names);
+            Source::from_text(format!("{stem}.txt"), text.clone())
         }
     };
     let mut source = source.watched_by(progress.clone());

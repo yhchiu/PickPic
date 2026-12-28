@@ -464,6 +464,11 @@ impl Main {
         });
         self.servers.form(ui, shared);
         ui.horizontal(|ui| {
+            let hint = t("Shows what is on the clipboard first", "會先顯示剪貼簿的內容");
+            if ui.button(t("Upload text or the clipboard…", "上傳文字或剪貼簿…")).on_hover_text(hint).clicked()
+            {
+                shared.send(Command::RunAsIs(Trigger::Action(Action::UploadClipboard)));
+            }
             self.servers.add_button(ui, shared);
             if ui.button(t("Import ShareX uploader (.sxcu)…", "匯入 ShareX 上傳設定 (.sxcu)…")).clicked() {
                 let proxy = shared.proxy.clone();
@@ -777,6 +782,6 @@ fn draw_action(painter: &egui::Painter, r: egui::Rect, action: Action, color: Co
             }
         }
         // Have no tile.
-        Action::Pause | Action::AutoCapture => {}
+        Action::Pause | Action::AutoCapture | Action::UploadClipboard => {}
     }
 }
