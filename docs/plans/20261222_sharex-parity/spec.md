@@ -26,16 +26,16 @@
 | 上傳文字與剪貼簿內容 | 完成（0.13.0，[13](issues/13-upload-clipboard.md)） |
 | 合併圖片 | 完成（0.13.0，[14](issues/14-combine-pictures.md)） |
 | 在編輯器裡調整效果參數 | 完成（0.13.0，[15](issues/15-adjust-effects-in-the-editor.md)） |
+| 檔案過大時自動改存 JPEG | 完成（0.14.0，[16](issues/16-jpeg-when-large.md)） |
+| 分割圖片 | 完成（0.14.0，[17](issues/17-split-pictures.md)） |
+| 另存縮圖 | 完成（0.14.0，[18](issues/18-thumbnails.md)） |
+| 列印 | 完成（0.14.0，[19](issues/19-print.md)） |
 
-## 待辦，依建議順序
+## 待辦
 
 | 順序 | 項目 | 說明 |
 |---|---|---|
-| 1 | 檔案過大時自動改存 JPEG（0.14.0） | [16](issues/16-jpeg-when-large.md) |
-| 2 | 分割圖片（0.14.0） | [17](issues/17-split-pictures.md) |
-| 3 | 另存縮圖（0.14.0） | [18](issues/18-thumbnails.md) |
-| 4 | 列印（0.14.0） | [19](issues/19-print.md) |
-| 5 | 在實機上驗證，其他項目都完成後一次做完 | [01](issues/01-verify-on-real-machines.md) |
+| 1 | 在實機上驗證，其他項目都完成後一次做完 | [01](issues/01-verify-on-real-machines.md) |
 
 實機驗證之後再考慮 1.0：連線與保存密碼最需要實際使用來驗證。
 

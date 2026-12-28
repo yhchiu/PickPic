@@ -22,13 +22,13 @@
 - **圖片效果**：文字或圖片浮水印、邊框、陰影、圓角、撕紙邊緣、旋轉、色彩調整、縮放與限制大小。存成一組就能在擷取後自動套用；編輯器裡直接看得到結果，也能只為一張圖片調整，或[一次套用到許多檔案](#套用到已有的檔案)
 - **錄影**：GIF（內建），或 MP4（需要 [ffmpeg](#錄影)）。MP4 可錄下電腦播放的聲音與麥克風；可暫停、倒數，或錄滿指定時間自動停止。[Wayland 下也能錄](#在-wayland-下錄影)
 - **文字辨識（OCR）**：框選畫面就能複製裡面的文字，支援中文、英文、日文等，不必選擇語言。完全在本機處理，不需要網路；需要時再按一下送去翻譯或搜尋
-- **擷取後動作**：存檔、複製圖片或路徑、開啟編輯器、釘選在螢幕上、辨識文字、上傳、通知
+- **擷取後動作**：存檔、複製圖片或路徑、開啟編輯器、釘選在螢幕上、[列印](#列印)、辨識文字、上傳、通知
 - **工作流程**：每個工作流程有自己的快速鍵，擷取後動作、圖片效果、存檔位置、檔名、格式、錄影與上傳目的地都能各自設定
 - **外部程式**：存檔後自動交給其他程式處理，例如壓縮或轉檔
 - **上傳**：[自己的伺服器](#上傳到自己的伺服器)（SFTP、FTP、S3 相容儲存）、Imgur，或匯入 ShareX 自訂上傳器（`.sxcu`）。也能[上傳文字與剪貼簿的內容](#上傳文字與剪貼簿)。[顯示進度，隨時可取消](#上傳進度與取消)，完成後自動複製連結。預設不上傳，選定目的地後才會送出
-- **小工具**：螢幕尺規、螢幕取色、掃描與產生 QR Code、合併圖片、檔案雜湊、定時自動擷取
+- **小工具**：螢幕尺規、螢幕取色、掃描與產生 QR Code、合併與分割圖片、檔案雜湊、定時自動擷取
 - **其他**：歷史紀錄、全域快速鍵、系統匣、檔名樣式（與 ShareX 相同的 `%y`、`%mo` 等代碼）
-- **圖片格式**：PNG、JPEG、WebP、BMP。JPEG 可設定品質、色彩細節（4:4:4／4:2:2／4:2:0）與漸進式；WebP 可選無損或有損並設定品質
+- **圖片格式**：PNG、JPEG、WebP、BMP。JPEG 可設定品質、色彩細節（4:4:4／4:2:2／4:2:0）與漸進式；WebP 可選無損或有損並設定品質。[太大的檔案可自動改存 JPEG，也能另存縮圖](#存檔)
 - 介面有繁體中文與英文、深色與淺色
 - 檔名、資料夾與歷史紀錄的時間預設跟隨系統時區，也可在「一般」頁指定時區（例如 `Asia/Taipei` 或 `UTC+8`）
 
@@ -38,24 +38,24 @@
 
 | 系統 | 完整版（約 35～39 MB） | lite 版（約 9～13 MB） |
 |---|---|---|
-| Windows | `pickpic-0.13.0-windows-x64.zip`、`…-x86.zip` | `pickpic-0.13.0-windows-x64-lite.zip`、`…-x86-lite.zip` |
-| Debian、Ubuntu | `pickpic_0.13.0_amd64.deb` 加上 `pickpic-ocr-models_0.13.0_all.deb` | 只裝 `pickpic_0.13.0_amd64.deb` |
-| 其他 Linux | `pickpic-0.13.0-linux-x86_64.tar.gz` | `pickpic-0.13.0-linux-x86_64-lite.tar.gz` |
+| Windows | `pickpic-0.14.0-windows-x64.zip`、`…-x86.zip` | `pickpic-0.14.0-windows-x64-lite.zip`、`…-x86-lite.zip` |
+| Debian、Ubuntu | `pickpic_0.14.0_amd64.deb` 加上 `pickpic-ocr-models_0.14.0_all.deb` | 只裝 `pickpic_0.14.0_amd64.deb` |
+| 其他 Linux | `pickpic-0.14.0-linux-x86_64.tar.gz` | `pickpic-0.14.0-linux-x86_64-lite.tar.gz` |
 
 **Windows**：解壓縮 zip 後執行 `pickpic.exe`。設定與圖片預設放在同一個資料夾；刪除其中名為 `portable` 的檔案，就會改放在使用者設定檔。
 
 **Debian、Ubuntu**
 
 ```sh
-sudo apt install ./pickpic_0.13.0_amd64.deb ./pickpic-ocr-models_0.13.0_all.deb
+sudo apt install ./pickpic_0.14.0_amd64.deb ./pickpic-ocr-models_0.14.0_all.deb
 ```
 
 從 0.6.0 升級時請兩個一起裝：0.6.0 的模型包在程式的套件裡，只升級程式就不能辨識文字了。從 0.6.1 以後的版本升級時只裝程式即可，模型沒有改變。
 
 **之後才想補裝模型**
 
-- Windows 與 tar.gz：解壓縮 `pickpic-0.13.0-models.zip`，把裡面的 `models` 資料夾放到程式旁邊。
-- Debian、Ubuntu：安裝 `pickpic-ocr-models_0.13.0_all.deb`。
+- Windows 與 tar.gz：解壓縮 `pickpic-0.14.0-models.zip`，把裡面的 `models` 資料夾放到程式旁邊。
+- Debian、Ubuntu：安裝 `pickpic-ocr-models_0.14.0_all.deb`。
 
 不必重新啟動 PickPic。不想要了，刪除 `models` 資料夾或移除套件即可。
 
@@ -139,6 +139,25 @@ sudo apt install ./pickpic_0.13.0_amd64.deb ./pickpic-ocr-models_0.13.0_all.deb
 - 處理時可以繼續做別的事，主視窗下方會顯示進度，也能取消。有檔案失敗時會繼續處理其他的，最後再說明。
 - 手機照片會自動轉正。拍攝資訊（EXIF）與色彩描述檔不會保留。
 - 命令列也能用：`pickpic apply "網站用" *.png -o 結果`。
+
+### 存檔
+
+到「儲存」頁設定資料夾、檔名樣式與圖片格式。工作流程可以有自己的一份。
+
+- **太大就改存 JPEG**：勾選「超過 … 的檔案改存成 JPEG」並設定大小。照片或遊戲畫面存成 PNG 可能有十幾 MB，改存 JPEG 會小很多，但會失去一些細節，透明的部分變成白色，所以預設關閉。JPEG 沒有比較小時維持原本的格式；自己選檔名的「另存新檔」不受影響。
+- **另存縮圖**：在圖片旁邊多存一張小圖，檔名加上 `-thumbnail`。可設定最大的寬與高，0 表示不限；不會放大，也不會上傳。
+
+### 列印
+
+![列印](docs/images/print.png)
+
+在編輯器按 `Ctrl+P` 或印表機圖示、在歷史紀錄的「…」選單按「列印…」、執行 `pickpic print 圖片.png`，或在「擷取之後」勾選「列印」。視窗會顯示印出來的樣子，確認後再按「列印」。
+
+- 圖片以螢幕上的大小列印（每英吋 96 像素），放不下才縮小。方向選「自動」時，會選能印得比較大的方向。勾選「放大到整頁」則會盡量放大。
+- **分成多頁**適合捲動長截圖：寬度符合紙張，其餘接續到下一頁，最多 200 頁。沒有勾選時，整張縮到一頁。
+- 雙面、紙匣與彩色請按「印表機設定…」（僅 Windows）；Linux 使用印表機在系統裡的預設值。
+- Linux 需要套件 `cups-client`，裝有印表機的桌面通常已經有了。
+- 定時自動擷取不會開啟列印視窗。
 
 ### 辨識文字
 
@@ -256,7 +275,10 @@ MP4 需要 ffmpeg：Debian 與 Ubuntu 請執行 `sudo apt install ffmpeg`；Wind
 - **檔案雜湊**：選檔案或拖進視窗，一次算出 CRC-32、MD5、SHA-1、SHA-256、SHA-512。把網站提供的值貼到「核對」，就會說明是否相符；也可以選另一個檔案來比較。
 - **合併圖片**：把幾張圖片上下或左右拼成一張，也能排成好幾列。可調整順序、對齊、間距與背景，或把較小的放大成相同的寬或高。預覽會跟著改變，按「合併並編輯」就在編輯器開啟結果。圖片可以從檔案選、拖進視窗，或在歷史紀錄的「…」選單按「與其他圖片合併」。
 
+- **分割圖片**：把一張圖片切成好幾張，例如把很長的捲動截圖切成一頁一頁，或切成九宮格。可指定欄數與列數，或每張的寬與高；預覽會畫出切割線。結果放在圖片旁邊、以它命名的新資料夾，由左到右、由上到下編號，不會改動原圖。也可以把圖片拖進視窗，或在歷史紀錄的「…」選單按「分割…」。
+
 ![合併圖片](docs/images/combine.png)
+![分割圖片](docs/images/split.png)
 
 **定時自動擷取**每隔 1 秒到 1 天擷取一次，可限制張數。內容可以是全螢幕、目前螢幕、作用中視窗、開始時選的區域，或某個工作流程。
 
@@ -285,6 +307,9 @@ pickpic checksum 檔案            # 印出檔案的各種雜湊值
 pickpic apply "網站用" *.jpg      # 對檔案套用圖片效果，加上 -o 可指定資料夾
 pickpic combine 1.png 2.png -o 合併.png             # 上下拼成一張
 pickpic combine *.png --across --gap 10 -o 合併.png # 左右排列，間距 10 像素
+pickpic split 長截圖.png --height 1200              # 每張高 1200 像素
+pickpic split 圖片.png --columns 3 --rows 3         # 切成九宮格，加上 -o 可指定資料夾
+pickpic print 圖片.png           # 開啟列印視窗
 pickpic capture -o 圖片.png      # 不開介面直接擷取，適合寫腳本
 pickpic capture -o 圖片.jpg --quality 80
 pickpic capture -o 圖片.png --effects "網站用"   # 套用這組圖片效果
@@ -329,7 +354,7 @@ tools/package.sh                # 產生 dist/ 下的安裝檔
 | 上傳到真正的伺服器（OpenSSH、vsftpd、S3 閘道）與鑰匙圈 | `tools/test-servers.sh` |
 | Windows 測試（Wine 模擬 Windows 7） | `docker run --rm --init -v "$PWD:/work" pickpic-windows tools/smoke-windows.sh 執行檔` |
 | Windows 7 相容性 | `python3 tools/check_win7_imports.py 執行檔`（封裝時也會自動執行） |
-| `.deb` 在乾淨的 Debian 上安裝，有模型與沒有模型 | `tools/test-deb.sh dist/pickpic_0.13.0_amd64.deb dist/pickpic-ocr-models_0.13.0_all.deb debian:buster-slim`（後面再加舊版的 `.deb`，會一併測試升級） |
+| `.deb` 在乾淨的 Debian 上安裝，有模型與沒有模型 | `tools/test-deb.sh dist/pickpic_0.14.0_amd64.deb dist/pickpic-ocr-models_0.14.0_all.deb debian:buster-slim`（後面再加舊版的 `.deb`，會一併測試升級） |
 | zip 與 tar.gz，完整版、lite 版與補裝模型 | `tools/test-archives.sh` |
 
 程式分成三個套件：`pickpic-core`（與平台無關的邏輯）、`pickpic-platform`（作業系統介面）、`pickpic`（介面與程式本體）。另有 `pageant`，用來取代不能在 Windows 7 執行的同名程式庫。設計決策記錄在 [docs/adr](docs/adr)。
