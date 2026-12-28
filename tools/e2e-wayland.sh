@@ -257,6 +257,27 @@ if [ "$part" = region ]; then
     check "a region of the second monitor is captured" until_true sh -c '[ "$(ls -t "$0"/* | head -1)" != "$1" ]' "$pictures" "$before"
     check "it has the right size" until_true size_is "$(newest)" 599x399
     check "it is the right place" near "$(newest)" 300 200 20a040
+
+    # Nobody tells where windows are, but what is in them can be seen.
+    convert -size 300x150 xc:'#c02080' "$work/part.png"
+    send open "$work/part.png"
+    sleep 1.5
+    send fullscreen
+    in_picture() { convert "$(newest)" txt:- | grep -m1 -i '#c02080'; }
+    until_true in_picture
+    IFS=, read -r x y < <(in_picture | cut -d: -f1)
+    echo "      the picture is at $x, $y of $(identify -format %wx%h "$(newest)")"
+    send region
+    until_true shown "$overlay" && sleep 1
+    # The picture of both monitors has two pixels for each of the mouse. The first move
+    # may still refer to a smaller window, as Sway enlarges it after it has appeared.
+    mouse "move $((x / 2 + 40)) $((y / 2 + 40))" "wait 0.5" "move $((x / 2 + 20)) $((y / 2 + 20))" "wait 0.2"
+    sleep 1
+    look part
+    before=$(newest)
+    mouse down "wait 0.1" up
+    part_is_taken() { [ "$(newest)" != "$before" ] && size_is "$(newest)" 300x150; }
+    check "a click takes a part of a window" until_true part_is_taken
 elif [ "$part" = whole ]; then
     configure mp4
     share "Monitor: HEADLESS-1"

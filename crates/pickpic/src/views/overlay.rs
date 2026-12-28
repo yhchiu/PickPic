@@ -439,6 +439,10 @@ impl Overlay {
                 }
                 gap += MARK;
             }
+            // Regions on another monitor are described there.
+            if rect.intersect(&self.area).is_none() {
+                continue;
+            }
             // Label above the selection, or inside when there is no room.
             let above = outline.top() - gap - 24.0 > screen.top();
             let y = if above { outline.top() - gap - 22.0 } else { outline.top() + 6.0 };

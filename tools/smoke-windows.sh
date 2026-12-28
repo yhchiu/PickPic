@@ -279,6 +279,19 @@ check "scrolling capture has the whole document" test "${height:-0}" -gt 2400
 [ -z "$shots" ] || cp Screenshots/shot-4.png "$shots/scrolling.png"
 xdotool windowclose "$notepad"
 
+# A click takes what is at the pointer: here the picture in the editor.
+xdotool windowactivate --sync "$editor" sleep 0.7
+green() { import -window root "$work/screen.png" && convert "$work/screen.png" txt:- | grep -m1 '#20A040'; }
+until_true green >/dev/null
+IFS=, read -r x y < <(green | cut -d: -f1)
+echo "      the picture is at ${x:-?}, ${y:-?}"
+timeout 20 wine pickpic.exe region
+until_true xdotool search --name 'PickPic selection' >/dev/null
+xdotool mousemove $((x + 10)) $((y + 10)) sleep 1.5
+[ -z "$shots" ] || import -window root "$shots/part.png"
+xdotool click 1
+check "a click takes a part of a window" until_true size_is Screenshots/shot-5.png 200x100
+
 check "workflow starts by name" timeout 20 wine pickpic.exe workflow "Meine Doku"
 check "workflow saves its own way" until_true test -s "Screenshots/docs/a page.jpg"
 check "external program runs" until_true cmp "Screenshots/docs/a page.jpg" "Screenshots/docs/a page.bak"
