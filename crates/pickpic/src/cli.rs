@@ -1,6 +1,7 @@
 //! Command line parsing.
 
 use anyhow::{bail, Context as _, Result};
+use pickpic_core::combine::{Align, Combine};
 use pickpic_core::config::Action;
 use pickpic_core::Rect;
 use std::path::{Path, PathBuf};
@@ -19,6 +20,11 @@ Usage:
                               Apply the image effects of that name to files. The
                               results go to the folder, or to one next to each
                               file. No file is ever changed or replaced
+  pickpic combine FILE... -o FILE [--across] [--per-line NUMBER] [--gap PIXELS]
+                  [--align start|middle|end] [--same-size] [--background RRGGBB]
+                  [--quality 1-100]
+                              Join pictures into one, below each other or side by
+                              side
   pickpic checksum FILE       Print CRC-32, MD5, SHA-1, SHA-256 and SHA-512
   pickpic pause               Pause or resume the recording in progress
   pickpic show|folder|quit    Control the running instance
@@ -62,6 +68,13 @@ pub enum Cli {
         files: Vec<PathBuf>,
         folder: Option<PathBuf>,
     },
+    /// Pictures into a new one.
+    Combine {
+        files: Vec<PathBuf>,
+        output: PathBuf,
+        options: Combine,
+        quality: Option<u8>,
+    },
     Capture {
         area: Area,
         output: PathBuf,
@@ -93,6 +106,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli> {
         },
         "checksum" => Cli::Checksum(args.next().context("checksum needs a file")?.into()),
         "apply" => return parse_apply(args),
+        "combine" => return parse_combine(args),
         "capture" => return parse_capture(args),
         "show" | "folder" | "quit" => Cli::Message(first),
         id if Action::from_id(id).is_some() => Cli::Message(first),
@@ -112,21 +126,71 @@ fn parse_apply(mut args: impl Iterator<Item = String>) -> Result<Cli> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-o" | "--output" => folder = Some(args.next().context("--output needs a folder")?.into()),
-            // Shells do this, except on Windows.
-            _ if cfg!(windows) && arg.contains(['*', '?']) => {
-                let found = matching(Path::new(&arg));
-                if found.is_empty() {
-                    bail!("no file matches {arg}");
-                }
-                files.extend(found);
-            }
-            _ => files.push(arg.into()),
+            _ => add_files(&mut files, arg)?,
         }
     }
     if files.is_empty() {
         bail!("apply needs a file");
     }
     Ok(Cli::Apply { name, files, folder })
+}
+
+fn add_files(files: &mut Vec<PathBuf>, arg: String) -> Result<()> {
+    // Shells do this, except on Windows.
+    if cfg!(windows) && arg.contains(['*', '?']) {
+        let found = matching(Path::new(&arg));
+        if found.is_empty() {
+            bail!("no file matches {arg}");
+        }
+        files.extend(found);
+    } else {
+        files.push(arg.into());
+    }
+    Ok(())
+}
+
+fn parse_combine(mut args: impl Iterator<Item = String>) -> Result<Cli> {
+    let (mut files, mut output, mut quality, mut options) = (Vec::new(), None, None, Combine::default());
+    while let Some(arg) = args.next() {
+        let mut value = |what: &str| args.next().with_context(|| format!("{arg} needs {what}"));
+        match arg.as_str() {
+            "-o" | "--output" => output = Some(value("a file")?.into()),
+            "--across" => options.across = true,
+            "--same-size" => options.same_size = true,
+            "--per-line" => options.per_line = value("a number")?.parse().context("invalid number of pictures")?,
+            "--gap" => {
+                let gap = value("a number of pixels")?.parse().ok();
+                options.gap = gap.filter(|gap| *gap <= Combine::WIDEST_GAP).context("invalid gap")?;
+            }
+            "--align" => {
+                options.align = match value("start, middle or end")?.as_str() {
+                    "start" => Align::Start,
+                    "middle" => Align::Middle,
+                    "end" => Align::End,
+                    other => bail!("invalid alignment {other:?}"),
+                }
+            }
+            "--background" => options.background = Some(parse_color(&value("a color")?).context("invalid color")?),
+            "--quality" => quality = Some(parse_quality(&value("a number from 1 to 100")?)?),
+            option if option.starts_with("--") => bail!("unknown option {option}"),
+            _ => add_files(&mut files, arg)?,
+        }
+    }
+    if files.is_empty() {
+        bail!("combine needs files");
+    }
+    Ok(Cli::Combine { files, output: output.context("combine needs -o FILE")?, options, quality })
+}
+
+fn parse_color(text: &str) -> Option<[u8; 3]> {
+    let digits = text.strip_prefix('#').unwrap_or(text);
+    let value = u32::from_str_radix(digits, 16).ok().filter(|_| digits.len() == 6 && !digits.starts_with('+'))?;
+    let [_, r, g, b] = value.to_be_bytes();
+    Some([r, g, b])
+}
+
+fn parse_quality(text: &str) -> Result<u8> {
+    text.parse().ok().filter(|quality| (1..=100).contains(quality)).context("invalid quality")
 }
 
 /// The files in a folder whose names fit a pattern with `*` and `?`, in order.
@@ -168,8 +232,7 @@ fn parse_capture(mut args: impl Iterator<Item = String>) -> Result<Cli> {
                 delay = text.parse().ok().filter(|d| (0.0..=3600.0).contains(d)).context("invalid delay")?;
             }
             "--quality" => {
-                let text = args.next().context("--quality needs a number from 1 to 100")?;
-                quality = Some(text.parse().ok().filter(|q| (1..=100).contains(q)).context("invalid quality")?);
+                quality = Some(parse_quality(&args.next().context("--quality needs a number from 1 to 100")?)?);
             }
             "--effects" => effects = args.next().context("--effects needs a name")?,
             "fullscreen" => area = Area::Fullscreen,
@@ -220,6 +283,32 @@ mod tests {
         let Cli::Message(message) = run("open some/file.png").unwrap() else { panic!() };
         let path = message.strip_prefix("open\n").unwrap();
         assert!(Path::new(path).is_absolute() && path.ends_with("file.png"));
+    }
+
+    #[test]
+    fn parses_what_to_combine() {
+        let options = Combine::default();
+        let (files, output) = (vec!["a.png".into(), "b.jpg".into()], "c.png".into());
+        let expected = Cli::Combine { files, output, options, quality: None };
+        assert_eq!(run("combine a.png b.jpg -o c.png").unwrap(), expected);
+        let options = Combine {
+            across: true,
+            align: Align::Middle,
+            gap: 8,
+            background: Some([0x12, 0xAB, 0xFF]),
+            same_size: true,
+            per_line: 3,
+        };
+        let expected = Cli::Combine { files: vec!["a.png".into()], output: "c.jpg".into(), options, quality: Some(70) };
+        let all = "--across --per-line 3 --gap 8 --align middle --same-size --background #12abFF --quality 70";
+        assert_eq!(run(&format!("combine {all} -o c.jpg a.png")).unwrap(), expected);
+        for bad in ["", "a.png", "-o c.png", "a.png -o", "a.png -o c.png --gap 501", "a.png -o c.png --align up"] {
+            assert!(run(&format!("combine {bad}")).is_err(), "{bad}");
+        }
+        for bad in ["12345", "+12345", "1234567", "red", "中文"] {
+            assert_eq!(parse_color(bad), None, "{bad}");
+        }
+        assert!(run("combine a.png -o c.png --cros").is_err());
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! User settings, stored as TOML. Unknown keys are ignored and missing ones take
 //! their default, so files survive both upgrades and downgrades.
 
+use crate::combine::Combine;
 use crate::i18n::t;
 use crate::lookup::Site;
 use crate::output::{Compression, Format};
@@ -454,6 +455,7 @@ pub struct Settings {
     pub upload: Upload,
     pub record: Record,
     pub auto_capture: AutoCapture,
+    pub combine: Combine,
     pub hotkeys: BTreeMap<Action, String>,
     pub effects: Vec<Preset>,
     pub programs: Vec<Program>,
@@ -479,6 +481,7 @@ impl Default for Settings {
             upload: Upload::default(),
             record: Record::default(),
             auto_capture: AutoCapture::default(),
+            combine: Combine::default(),
             hotkeys: hotkeys.into_iter().map(|(a, k)| (a, k.to_owned())).collect(),
             effects: Vec::new(),
             programs: Vec::new(),

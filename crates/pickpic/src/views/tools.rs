@@ -1,6 +1,7 @@
-//! The page with small tools: auto capture, making QR codes and checking files.
+//! The page with small tools: auto capture, making QR codes, checking files and
+//! combining pictures.
 
-use super::{bar, card, fit, heading, FULL};
+use super::{bar, card, combine, fit, heading, FULL};
 use crate::app::auto::{nothing_new, spoken};
 use crate::app::{Command, Proxy, Shared};
 use crate::gui::{Cx, ACCENT, DANGER, ON_ACCENT};
@@ -30,6 +31,16 @@ impl Tools {
         card(ui, t("Make a QR code", "產生 QR Code"), |ui| self.code.ui(ui, cx.shared, cx.pictures));
         ui.add_space(6.0);
         card(ui, t("Checksums of a file", "檔案雜湊"), |ui| self.checks.ui(ui, cx.shared));
+        ui.add_space(6.0);
+        card(ui, t("Combine pictures", "合併圖片"), |ui| {
+            ui.horizontal(|ui| {
+                if ui.button(t("Choose pictures…", "選擇圖片…")).clicked() {
+                    combine::choose(cx.shared.proxy.clone());
+                }
+                let text = t("joins them below each other or side by side", "上下或左右拼成一張");
+                ui.weak(text);
+            });
+        });
     }
 
     /// `other` for the file to compare with.

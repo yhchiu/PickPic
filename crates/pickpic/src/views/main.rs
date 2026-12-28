@@ -2,7 +2,7 @@
 
 use super::servers::Servers;
 use super::tools::Tools;
-use super::{card, effects, field, fit, heading, options, programs, transfers, workflows, FULL};
+use super::{card, effects, field, fit, heading, options, programs, shrink, transfers, workflows, FULL};
 use crate::app::uploads::is_web;
 use crate::app::{Command, Shared};
 use crate::gui::{Cx, View, ACCENT, DANGER, ON_ACCENT};
@@ -339,8 +339,13 @@ impl Main {
                             cx.shared.send(Command::Upload(Payload::File(path.clone()), Some(entry.time)));
                             ui.close();
                         }
-                        if Format::from_path(path).is_some() && ui.button(t("Read text", "辨識文字")).clicked() {
+                        let editable = Format::from_path(path).is_some();
+                        if editable && ui.button(t("Read text", "辨識文字")).clicked() {
                             cx.shared.send(Command::ReadFile(path.clone()));
+                            ui.close();
+                        }
+                        if editable && ui.button(t("Combine with others…", "與其他圖片合併…")).clicked() {
+                            cx.shared.send(Command::Combine(vec![path.clone()]));
                             ui.close();
                         }
                         if ui.button(t("Copy path", "複製路徑")).clicked() {
@@ -679,13 +684,7 @@ fn load_thumbnail(shared: &Shared, entry: &Entry) {
     std::thread::spawn(move || {
         let load = || {
             let image = pickpic_core::output::decode(&std::fs::read(path?).ok()?).ok()?;
-            let (w, h) = image.dimensions();
-            let scale = (2.0 * THUMB.x / w as f32).min(2.0 * THUMB.y / h as f32);
-            if scale >= 1.0 {
-                return Some(image);
-            }
-            let size = |v: u32| ((v as f32 * scale) as u32).max(1);
-            Some(image::imageops::thumbnail(&image, size(w), size(h)))
+            Some(shrink(image, 2.0 * THUMB))
         };
         let _ = proxy.send_event(Command::Thumbnail(time, load()));
     });

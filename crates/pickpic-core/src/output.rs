@@ -199,6 +199,18 @@ pub fn decode(bytes: &[u8]) -> Result<RgbaImage> {
     read().context("not a supported image")
 }
 
+/// The size that [`decode`] would give a picture, without decoding it.
+pub fn size_of(file: &Path) -> Result<(u32, u32)> {
+    let mut decoder =
+        ImageReader::open(file)?.with_guessed_format()?.into_decoder().context("not a supported image")?;
+    let (w, h) = decoder.dimensions();
+    let lying = matches!(
+        decoder.orientation().unwrap_or(Orientation::NoTransforms),
+        Orientation::Rotate90 | Orientation::Rotate270 | Orientation::Rotate90FlipH | Orientation::Rotate270FlipH
+    );
+    Ok(if lying { (h, w) } else { (w, h) })
+}
+
 /// An opaque pixel.
 pub const fn rgb(r: u8, g: u8, b: u8) -> image::Rgba<u8> {
     image::Rgba([r, g, b, 255])
@@ -290,6 +302,9 @@ mod tests {
         let mut note = b"\xFF\xE1\x00\x22Exif\0\0MM\x00\x2A\x00\x00\x00\x08\x00\x01".to_vec();
         note.extend(b"\x01\x12\x00\x03\x00\x00\x00\x01\x00\x06\x00\x00\x00\x00\x00\x00");
         photo.splice(2..2, note);
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(&file, &photo).unwrap();
+        assert_eq!(size_of(file.path()).unwrap(), (16, 32));
         let photo = decode(&photo).unwrap();
         assert_eq!(photo.dimensions(), (16, 32));
         assert!(photo.get_pixel(8, 4)[0] > 200 && photo.get_pixel(8, 28)[2] > 200);

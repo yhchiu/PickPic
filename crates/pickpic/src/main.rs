@@ -22,8 +22,10 @@ use anyhow::{ensure, Context as _, Result};
 use app::{App, Command};
 use cli::{Area, Cli};
 use pickpic_core::batch::Batch;
+use pickpic_core::combine::Combine;
 use pickpic_core::config::{Paths, Settings};
 use pickpic_core::output::{self, Format};
+use pickpic_core::RgbaImage;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use tasks::Meta;
@@ -56,6 +58,7 @@ fn main() -> ExitCode {
         Cli::ReadText(file) => reading::print(&file),
         Cli::Checksum(file) => views::tools::print(&file),
         Cli::Apply { name, files, folder } => apply(&name, files, folder),
+        Cli::Combine { files, output, options, quality } => combine(&files, &output, &options, quality),
         Cli::Start { hidden } => start(None, hidden),
         Cli::Message(message) => start(Some(message), true),
     };
@@ -79,22 +82,43 @@ fn capture(area: Area, path: &Path, cursor: bool, quality: Option<u8>, effects: 
         Area::Region(rect) => rect,
     };
     let image = desktop.crop(rect).context("the area is outside the screen")?;
-    let format = Format::from_path(path).context("the file name must end in .png, .jpg, .webp or .bmp")?;
-    let paths = Paths::discover(pickpic_platform::user_dirs());
-    let settings = Settings::load(&paths.settings_file());
+    let format = format_of(path)?;
+    let settings = settings();
     let image = tasks::with_effects(&image, effects, &Meta::default(), &settings)?;
-    let mut compression = settings.output.compression;
-    if let Some(quality) = quality {
-        compression = compression.with_quality(quality);
-    }
-    std::fs::write(path, output::encode(&image, format, &compression)?)
+    write(&image, path, format, &settings, quality)
+}
+
+/// Joins pictures into one.
+fn combine(files: &[PathBuf], path: &Path, options: &Combine, quality: Option<u8>) -> Result<()> {
+    let format = format_of(path)?;
+    // Whoever forgets the name of the result should not lose a picture.
+    let same = |file: &PathBuf| matches!((file.canonicalize(), path.canonicalize()), (Ok(a), Ok(b)) if a == b);
+    ensure!(!files.iter().any(same), "the result would replace {}", path.display());
+    let image = options.files(files, || true)?;
+    write(&image, path, format, &settings(), quality)
+}
+
+fn settings() -> Settings {
+    Settings::load(&Paths::discover(pickpic_platform::user_dirs()).settings_file())
+}
+
+fn format_of(path: &Path) -> Result<Format> {
+    Format::from_path(path).context("the file name must end in .png, .jpg, .webp or .bmp")
+}
+
+fn write(image: &RgbaImage, path: &Path, format: Format, settings: &Settings, quality: Option<u8>) -> Result<()> {
+    let compression = settings.output.compression.clone();
+    let compression = match quality {
+        Some(quality) => compression.with_quality(quality),
+        None => compression,
+    };
+    std::fs::write(path, output::encode(image, format, &compression)?)
         .with_context(|| format!("cannot write {}", path.display()))
 }
 
 /// Applies image effects to files, and prints where the results are.
 fn apply(name: &str, files: Vec<PathBuf>, folder: Option<PathBuf>) -> Result<()> {
-    let paths = Paths::discover(pickpic_platform::user_dirs());
-    let settings = Settings::load(&paths.settings_file());
+    let settings = settings();
     let preset = settings.preset(name)?.context("there are no effects without a name")?.clone();
     let count = files.len();
     let mut failed = 0;

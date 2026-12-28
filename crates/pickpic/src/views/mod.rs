@@ -1,6 +1,7 @@
 //! The windows of the application.
 
 pub mod annotator;
+pub mod combine;
 pub mod editor;
 pub mod effects;
 mod live;
@@ -33,6 +34,17 @@ const PICTURE_FILES: [&str; 6] = ["png", "jpg", "jpeg", "webp", "bmp", "gif"];
 pub fn fit(size: egui::Vec2, area: Rect) -> Rect {
     let scale = (area.width() / size.x).min(area.height() / size.y).min(1.0);
     Rect::from_center_size(area.center(), size * scale)
+}
+
+/// The picture with no more than so many pixels, if it has more.
+pub(crate) fn shrink(image: RgbaImage, most: egui::Vec2) -> RgbaImage {
+    let (w, h) = image.dimensions();
+    let scale = (most.x / w as f32).min(most.y / h as f32);
+    if scale >= 1.0 {
+        return image;
+    }
+    let size = |v: u32| ((v as f32 * scale) as u32).max(1);
+    image::imageops::thumbnail(&image, size(w), size(h))
 }
 
 /// Puts squares below what is transparent.

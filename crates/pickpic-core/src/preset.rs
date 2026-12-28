@@ -18,7 +18,7 @@ use tiny_skia::{
 };
 
 /// Larger results are refused, unless the picture was that large before.
-const MOST_PIXELS: u64 = 100_000_000;
+pub(crate) const MOST_PIXELS: u64 = 100_000_000;
 
 /// Effects that belong together, applied in this order.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -363,7 +363,8 @@ fn ensure_size(before: &RgbaImage, w: u32, h: u32) -> Result<()> {
     Ok(())
 }
 
-fn resize(image: RgbaImage, w: u32, h: u32) -> RgbaImage {
+/// Colours are premultiplied.
+pub(crate) fn resize(image: RgbaImage, w: u32, h: u32) -> RgbaImage {
     let mut image = scale::resize(image, w, h);
     // The filter sharpens, which must not make colours brighter than their alpha.
     for p in image.pixels_mut().filter(|p| p[3] != 255) {

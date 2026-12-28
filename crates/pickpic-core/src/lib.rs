@@ -6,6 +6,7 @@ pub mod batch;
 pub mod checksum;
 pub mod clock;
 pub mod colors;
+pub mod combine;
 pub mod config;
 pub mod effects;
 pub mod figures;

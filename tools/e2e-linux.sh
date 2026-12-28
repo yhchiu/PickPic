@@ -10,13 +10,13 @@
 # sound, "effects" image effects, "tools" the ruler and the page of tools, "text"
 # reading text, which needs the models: run tools/fetch-models.sh first, "servers"
 # uploads to servers, "uploads" their progress and how they are cancelled, "inside" the
-# parts of windows that a click selects, "clipboard" uploading what was copied.
+# parts of windows that a click selects, "clipboard" uploading what was copied, "combine" joining pictures.
 set -u
 if [ -z "${PICKPIC_E2E_PART:-}" ]; then
     logs=$(mktemp -d)
     trap 'rm -rf "$logs"' EXIT
     run() { PICKPIC_E2E_PART=$1 "$(dirname "$0")/with-xvfb.sh" dbus-run-session -- "$0" "$2" "${3:-}" > "$logs/$1" 2>&1; }
-    parts="main zh edit flows sound effects text tools servers uploads inside clipboard" status=0 jobs=()
+    parts="main zh edit flows sound effects text tools servers uploads inside clipboard combine" status=0 jobs=()
     for part in $parts; do run "$part" "$@" & jobs+=($!); done
     for job in "${jobs[@]}"; do wait "$job" || status=1; done
     for part in $parts; do
@@ -124,6 +124,81 @@ finish() {
     echo "all checks passed"
     exit 0
 }
+
+if [ "$PICKPIC_E2E_PART" = combine ]; then
+    mkdir "$work/files"
+    convert -size 200x100 xc:'#C02020' "$work/files/a red.png"
+    convert -size 100x100 xc:'#20A040' "$work/files/b green.png"
+    convert -size 50x25 xc:'#2040C0' "$work/files/c blue.png"
+    # In that folder, so that shells sort the names.
+    combine() { (cd "$work/files" && "$bin" combine "$@"); }
+    combine "a red.png" "b green.png" "c blue.png" -o "$work/down.png"
+    check "pictures are joined below each other" size_is "$work/down.png" 200x225
+    check "in their order" pixel_is "$work/down.png" 5 150 20A040
+    check "with nothing beside the smaller ones" sh -c 'convert "$0" -format "%[fx:p{150,150}.a]" info: | grep -qx 0' "$work/down.png"
+    three=("a red.png" "b green.png" "c blue.png")
+    combine "${three[@]}" --across --gap 10 --align end --background FFFF00 -o "$work/across.png"
+    check "or side by side" size_is "$work/across.png" 370x100
+    check "with a gap" pixel_is "$work/across.png" 205 50 FFFF00
+    check "at the other end" pixel_is "$work/across.png" 340 90 2040C0
+    combine "${three[@]}" --same-size --per-line 2 -o "$work/same.png"
+    check "in the same size, in several columns" size_is "$work/same.png" 400x300
+    combine "a red.png" "b green.png" -o "b green.png" 2> /dev/null
+    check "a picture is never replaced" size_is "$work/files/b green.png" 100x100
+
+    choices
+    "$bin" & app=$!
+    pids+=("$app")
+    until_true xdotool search --name '^PickPic$'
+    main=$(xdotool search --name '^PickPic$' | tail -1)
+    xdotool windowmove "$main" 150 60 windowfocus "$main" sleep 1.2 mousemove 232 464 click 1 sleep 0.6
+    printf '%s\n' "$work/files/b green.png" "$work/files/a red.png" > "$work/chosen"
+    xdotool mousemove 700 600 click --repeat 5 --delay 60 5 sleep 0.8
+    look tools
+    xdotool mousemove 420 700 click 1
+    window() { xdotool search --onlyvisible --name '^PickPic .*Combine pictures$'; }
+    check "a window shows the chosen pictures" until_true window
+    combine=$(window | head -1)
+    xdotool windowmove "$combine" 60 40 windowfocus "$combine" sleep 1
+    look chosen
+    # The green one first, and next to each other.
+    xdotool mousemove 152 227 click 1 sleep 0.3 mousemove 520 565 click 1 sleep 0.4
+    echo "not a picture" > "$work/files/d broken.png"
+    printf '%s\n' "$work/files/c blue.png" "$work/files/d broken.png" > "$work/chosen"
+    xdotool mousemove 130 87 click 1 sleep 1.2
+    # In the middle, with 20 pixels of white in between.
+    xdotool mousemove 672 565 click 1 sleep 0.3 mousemove 445 599 click 1 sleep 0.3
+    xdotool mousemove 393 599 click 1 sleep 0.3 key ctrl+a type 20
+    xdotool sleep 0.2 key Return sleep 0.5
+    look options
+    xdotool mousemove 400 637 click 1
+    editor() { xdotool search --onlyvisible --name '^PickPic .*Editor$'; }
+    check "the result opens in the editor" until_true editor
+    xdotool windowfocus "$(editor | head -1)" sleep 0.8
+    look editor
+    xdotool key ctrl+s
+    check "it can be saved" until_true size_is "$pictures/shot-1.png" 390x100
+    check "the pictures are in the new order" pixel_is "$pictures/shot-1.png" 50 5 20A040
+    check "with the gap" pixel_is "$pictures/shot-1.png" 110 50 FFFFFF
+    check "and in the middle" pixel_is "$pictures/shot-1.png" 365 50 2040C0
+    check "with nothing above" pixel_is "$pictures/shot-1.png" 365 30 FFFFFF
+    check "the options are kept" until_true grep -q '^across = true' "$settings"
+    # Captures from the history are added to the same window.
+    xdotool windowraise "$main" windowfocus "$main" sleep 0.5 mousemove 232 199 click 1 sleep 1.2
+    xdotool mousemove 443 343 click 1 sleep 0.5
+    look menu
+    first=$(editor)
+    xdotool mousemove 480 444 click 1 sleep 1.5
+    look more
+    # winit does not report a jump to where the pointer was in this window before.
+    xdotool mousemove 390 630 sleep 0.1 mousemove 400 637 click 1
+    second_editor() { editor | grep -vx "$first"; }
+    until_true second_editor
+    xdotool windowfocus "$(second_editor | head -1)" sleep 0.8 key ctrl+s
+    check "pictures from the history are added" until_true size_is "$pictures/shot-2.png" 800x100
+    "$bin" quit
+    finish
+fi
 
 if [ "$PICKPIC_E2E_PART" = clipboard ]; then
     # One service has a field for text, the other takes files.
@@ -926,15 +1001,15 @@ PERL
     echo "$work/download.iso" > "$work/chosen"
     xdotool mousemove 410 670 click 1 sleep 1.5 mousemove 700 500 click --repeat 20 5 sleep 0.5
     look tools-checksums
-    xdotool mousemove 444 640 click 1
+    xdotool mousemove 444 544 click 1
     check "a checksum can be copied" until_true clipboard_is "$sha256"
-    xdotool mousemove 650 714 click 1 sleep 0.2 key ctrl+v sleep 0.4 mousemove 700 500 click --repeat 5 5 sleep 0.5
+    xdotool mousemove 650 618 click 1 sleep 0.2 key ctrl+v sleep 0.4 mousemove 700 500 click --repeat 5 5 sleep 0.5
     look tools-same
     # A single byte makes the difference.
     cp "$work/download.iso" "$work/broken.iso"
     printf x >> "$work/broken.iso"
     echo "$work/broken.iso" > "$work/chosen"
-    xdotool mousemove 912 685 click 1 sleep 1.5 mousemove 700 500 click --repeat 5 5 sleep 0.5
+    xdotool mousemove 912 589 click 1 sleep 1.5 mousemove 700 500 click --repeat 5 5 sleep 0.5
     look tools-different
 
     # Auto capture, first from its button.

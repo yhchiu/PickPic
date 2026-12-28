@@ -14,6 +14,7 @@ use crate::secrets::Secrets;
 use crate::select::beside;
 use crate::tasks::{self, Delivery, Job, Meta, Payload, Saved};
 use crate::tray::Tray;
+use crate::views::combine::CombineWindow;
 use crate::views::editor::Editor;
 use crate::views::main::{Main, Page};
 use crate::views::overlay::{diagonal, hex, Choice, Overlay, Selection};
@@ -107,6 +108,10 @@ pub enum Command {
     /// With the image effects of this name, if any.
     SaveAs(Arc<RgbaImage>, Meta, String),
     Upload(Payload, Option<i64>),
+    /// Adds them to the window that joins pictures, or opens it.
+    Combine(Vec<PathBuf>),
+    /// From that window; nothing if it was cancelled.
+    Combined(WindowId, Result<Option<RgbaImage>>),
     /// All of them to the destination of this name.
     UploadTo(Vec<Payload>, String),
     /// For the window that shows it.
@@ -1247,6 +1252,40 @@ impl App {
         }
     }
 
+    fn combine(&mut self, target: &ActiveEventLoop, files: Vec<PathBuf>) {
+        for gui in self.windows.values_mut() {
+            let Some(view) = gui.view.as_any().downcast_mut::<CombineWindow>() else { continue };
+            view.add(files);
+            gui.window.set_minimized(false);
+            gui.window.focus_window();
+            return gui.window.request_redraw();
+        }
+        let mut view = CombineWindow::new(self.shared.settings.combine.clone());
+        view.add(files);
+        let title = format!("PickPic — {}", t("Combine pictures", "合併圖片"));
+        let attributes = self.attributes(&title, Style::Normal).with_inner_size(LogicalSize::new(860.0, 600.0));
+        self.open(target, attributes, Box::new(view));
+    }
+
+    fn combined(&mut self, target: &ActiveEventLoop, window: WindowId, result: Result<Option<RgbaImage>>) {
+        // Closing the window is another way to say no.
+        let Some(gui) = self.windows.get_mut(&window) else { return };
+        let (image, failure) = match result {
+            Ok(image) => (image, None),
+            Err(e) => (None, Some(format!("{e:#}"))),
+        };
+        if let Some(reason) = &failure {
+            log::error!("cannot combine the pictures: {reason}");
+        }
+        if let Some(view) = gui.view.as_any().downcast_mut::<CombineWindow>() {
+            view.done(failure);
+        }
+        gui.window.request_redraw();
+        if let Some(image) = image {
+            self.edit(target, Document::new(image), Meta::default());
+        }
+    }
+
     fn insert(&mut self, target: &ActiveEventLoop, window: WindowId, path: &Path) {
         let picture = match read_image(path) {
             Ok(picture) => picture,
@@ -1518,6 +1557,8 @@ impl App {
             Command::TextRead(window, copy, text) => self.text_read(target, window, copy, text),
             Command::SaveAs(image, meta, effects) => self.save_as(image, meta, effects),
             Command::Upload(payload, entry) => self.upload_again(target, payload, entry),
+            Command::Combine(files) => self.combine(target, files),
+            Command::Combined(window, result) => self.combined(target, window, result),
             Command::UploadTo(payloads, destination) => self.upload_to(target, payloads, &destination),
             Command::ClipboardRead(window, found) => self.clipboard_read(window, found),
             Command::Saved(saved) => self.saved(target, saved),
@@ -1622,6 +1663,9 @@ impl ApplicationHandler<Command> for App {
                 let (path, view) = (path.clone(), gui.view.as_any());
                 if view.is::<Editor>() {
                     return self.insert(target, id, &path);
+                }
+                if view.is::<CombineWindow>() {
+                    return self.combine(target, vec![path]);
                 }
                 if view.downcast_ref::<Main>().is_some_and(|main| main.page == Page::Tools) {
                     return self.handle(target, Command::CheckFile(path, false));
