@@ -1,10 +1,16 @@
-//! Puts files on the clipboard. Under Wayland, XWayland passes them on.
+//! Puts files on the clipboard. File managers do not agree on how to say it, so it is
+//! said in several ways.
 //!
-//! File managers do not agree on how to say it, so it is said in several ways.
+//! Desktops with a protocol for clipboard programs, such as Sway and KDE, only listen
+//! to X11 while a window of it is in front. GNOME lacks that protocol, but always
+//! listens.
 
+use super::session;
+use crate::Session;
 use anyhow::{ensure, Context as _, Result};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use wl_clipboard_rs::copy::{MimeSource, MimeType, Options, Source};
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::*;
 use x11rb::protocol::Event;
@@ -12,40 +18,57 @@ use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 use x11rb::{COPY_DEPTH_FROM_PARENT, COPY_FROM_PARENT, CURRENT_TIME, NONE};
 
-x11rb::atom_manager! {
-    Atoms: AtomsCookie {
-        CLIPBOARD,
-        TARGETS,
-        // Most programs, among them Dolphin, browsers and those for mail.
-        URI_LIST: b"text/uri-list",
-        // Thunar, Nemo, and Nautilus since version 43.
-        GNOME: b"x-special/gnome-copied-files",
-        // Caja.
-        MATE: b"x-special/mate-copied-files",
-        UTF8_STRING,
-        UTF8_TEXT: b"text/plain;charset=utf-8",
-        TEXT: b"text/plain",
-    }
-}
+/// Most programs, among them Dolphin, browsers and those for mail.
+const URI_LIST: &str = "text/uri-list";
+/// Thunar, Nemo, and Nautilus since version 43.
+const GNOME: &str = "x-special/gnome-copied-files";
+/// Caja.
+const MATE: &str = "x-special/mate-copied-files";
+const TEXT: [&str; 3] = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"];
+
+/// The type to ask for, and what one gets.
+type Form = (&'static str, Vec<u8>);
 
 /// Offers them until something else is copied or the program ends.
 pub fn copy_files(files: &[PathBuf]) -> Result<()> {
     ensure!(!files.is_empty(), "there are no files to copy");
     let files = files.iter().map(std::path::absolute).collect::<std::io::Result<Vec<_>>>()?;
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    let version = std::fs::read_to_string("/usr/share/gnome/gnome-version.xml").unwrap_or_default();
+    let forms = forms(&files, reads_text(&desktop, &version));
+    if session() == Session::Wayland {
+        match offer_by_wayland(&forms) {
+            Ok(()) => return Ok(()),
+            Err(e) => log::debug!("the files are copied by X11: {e}"),
+        }
+    }
+    offer_by_x11(forms)
+}
+
+fn offer_by_wayland(forms: &[Form]) -> Result<(), wl_clipboard_rs::copy::Error> {
+    let source = |(kind, content): &Form| MimeSource {
+        source: Source::Bytes(content.clone().into()),
+        mime_type: MimeType::Specific((*kind).to_owned()),
+    };
+    let mut options = Options::new();
+    options.omit_additional_text_mime_types(true);
+    options.copy_multi(forms.iter().map(source).collect())
+}
+
+fn offer_by_x11(forms: Vec<Form>) -> Result<()> {
     let (conn, screen) = x11rb::connect(None).context("cannot connect to the X server")?;
-    let atoms = Atoms::new(&conn)?.reply()?;
+    let atom = |name: &str| -> Result<Atom> { Ok(conn.intern_atom(false, name.as_bytes())?.reply()?.atom) };
+    let (clipboard, targets) = (atom("CLIPBOARD")?, atom("TARGETS")?);
+    let forms = forms.into_iter().map(|(kind, content)| Ok((atom(kind)?, content))).collect::<Result<Vec<_>>>()?;
     let window = conn.generate_id()?;
     let (root, nothing) = (conn.setup().roots[screen].root, CreateWindowAux::new());
     let class = WindowClass::COPY_FROM_PARENT;
     conn.create_window(COPY_DEPTH_FROM_PARENT, window, root, 0, 0, 1, 1, 0, class, COPY_FROM_PARENT, &nothing)?;
-    conn.set_selection_owner(window, atoms.CLIPBOARD, CURRENT_TIME)?;
-    let owner = conn.get_selection_owner(atoms.CLIPBOARD)?.reply()?.owner;
+    conn.set_selection_owner(window, clipboard, CURRENT_TIME)?;
+    let owner = conn.get_selection_owner(clipboard)?.reply()?.owner;
     ensure!(owner == window, "another program keeps the clipboard");
-    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
-    let version = std::fs::read_to_string("/usr/share/gnome/gnome-version.xml").unwrap_or_default();
-    let forms = forms(&atoms, &files, reads_text(&desktop, &version));
     std::thread::Builder::new().name("copied files".into()).spawn(move || {
-        if let Err(e) = serve(&conn, &atoms, &forms) {
+        if let Err(e) = serve(&conn, clipboard, targets, &forms) {
             log::error!("cannot offer the copied files any more: {e:#}");
         }
     })?;
@@ -63,8 +86,7 @@ fn reads_text(desktop: &str, version: &str) -> bool {
     gnome && number("platform") == Some(3) && number("minor").is_some_and(|minor| (30..=38).contains(&minor))
 }
 
-/// The files in every form, each with the type to ask for it.
-fn forms(atoms: &Atoms, files: &[PathBuf], as_text: bool) -> Vec<(Atom, Vec<u8>)> {
+fn forms(files: &[PathBuf], as_text: bool) -> Vec<Form> {
     let addresses: Vec<String> = files.iter().map(|file| address(file)).collect();
     let copied = format!("copy\n{}", addresses.join("\n"));
     let text = if as_text {
@@ -73,14 +95,9 @@ fn forms(atoms: &Atoms, files: &[PathBuf], as_text: bool) -> Vec<(Atom, Vec<u8>)
         files.iter().map(|file| file.to_string_lossy()).collect::<Vec<_>>().join("\n")
     };
     let list: String = addresses.iter().map(|address| format!("{address}\r\n")).collect();
-    vec![
-        (atoms.URI_LIST, list.into()),
-        (atoms.GNOME, copied.clone().into()),
-        (atoms.MATE, copied.into()),
-        (atoms.UTF8_TEXT, text.clone().into()),
-        (atoms.UTF8_STRING, text.clone().into()),
-        (atoms.TEXT, text.into()),
-    ]
+    let special = [(URI_LIST, list), (GNOME, copied.clone()), (MATE, copied)];
+    let text = TEXT.map(|kind| (kind, text.clone()));
+    special.into_iter().chain(text).map(|(kind, content)| (kind, content.into_bytes())).collect()
 }
 
 /// As a link. Everything that could mean something else is encoded.
@@ -95,21 +112,20 @@ fn address(file: &Path) -> String {
     link
 }
 
-fn serve(conn: &RustConnection, atoms: &Atoms, forms: &[(Atom, Vec<u8>)]) -> Result<()> {
+fn serve(conn: &RustConnection, clipboard: Atom, targets: Atom, forms: &[(Atom, Vec<u8>)]) -> Result<()> {
     loop {
         match conn.wait_for_event()? {
             // Something else was copied.
-            Event::SelectionClear(event) if event.selection == atoms.CLIPBOARD => return Ok(()),
+            Event::SelectionClear(event) if event.selection == clipboard => return Ok(()),
             Event::SelectionRequest(request) => {
                 // Old programs name no property and expect it at the target.
                 let place = if request.property == NONE { request.target } else { request.property };
                 let form = forms.iter().find(|(kind, _)| *kind == request.target);
-                let known = request.target == atoms.TARGETS || form.is_some();
+                let known = request.target == targets || form.is_some();
                 if let Some((kind, content)) = form {
                     conn.change_property8(PropMode::REPLACE, request.requestor, place, *kind, content)?;
                 } else if known {
-                    let kinds: Vec<Atom> =
-                        [atoms.TARGETS].into_iter().chain(forms.iter().map(|(kind, _)| *kind)).collect();
+                    let kinds: Vec<Atom> = [targets].into_iter().chain(forms.iter().map(|(kind, _)| *kind)).collect();
                     conn.change_property32(PropMode::REPLACE, request.requestor, place, AtomEnum::ATOM, &kinds)?;
                 }
                 let answer = SelectionNotifyEvent {
@@ -142,20 +158,19 @@ mod tests {
 
     #[test]
     fn every_file_manager_finds_its_form() {
-        let atoms =
-            Atoms { CLIPBOARD: 1, TARGETS: 2, URI_LIST: 3, GNOME: 4, MATE: 5, UTF8_STRING: 6, UTF8_TEXT: 7, TEXT: 8 };
         let files = ["/a b.png".into(), "/c.mp4".into()];
-        let form = |forms: &[(Atom, Vec<u8>)], kind| {
+        let form = |forms: &[Form], kind| {
             let found = forms.iter().find(|(own, _)| *own == kind).unwrap();
             String::from_utf8(found.1.clone()).unwrap()
         };
-        let usual = forms(&atoms, &files, false);
-        assert_eq!(form(&usual, 3), "file:///a%20b.png\r\nfile:///c.mp4\r\n");
-        assert_eq!(form(&usual, 4), "copy\nfile:///a%20b.png\nfile:///c.mp4");
-        assert_eq!(form(&usual, 6), "/a b.png\n/c.mp4");
-        let old = forms(&atoms, &files, true);
-        assert_eq!(form(&old, 7), "x-special/nautilus-clipboard\ncopy\nfile:///a%20b.png\nfile:///c.mp4\n");
-        assert_eq!(form(&old, 3), form(&usual, 3));
+        let usual = forms(&files, false);
+        assert_eq!(form(&usual, URI_LIST), "file:///a%20b.png\r\nfile:///c.mp4\r\n");
+        assert_eq!(form(&usual, GNOME), "copy\nfile:///a%20b.png\nfile:///c.mp4");
+        assert_eq!(form(&usual, "UTF8_STRING"), "/a b.png\n/c.mp4");
+        let old = forms(&files, true);
+        let expected = "x-special/nautilus-clipboard\ncopy\nfile:///a%20b.png\nfile:///c.mp4\n";
+        assert_eq!(form(&old, "text/plain;charset=utf-8"), expected);
+        assert_eq!(form(&old, URI_LIST), form(&usual, URI_LIST));
     }
 
     #[test]

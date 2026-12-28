@@ -60,10 +60,11 @@ until_true() { # retries for up to 8 seconds
     done
     return 1
 }
-configure() { # configure FORMAT
+configure() { # configure FORMAT [MORE_SETTINGS]
     mkdir -p "$HOME/.config/pickpic" "$HOME/Pictures"
     printf '[output]\nsubfolder = ""\nfile_name = "shot-%%i"\n[record]\nformat = "%s"\nfps = 10\n' "$1" \
         > "$HOME/.config/pickpic/settings.toml"
+    printf '%s\n' "${2:-}" >> "$HOME/.config/pickpic/settings.toml"
 }
 launch() { # launch [OPTION_OF_ENV...]
     env "$@" "$bin" --hidden >> "$log" 2>&1 & app=$! && pids+=($!)
@@ -166,7 +167,7 @@ region() { # region LEFT TOP RIGHT BOTTOM, selects it once it can be selected
 }
 
 if [ "$part" = region ]; then
-    configure gif
+    configure gif $'[after_capture]\ncopy_file = true'
     share "Monitor: HEADLESS-1"
     launch
     echo "Record a region"
@@ -205,6 +206,8 @@ if [ "$part" = region ]; then
     check "it lasts without the pause" test "$(length "$clip")" -ge 1500 -a "$(length "$clip")" -le $((ended - began - 1000))
     convert "$clip[0]" "$work/first.png"
     check "the controls are not in it" near "$work/first.png" 200 100 2040c0
+    file_copied() { [ "$(wl-paste -t text/uri-list | tr -d '\r')" = "file://$clip" ]; }
+    check "other programs can paste the file" until_true file_copied
 
     echo "Decline"
     share ""
@@ -362,7 +365,7 @@ elif [ "$part" = gnome ]; then
         mouse "move $x $((y + 23))" "wait 0.2" click
     }
     evaluate() { gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell -m org.gnome.Shell.Eval "$1" > /dev/null; }
-    configure mp4
+    configure mp4 $'[[workflows]]\nname = "File"\naction = "region"\n[workflows.after_capture]\ncopy_file = true'
     launch
     echo "Decline"
     send record
@@ -383,6 +386,27 @@ elif [ "$part" = gnome ]; then
     check "the picture is saved" until_true sh -c 'ls "$0"/*.png' "$pictures"
     check "it has the size of the region" until_true size_is "$(newest)" 400x200
     check "the clipboard has it" until_true sh -c 'xclip -selection clipboard -o -t TARGETS | grep -qx image/png'
+
+    if command -v nautilus > /dev/null; then
+        echo "Copy a file"
+        mkdir "$HOME/folder"
+        send workflow File
+        until_true shown "$overlay" && sleep 0.5
+        drag 500 300 699 399
+        check "the file is copied" until_true sh -c 'xclip -selection clipboard -o -t TARGETS | grep -qx text/uri-list'
+        nautilus --new-window "$HOME/folder" > "$HOME/nautilus.log" 2>&1 & pids+=($!)
+        check "the file manager opens" opens org.gnome.Nautilus
+        sleep 2.5
+        read -r x y w h <<< "$(area org.gnome.Nautilus)"
+        mouse "move $((x + w * 2 / 3)) $((y + h * 2 / 3))" "wait 0.2" click "wait 0.5"
+        chord v
+        pasted_file() { cmp "$(newest)" "$HOME/folder/$(basename "$(newest)")"; }
+        check "it can be pasted into a folder" until_true pasted_file
+        sleep 0.5
+        look pasted-file
+        chord w
+        check "the file manager closes" until_true hidden org.gnome.Nautilus
+    fi
 
     echo "Record a region"
     send record

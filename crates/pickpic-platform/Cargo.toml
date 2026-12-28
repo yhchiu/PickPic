@@ -41,5 +41,7 @@ windows-sys = { version = "0.61", features = [
 [target.'cfg(target_os = "linux")'.dependencies]
 image.workspace = true
 libc = "0.2"
+# The clipboard of Wayland, which arboard uses as well.
+wl-clipboard-rs = { version = "0.9", default-features = false }
 x11rb = { version = "0.13", features = ["randr", "xfixes", "xtest"] }
 zbus = "5"
