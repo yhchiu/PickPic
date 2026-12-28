@@ -6,6 +6,8 @@
 # under Wine, whose paint flag for winit's helper window never clears.
 # Usage: smoke-windows.sh EXE [SCREENSHOT_DIR]
 set -u
+# Creating a Wine installation takes a minute more.
+[ -n "${LIMITED:-}" ] || LIMITED=1 exec "$(dirname "$0")/limit.sh" 420 "$0" "$@"
 exe=$(realpath "$1")
 shots=${2:+$(realpath -m "$2")}
 work=$(mktemp -d)
@@ -59,8 +61,7 @@ pids+=($!)
 until_true test -s "$work/display" || until_true test -s "$work/display" || { echo "Xvfb did not start" >&2; exit 1; }
 export DISPLAY=:$(cat "$work/display")
 
-openbox 2>/dev/null &
-pids+=($!)
+start_openbox
 
 # Wine passes these on as the sound devices: speakers that nobody hears, and a
 # microphone in a room with a tone of 1000 Hz.

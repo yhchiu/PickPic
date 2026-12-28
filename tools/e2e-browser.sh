@@ -50,7 +50,7 @@ until_true() { # SECONDS COMMAND...
 }
 selecting() { xwininfo -root -tree | grep -q '"PickPic selection"'; }
 
-openbox 2> /dev/null & pids+=($!)
+start_openbox
 page="file://$here/testdata/long-page.html#lines=$lines"
 [ "$how" = window ] || page="$page&busy"
 if [ "$browser" = chromium ]; then

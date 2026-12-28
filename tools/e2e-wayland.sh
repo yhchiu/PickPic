@@ -17,7 +17,7 @@ if [ -z "${PICKPIC_E2E_PART:-}" ]; then
     status=0 jobs=()
     for part in $parts; do
         monitors=2 && [ "$part" = region ] || monitors=1
-        PICKPIC_E2E_PART=$part MONITORS=$monitors "$here/with-$desktop.sh" "$here/e2e-wayland.sh" "$@" > "$logs/$part" 2>&1 &
+        PICKPIC_E2E_PART=$part MONITORS=$monitors "$here/limit.sh" "${PART_SECONDS:-300}" "$here/with-$desktop.sh" "$here/e2e-wayland.sh" "$@" > "$logs/$part" 2>&1 &
         jobs+=($!)
     done
     for job in "${jobs[@]}"; do wait "$job" || status=1; done

@@ -15,11 +15,12 @@
 # of one picture, "saving" what files are written, "print" what comes out of a printer.
 set -u
 if [ -z "${PICKPIC_E2E_PART:-}" ]; then
+    here=$(dirname "$0")
     logs=$(mktemp -d)
     trap 'rm -rf "$logs"' EXIT
     run() {
         local begun=$SECONDS
-        PICKPIC_E2E_PART=$1 "$(dirname "$0")/with-xvfb.sh" dbus-run-session -- "$0" "$2" "${3:-}" > "$logs/$1" 2>&1 ||
+        PICKPIC_E2E_PART=$1 "$here/limit.sh" "${PART_SECONDS:-240}" "$here/with-xvfb.sh" dbus-run-session -- "$0" "$2" "${3:-}" > "$logs/$1" 2>&1 ||
             touch "$logs/failed"
         echo "($((SECONDS - begun)) s)" >> "$logs/$1"
     }
@@ -118,8 +119,7 @@ cat > "$work/openbox.xml" <<'XML'
   <keyboard><keybind key="A-F4"><action name="Close"/></keybind></keyboard>
 </openbox_config>
 XML
-openbox --config-file "$work/openbox.xml" 2>/dev/null & pids+=($!)
-sleep 0.5
+start_openbox --config-file "$work/openbox.xml"
 # Known pixels: left half green, right half blue.
 convert -size 640x800 xc:'#20A040' xc:'#2040C0' +append "$work/root.png"
 display -window root "$work/root.png"
@@ -542,7 +542,8 @@ if [ "$PICKPIC_E2E_PART" = inside ]; then
         -stroke none -fill '#2563EB' -draw 'roundrectangle 60,50 179,89 6,6' \
         \( -size 120x90 xc:gray +noise Random \) -geometry +200+110 -composite "$work/window.png"
     display -title "A program" -geometry +10+150 "$work/window.png" & pids+=($!)
-    until_true xdotool search --onlyvisible --name '^A program$'
+    check "there is a window to look into" until_true xdotool search --onlyvisible --name '^A program$'
+    [ "$failures" = 0 ] || finish
     sleep 0.5
     window=$(xdotool search --onlyvisible --name '^A program$' | head -1)
     # xdotool adds the frame twice.

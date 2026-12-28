@@ -7,7 +7,8 @@ if [ "${1:-}" != --inside ]; then
     mkdir -p target/linux "${CARGO_HOME:-$HOME/.cargo}/registry"
     exec docker run --rm --init -v "$PWD:/work" -v "${CARGO_HOME:-$HOME/.cargo}/registry:/opt/cargo/registry" \
         -e CARGO_TARGET_DIR=target/linux \
-        --add-host s3.test:127.0.0.1 --add-host shots.s3.test:127.0.0.1 pickpic-linux dbus-run-session -- tools/test-servers.sh --inside "$@"
+        --add-host s3.test:127.0.0.1 --add-host shots.s3.test:127.0.0.1 pickpic-linux \
+        tools/limit.sh 900 dbus-run-session -- tools/test-servers.sh --inside "$@"
 fi
 shift
 export HOME=$(mktemp -d) XDG_RUNTIME_DIR=$(mktemp -d)
