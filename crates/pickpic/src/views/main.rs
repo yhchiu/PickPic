@@ -2,7 +2,7 @@
 
 use super::servers::Servers;
 use super::tools::Tools;
-use super::{card, effects, field, fit, heading, options, programs, shrink, transfers, workflows, FULL};
+use super::{card, effects, field, fit, heading, heading_with, options, programs, shrink, transfers, workflows, FULL};
 use crate::app::uploads::is_web;
 use crate::app::{Command, Shared};
 use crate::gui::{Cx, View, ACCENT, DANGER, ON_ACCENT};
@@ -430,8 +430,14 @@ impl Main {
     }
 
     fn upload(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
-        heading(ui, t("Upload", "上傳"));
         let shared = &mut *cx.shared;
+        heading_with(ui, t("Upload", "上傳"), |ui| {
+            let hint = t("Shows what is on the clipboard first", "會先顯示剪貼簿的內容");
+            let button = ui.button(t("Upload text or the clipboard…", "上傳文字或剪貼簿…"));
+            if button.on_hover_text(hint).clicked() {
+                shared.send(Command::RunAsIs(Trigger::Action(Action::UploadClipboard)));
+            }
+        });
         card(ui, t("Destination", "目的地"), |ui| {
             let chosen = &mut shared.settings.upload.destination;
             ui.radio_value(chosen, String::new(), t("None", "不上傳"));
@@ -469,11 +475,6 @@ impl Main {
         });
         self.servers.form(ui, shared);
         ui.horizontal(|ui| {
-            let hint = t("Shows what is on the clipboard first", "會先顯示剪貼簿的內容");
-            if ui.button(t("Upload text or the clipboard…", "上傳文字或剪貼簿…")).on_hover_text(hint).clicked()
-            {
-                shared.send(Command::RunAsIs(Trigger::Action(Action::UploadClipboard)));
-            }
             self.servers.add_button(ui, shared);
             if ui.button(t("Import ShareX uploader (.sxcu)…", "匯入 ShareX 上傳設定 (.sxcu)…")).clicked() {
                 let proxy = shared.proxy.clone();

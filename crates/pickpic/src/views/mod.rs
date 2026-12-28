@@ -62,6 +62,15 @@ pub(crate) fn heading(ui: &mut egui::Ui, text: &str) {
     ui.add_space(6.0);
 }
 
+/// The same with something at the right end.
+pub(crate) fn heading_with(ui: &mut egui::Ui, text: &str, end: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(text).size(21.0).strong());
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), end);
+    });
+    ui.add_space(6.0);
+}
+
 pub(crate) fn card(ui: &mut egui::Ui, title: &str, contents: impl FnOnce(&mut egui::Ui)) {
     let frame = egui::Frame::NONE
         .fill(ui.visuals().faint_bg_color)

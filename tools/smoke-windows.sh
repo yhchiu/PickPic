@@ -195,6 +195,9 @@ echo "no picture" > "$work/files/three.txt"
 check "effects for several files" timeout 60 wine pickpic.exe apply Rahmen 'Z:'"$(echo "$work/files/*.PNG" | tr / '\\')"
 check "the first is in a folder of its own" size_is "$work/files/Rahmen/one.png" 320x220
 check "so is the second" size_is "$work/files/Rahmen/two.png" 220x320
+files="Z:$(echo "$work/files" | tr / '\\')"
+timeout 60 wine pickpic.exe combine "$files\\*.png" --across --gap 10 -o "$files\\all.bmp"
+check "files can be combined" size_is "$work/files/all.bmp" 510x300
 
 font=$(fc-list | grep -i zenhei | head -1 | cut -d: -f1)
 printf '選取區域時可以直接標註\n完成後照平常的設定存檔。\nError 404: Page not found' > "$work/expected"
