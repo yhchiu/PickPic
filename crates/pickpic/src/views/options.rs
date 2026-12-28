@@ -36,6 +36,7 @@ pub fn after_capture(
     if !recording {
         ui.checkbox(&mut a.open_editor, t("Open the editor first", "先開啟編輯器"));
         ui.checkbox(&mut a.pin, t("Pin to the screen", "釘選在螢幕上"));
+        ui.checkbox(&mut a.print, t("Print", "列印"));
         ui.checkbox(&mut a.read_text, t("Read the text in it (OCR)", "辨識圖中的文字"));
     }
     for program in programs {

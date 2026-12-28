@@ -183,6 +183,10 @@ impl Editor {
         self.finish(cx, AfterCapture::save_only());
     }
 
+    fn print(&mut self, cx: &mut Cx) {
+        cx.shared.send(Command::Print(Arc::new(self.notes.export()), self.meta(), self.effects.clone()));
+    }
+
     fn copy(&mut self, cx: &mut Cx) {
         self.finish(cx, AfterCapture::copy_only());
     }
@@ -203,6 +207,9 @@ impl Editor {
         }
         if pressed(Modifiers::COMMAND, Key::S) {
             self.save(cx);
+        }
+        if pressed(Modifiers::COMMAND, Key::P) {
+            self.print(cx);
         }
         if pressed(Modifiers::COMMAND, Key::Num0) {
             (self.zoom, self.pan) = (None, egui::Vec2::ZERO);
@@ -243,6 +250,11 @@ impl Editor {
             }
             if ui.button(t("Pin", "釘選")).clicked() {
                 self.finish(cx, AfterCapture { pin: true, ..AfterCapture::NOTHING });
+            }
+            let (rect, response, color) = icon_button(ui, false, true);
+            draw_printer(ui.painter(), rect, color);
+            if response.on_hover_text(t("Print (Ctrl+P)", "列印 (Ctrl+P)")).clicked() {
+                self.print(cx);
             }
             let done = egui::Button::new(egui::RichText::new(t("Done", "完成")).color(ON_ACCENT).strong());
             let hint = t("Run the usual after-capture tasks and close", "執行平常的擷取後動作並關閉");
@@ -528,6 +540,14 @@ fn draw_eye(painter: &egui::Painter, r: egui::Rect, color: Color32) {
     lid(0.36);
     lid(-0.36);
     painter.circle_filled(r.center(), r.width() * 0.17, color);
+}
+
+fn draw_printer(painter: &egui::Painter, r: egui::Rect, color: Color32) {
+    let at = |x: f32, y: f32| r.min + vec2(x, y) * r.size();
+    let stroke = Stroke::new(1.6, color);
+    painter.line(vec![at(0.24, 0.3), at(0.24, 0.02), at(0.76, 0.02), at(0.76, 0.3)], stroke);
+    painter.line(vec![at(0.2, 0.76), at(0.0, 0.76), at(0.0, 0.3), at(1.0, 0.3), at(1.0, 0.76), at(0.8, 0.76)], stroke);
+    painter.rect_stroke(egui::Rect::from_min_max(at(0.24, 0.6), at(0.76, 1.0)), 0.0, stroke, StrokeKind::Middle);
 }
 
 fn draw_sliders(painter: &egui::Painter, r: egui::Rect, color: Color32) {

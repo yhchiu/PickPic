@@ -8,6 +8,7 @@ mod live;
 pub mod main;
 pub mod options;
 pub mod overlay;
+pub mod print;
 pub mod programs;
 pub mod question;
 pub mod send;

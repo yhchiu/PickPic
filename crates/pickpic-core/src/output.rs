@@ -251,7 +251,7 @@ pub fn gather(image: &RgbaImage, parts: &[Rect]) -> Option<RgbaImage> {
 }
 
 /// Drops alpha, compositing over white the way a page would show it.
-fn to_rgb(image: &RgbaImage) -> Vec<u8> {
+pub(crate) fn to_rgb(image: &RgbaImage) -> Vec<u8> {
     let mut out = Vec::with_capacity(image.as_raw().len() / 4 * 3);
     for p in image.pixels() {
         let a = p[3] as u32;

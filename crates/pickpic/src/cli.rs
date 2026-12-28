@@ -16,6 +16,7 @@ Usage:
   pickpic workflow NAME       Run a workflow by its name
   pickpic open FILE           Edit an image
   pickpic upload FILE         Upload a file to the chosen destination
+  pickpic print FILE          Show how an image will be printed, and print it
   pickpic read-text FILE      Print the text in an image
   pickpic apply NAME FILE... [-o FOLDER]
                               Apply the image effects of that name to files. The
@@ -105,7 +106,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Cli> {
         "-h" | "--help" | "help" => Cli::Help,
         "-V" | "--version" => Cli::Version,
         "--hidden" => Cli::Start { hidden: true },
-        "open" | "upload" => {
+        "open" | "upload" | "print" => {
             let file = args.next().with_context(|| format!("{first} needs a file"))?;
             // The running instance has a different working directory.
             let path = std::path::absolute(Path::new(&file))?;
@@ -332,6 +333,7 @@ mod tests {
         assert_eq!(named.unwrap(), Cli::Message("workflow\nMy docs".into()));
         assert!(run("workflow").is_err());
         assert!(run("bogus").is_err() && run("region extra").is_err() && run("open").is_err());
+        assert!(matches!(run("print a.png").unwrap(), Cli::Message(message) if message.starts_with("print\n")));
         let Cli::Message(message) = run("open some/file.png").unwrap() else { panic!() };
         let path = message.strip_prefix("open\n").unwrap();
         assert!(Path::new(path).is_absolute() && path.ends_with("file.png"));

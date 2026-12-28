@@ -16,6 +16,8 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 # Windows has no database of these zones.
 chrono-tz = { version = "0.10", default-features = false }
 crc32fast = "1.5"
+# For the pictures in PDF files; the encoders of pictures need it anyway.
+flate2 = "1"
 fontdb = "0.24"
 gif = "0.14"
 # The encoders of the image crate offer no lossy WebP and few JPEG options.

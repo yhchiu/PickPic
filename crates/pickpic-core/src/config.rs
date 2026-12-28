@@ -7,6 +7,7 @@ use crate::lookup::Site;
 use crate::naming::Context;
 use crate::output::{self, Compression, Format};
 use crate::preset::{Effect, Fit, Preset};
+use crate::print::PrintOptions;
 use crate::program::Program;
 use crate::server::Server;
 use crate::split::Split;
@@ -319,6 +320,8 @@ pub struct AfterCapture {
     pub copy_path: bool,
     pub upload: bool,
     pub pin: bool,
+    /// Shows the page first.
+    pub print: bool,
     pub read_text: bool,
     pub notify: bool,
     /// Name of the image effects to apply first; empty for none.
@@ -337,6 +340,7 @@ impl AfterCapture {
         copy_path: false,
         upload: false,
         pin: false,
+        print: false,
         read_text: false,
         notify: false,
         effects: String::new(),
@@ -368,6 +372,7 @@ impl Default for AfterCapture {
             copy_path: false,
             upload: false,
             pin: false,
+            print: false,
             read_text: false,
             notify: true,
             effects: String::new(),
@@ -513,6 +518,7 @@ pub struct Settings {
     pub auto_capture: AutoCapture,
     pub combine: Combine,
     pub split: Split,
+    pub print: PrintOptions,
     pub hotkeys: BTreeMap<Action, String>,
     pub effects: Vec<Preset>,
     pub programs: Vec<Program>,
@@ -540,6 +546,7 @@ impl Default for Settings {
             auto_capture: AutoCapture::default(),
             combine: Combine::default(),
             split: Split::default(),
+            print: PrintOptions::default(),
             hotkeys: hotkeys.into_iter().map(|(a, k)| (a, k.to_owned())).collect(),
             effects: Vec::new(),
             programs: Vec::new(),

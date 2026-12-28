@@ -20,6 +20,7 @@ pub mod ocr;
 pub mod output;
 pub mod parts;
 pub mod preset;
+pub mod print;
 pub mod program;
 pub mod qr;
 pub mod record;

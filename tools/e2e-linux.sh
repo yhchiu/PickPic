@@ -3,29 +3,39 @@
 # on a virtual X display and checks the files and clipboard it produces.
 # Runs inside the pickpic-linux image:
 #   tools/e2e-linux.sh BINARY [SCREENSHOT_DIR]
-# The parts run side by side, each with its own display and home directory:
-# "main" covers the whole program in English, "zh" the Chinese interface, the
-# light theme and MP4 recording, "edit" the tools of the editor and what can be done
-# while selecting, "flows" external programs and workflows, "sound" recordings with
-# sound, "effects" image effects, "tools" the ruler and the page of tools, "text"
-# reading text, which needs the models: run tools/fetch-models.sh first, "servers"
-# uploads to servers, "uploads" their progress and how they are cancelled, "inside" the
-# parts of windows that a click selects, "clipboard" uploading what was copied, "combine"
-# joining pictures, "split" cutting them, "adjust" changing the effects of one picture, "saving" what files
-# are written.
+# The parts run side by side, as many as there are processors, each with its own
+# display and home directory: "main" covers the whole program in English, "zh" the
+# Chinese interface, the light theme and MP4 recording, "edit" the tools of the editor
+# and what can be done while selecting, "flows" external programs and workflows, "sound"
+# recordings with sound, "effects" image effects, "tools" the ruler and the page of
+# tools, "text" reading text, which needs the models: run tools/fetch-models.sh first,
+# "servers" uploads to servers, "uploads" their progress and how they are cancelled,
+# "inside" the parts of windows that a click selects, "clipboard" uploading what was
+# copied, "combine" joining pictures, "split" cutting them, "adjust" changing the effects
+# of one picture, "saving" what files are written, "print" what comes out of a printer.
 set -u
 if [ -z "${PICKPIC_E2E_PART:-}" ]; then
     logs=$(mktemp -d)
     trap 'rm -rf "$logs"' EXIT
-    run() { PICKPIC_E2E_PART=$1 "$(dirname "$0")/with-xvfb.sh" dbus-run-session -- "$0" "$2" "${3:-}" > "$logs/$1" 2>&1; }
-    parts="main zh edit flows sound effects text tools servers uploads inside clipboard combine split adjust saving" status=0 jobs=()
-    for part in $parts; do run "$part" "$@" & jobs+=($!); done
-    for job in "${jobs[@]}"; do wait "$job" || status=1; done
+    run() {
+        local begun=$SECONDS
+        PICKPIC_E2E_PART=$1 "$(dirname "$0")/with-xvfb.sh" dbus-run-session -- "$0" "$2" "${3:-}" > "$logs/$1" 2>&1 ||
+            touch "$logs/failed"
+        echo "($((SECONDS - begun)) s)" >> "$logs/$1"
+    }
+    # The long ones first. With more of them at once, programs would not be ready in time.
+    parts="tools servers effects edit main uploads inside zh sound text flows print combine split adjust clipboard saving"
+    for part in $parts; do
+        while [ "$(jobs -rp | wc -l)" -ge "$(nproc)" ]; do wait -n; done
+        run "$part" "$@" &
+    done
+    wait
     for part in $parts; do
         echo "--- $part"
         cat "$logs/$part"
     done
-    exit $status
+    [ ! -e "$logs/failed" ]
+    exit
 fi
 . "$(dirname "$0")/xdotool.sh"
 bin=$(realpath "$1")
@@ -127,6 +137,103 @@ finish() {
     exit 0
 }
 
+if [ "$PICKPIC_E2E_PART" = print ]; then
+    . "$(dirname "$0")/printers.sh"
+    start_printers
+    # The printers do not make copies, but it should be known that they were asked to.
+    mkdir "$work/bin"
+    printf '#!/bin/sh\necho "$@" >> %s/asked\nexec /usr/bin/lp "$@"\n' "$work" > "$work/bin/lp"
+    chmod +x "$work/bin/lp"
+    export PATH=$work/bin:$PATH
+    convert -size 800x400 xc:'#C02020' "$work/wide.png"
+    convert -size 600x1500 xc:'#C02020' xc:'#20A040' xc:'#2040C0' -append "$work/long.png"
+    "$bin" --hidden & app=$!
+    pids+=("$app")
+    until_true test -S "$XDG_RUNTIME_DIR/pickpic.sock"
+    sleep 0.5
+    window() { xdotool search --onlyvisible --name '^PickPic .*Print$'; }
+    show() { # show FILE
+        send print "$1"
+        until_true window
+        print=$(window | head -1)
+        xdotool windowmove "$print" 60 40 windowfocus "$print" sleep 1.5
+    }
+    # 800 pixels are 212 mm, more than is free across an upright page.
+    show "$work/wide.png"
+    look wide
+    xdotool key ctrl+p
+    check "a picture is printed" until_true pages_are wide 1
+    check "its window closes" until_true no_window '^PickPic .*Print$'
+    page_of wide 1 "$work/page.png"
+    check "on the default paper" grep -q '^Page size: *595 x 842' <(pdfinfo "$(job wide)")
+    # From 52 to 158 mm on the paper, and from 43 to 254 mm.
+    check "turned, since it gets larger that way" pixel_like "$work/page.png" 105 50 C02020
+    check "in the middle" pixel_like "$work/page.png" 105 247 C02020
+    check "in its size" pixel_like "$work/page.png" 47 148 FFFFFF
+    # Each color is 397 mm long.
+    show "$work/long.png"
+    look long
+    xdotool mousemove 80 363 click 1 sleep 0.6
+    look pages
+    xdotool mousemove 590 87 sleep 0.1 mousemove 598 87 click --repeat 5 --delay 150 1 sleep 0.5
+    look last-page
+    xdotool mousemove 90 630 sleep 0.1 mousemove 97 637 click 1
+    check "a long one takes several pages" until_true pages_are long 5
+    page_of long 1 "$work/page.png"
+    check "as wide as its size asks for" pixel_like "$work/page.png" 30 20 C02020
+    page_of long 5 "$work/page.png"
+    check "up to the end" pixel_like "$work/page.png" 105 15 2040C0
+    check "which leaves the rest empty" pixel_like "$work/page.png" 105 280 FFFFFF
+    check "the options are kept" grep -q '^several_pages = true' "$settings"
+    # Another printer and paper, from the editor.
+    "$bin" open "$work/wide.png"
+    until_true xdotool search --onlyvisible --name Editor
+    editor=$(xdotool search --onlyvisible --name Editor | head -1)
+    xdotool windowmove "$editor" 100 60 windowfocus "$editor" sleep 0.8
+    look editor
+    xdotool key ctrl+p
+    until_true window
+    print=$(window | head -1)
+    xdotool windowmove "$print" 60 40 windowfocus "$print" sleep 1.5 mousemove 200 111 click 1 sleep 0.5
+    look printers
+    xdotool mousemove 150 180 click 1 sleep 0.8 mousemove 129 255 click 1 sleep 0.3 key ctrl+a type 2
+    xdotool sleep 0.2 key Return sleep 0.3 mousemove 80 330 sleep 0.1 mousemove 80 329 click 1 sleep 0.4
+    look copies
+    xdotool key ctrl+p
+    check "the editor can print" until_true pages_are PickPic 1
+    check "two copies" grep -q -- "-d Other -n 2 " "$work/asked"
+    check "on another printer" until_true grep -q '^printer = "Other"' "$settings"
+    page_of PickPic 1 "$work/page.png"
+    check "as large as the page allows" pixel_like "$work/page.png" 14 148 C02020
+    xdotool windowfocus "$editor" key alt+F4 sleep 0.5
+    "$bin" quit
+    wait "$app"
+
+    # As a task after each capture, and without printers.
+    rm $printed/*
+    sed -i '/^\[after_capture\]/,/^\[/s/^print = false/print = true/' "$settings"
+    mkdir "$work/none"
+    printf '#!/bin/sh\n' > "$work/none/lpstat"
+    chmod +x "$work/none/lpstat"
+    PATH=$work/none:$PATH "$bin" --hidden & app=$!
+    pids+=("$app")
+    until_true test -S "$XDG_RUNTIME_DIR/pickpic.sock"
+    sleep 0.5
+    send region
+    until_true overlay_open
+    drag 300 200 499 299
+    check "captures can be printed" until_true window
+    print=$(window | head -1)
+    xdotool windowmove "$print" 60 40 windowfocus "$print" sleep 1
+    look no-printer
+    xdotool key ctrl+p sleep 0.5
+    check "but not without a printer" window
+    xdotool key Escape
+    check "Escape closes the window" until_true no_window '^PickPic .*Print$'
+    "$bin" quit
+    finish
+fi
+
 if [ "$PICKPIC_E2E_PART" = saving ]; then
     # Noise makes large files.
     head -c 360000 /dev/urandom | convert -size 400x300 -depth 8 rgb:- "$work/noise.png"
@@ -181,9 +288,9 @@ TOML
     editor=$(xdotool search --name Editor | head -1)
     xdotool windowmove "$editor" 100 60 windowfocus "$editor" sleep 0.8
     look before
-    xdotool mousemove 951 143 click 1 sleep 0.8
+    xdotool mousemove 973 143 click 1 sleep 0.8
     width() { # of the border
-        xdotool mousemove 1040 280 sleep 0.1 mousemove 1047 286 click 1 sleep 0.3 key ctrl+a type "$1"
+        xdotool mousemove 1062 280 sleep 0.1 mousemove 1069 286 click 1 sleep 0.3 key ctrl+a type "$1"
         xdotool sleep 0.2 key Return sleep 0.6
     }
     in_settings() { [ "$(grep -A9 "^name = \"$1\"" "$settings" | grep -m1 '^width' | tr -dc 0-9)" = "$2" ]; }
@@ -195,14 +302,14 @@ TOML
     # The number tool has the widest controls.
     xdotool key n sleep 0.4
     look number-tool
-    xdotool mousemove 900 570 sleep 0.1 mousemove 908 577 click 1 sleep 0.6 key ctrl+s
+    xdotool mousemove 922 570 sleep 0.1 mousemove 930 577 click 1 sleep 0.6 key ctrl+s
     check "the changes can be undone" until_true size_is "$pictures/shot-2.png" 220x120
     width 30
-    xdotool mousemove 1025 540 sleep 0.1 mousemove 1025 543 click 1 sleep 0.6
+    xdotool mousemove 1047 540 sleep 0.1 mousemove 1047 543 click 1 sleep 0.6
     check "they can become a new set" until_true in_settings "Frame 1" 30
     check "without changing the old one" in_settings Frame 10
     width 40
-    xdotool mousemove 898 540 sleep 0.1 mousemove 898 543 click 1 sleep 0.6
+    xdotool mousemove 920 540 sleep 0.1 mousemove 920 543 click 1 sleep 0.6
     check "or go into the set" until_true in_settings "Frame 1" 40
     look kept
     xdotool key ctrl+s
@@ -504,6 +611,7 @@ if [ "$PICKPIC_E2E_PART" = inside ]; then
     check "several parts can be combined" taken_is 260x150
 
     begin ruler 80 70
+    sleep 0.6
     smaller 1
     look ruler
     xdotool click 1 sleep 0.4 key Return
@@ -965,7 +1073,9 @@ TOML
     look page-applying
     xdotool mousemove 1040 738 click 1
     results() { ls "$work/files/Frame" | grep -c '^large'; }
-    no_more() { # the current one is finished first
+    # The current one is finished first. Then a message comes, and the page has more room.
+    until_true xdotool search --onlyvisible --name '^PickPic notification$'
+    no_more() {
         count=$(results)
         sleep 2.5
         [ "$(results)" = "$count" ] && [ "$count" -lt 30 ]
@@ -2111,7 +2221,7 @@ if [ "$PICKPIC_E2E_PART" = edit ]; then
     next
     check "with the region at its new place" until_true pixel_is "$file" 30 80 E62828
     check "and the right size" size_is "$file" 300x200
-    xdotool key v sleep 0.2 mousemove 525 367 click 1 sleep 0.3
+    xdotool key v sleep 0.2 mousemove 536 367 click 1 sleep 0.3
     look annotate-editor
     xdotool key Delete sleep 0.2 key ctrl+s
     next
@@ -2296,7 +2406,7 @@ if [ "$PICKPIC_E2E_PART" = edit ]; then
     xdotool key ctrl+c
     until_true clipboard_offers image/png
     sleep 0.5
-    xdotool key ctrl+v sleep 0.5 key --repeat 5 Left sleep 0.3
+    xdotool key ctrl+v sleep 1 key --repeat 5 --delay 60 Left sleep 0.8
     saved
     check "a copy can be pasted" test "$(convert "$file" -crop 395x300+0+0 +repage "$work/a.png"
         convert "$before" -crop 395x300+5+0 +repage "$work/b.png"

@@ -21,6 +21,8 @@ tools=$(cd "$(dirname "$0")" && pwd)
 cache=$tools/../target/cache
 export WINEARCH=$arch WINEPREFIX=$cache/wine-$arch
 . "$tools/xdotool.sh"
+. "$tools/printers.sh"
+start_printers
 is_windows_7() { timeout 60 wine cmd /c ver 2>/dev/null | grep -q '6\.1\.7601'; }
 
 finish() {
@@ -472,6 +474,41 @@ sleep 1
 printf 'file://%s\r\n' "$work/logo.png" | xclip -selection clipboard -t text/uri-list
 send_clipboard files
 check "copied files are uploaded" until_true cmp -s "$work/logo.png" /home/tester/slow/logo.png
+
+# On paper. 800 pixels are 212 mm, more than is free across an upright page.
+convert -size 800x400 xc:'#C02020' "$work/wide.png"
+convert -size 600x1500 xc:'#C02020' xc:'#20A040' xc:'#2040C0' -append "$work/long.png"
+show_page() { # show_page NAME
+    until_true no_send_window
+    timeout 20 wine pickpic.exe print "Z:$(echo "$work/$1.png" | tr / '\\')"
+    until_true send_window && sleep 2
+    print=$(send_window | head -1)
+    xdotool windowmove "$print" 60 40 windowactivate --sync "$print" sleep 0.5
+}
+show_page wide
+[ -z "$shots" ] || import -window root "$shots/print-wide.png"
+xdotool key ctrl+p
+check "a picture is printed" until_true pages_are wide 1
+page_of wide 1 "$work/page.png"
+check "turned to fit" pixel_like "$work/page.png" 105 50 C02020
+check "in the middle" pixel_like "$work/page.png" 105 247 C02020
+check "in its size" pixel_like "$work/page.png" 47 148 FFFFFF
+show_page long
+xdotool mousemove 80 341 click 1 sleep 0.6
+# The driver's own settings, which are left as they are.
+xdotool mousemove 130 381 click 1 sleep 2
+[ -z "$shots" ] || import -window root "$shots/print-settings.png"
+driver_asks() { [ "$(xdotool getactivewindow)" != "$print" ]; }
+check "the printer has settings of its own" driver_asks
+xdotool key Escape sleep 0.5 windowactivate --sync "$print" sleep 0.5
+[ -z "$shots" ] || import -window root "$shots/print-long.png"
+xdotool key ctrl+p
+check "a long one takes several pages" until_true pages_are long 5
+page_of long 1 "$work/page.png"
+check "in its size as well" pixel_like "$work/page.png" 30 20 C02020
+page_of long 5 "$work/page.png"
+check "up to the end" pixel_like "$work/page.png" 105 15 2040C0
+check "which leaves the rest empty" pixel_like "$work/page.png" 105 280 FFFFFF
 timeout 20 wine pickpic.exe quit
 until_true none_left
 check "no errors were logged then" no_errors

@@ -3,6 +3,7 @@ mod library;
 mod pipewire;
 mod pod;
 mod portal;
+mod print;
 mod sound;
 mod vault;
 mod wayland;
@@ -19,6 +20,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub use cast::Cast;
+pub use print::{papers, print, printer_settings, printers};
 pub use sound::Sound;
 pub use vault::Vault;
 

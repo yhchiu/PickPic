@@ -1,6 +1,7 @@
 //! Everything that differs between Windows, X11 and Wayland.
 
 use anyhow::Result;
+use pickpic_core::print::Layout;
 use pickpic_core::{Rect, RgbaImage};
 use std::sync::Arc;
 
@@ -14,8 +15,8 @@ mod windows;
 use windows as imp;
 
 pub use imp::{
-    attach_console, autostart, ipc_listen, ipc_send, locale, notify, session, set_autostart, user_dirs, Cast, Screen,
-    Sound, Vault,
+    attach_console, autostart, ipc_listen, ipc_send, locale, notify, papers, print, printer_settings, printers,
+    session, set_autostart, user_dirs, Cast, Screen, Sound, Vault,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +33,30 @@ pub enum SoundSource {
     /// Everything that is played.
     System,
     Microphone,
+}
+
+/// One that a printer takes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Paper {
+    /// For the printer.
+    pub id: String,
+    /// For people.
+    pub name: String,
+    /// In millimetres, as the printer sees it.
+    pub size: (f32, f32),
+}
+
+pub struct PrintJob<'a> {
+    pub printer: &'a str,
+    pub paper: &'a Paper,
+    pub copies: u32,
+    /// Shown while it waits to be printed.
+    pub title: &'a str,
+    pub image: &'a RgbaImage,
+    /// For the size of this paper.
+    pub layout: &'a Layout,
+    /// From [`printer_settings`] for this printer; may be empty.
+    pub own: &'a [u8],
 }
 
 /// A monitor in desktop pixels, the coordinate system of [`Desktop::image`].

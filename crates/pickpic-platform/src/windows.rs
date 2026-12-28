@@ -1,6 +1,7 @@
 //! Windows 7 and later. Every function imported here exists on Windows 7;
 //! `tools/check_win7_imports.py` verifies that for the finished executable.
 
+mod print;
 mod sound;
 mod vault;
 
@@ -30,6 +31,7 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
+pub use print::{papers, print, printer_settings, printers};
 pub use sound::Sound;
 pub use vault::Vault;
 

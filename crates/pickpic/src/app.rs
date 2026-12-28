@@ -18,6 +18,7 @@ use crate::views::combine::CombineWindow;
 use crate::views::editor::Editor;
 use crate::views::main::{Main, Page};
 use crate::views::overlay::{diagonal, hex, Choice, Overlay, Selection};
+use crate::views::print::PrintWindow;
 use crate::views::question::Question;
 use crate::views::small::{Bar, Edge, Pin, Toast};
 use crate::views::split::{Pieces, SplitWindow};
@@ -119,6 +120,13 @@ pub enum Command {
     Split(PathBuf),
     /// From that window, for this file.
     SplitDone(WindowId, PathBuf, Result<Pieces, String>),
+    /// Shows the page, with the image effects of this name, if any.
+    Print(Arc<RgbaImage>, Meta, String),
+    PrintFile(PathBuf),
+    /// From the dialog of the driver, for the window that prints.
+    PrinterSetUp(WindowId, Result<Option<Vec<u8>>, String>),
+    /// The printer that has it now, or nothing if it was cancelled.
+    Printed(WindowId, Result<Option<String>, String>),
     /// All of them to the destination of this name.
     UploadTo(Vec<Payload>, String),
     /// For the window that shows it.
@@ -161,6 +169,7 @@ impl Command {
         match message.split_once('\n') {
             None => Self::from_id(message),
             Some(("open", path)) => Some(Command::Open(path.into())),
+            Some(("print", path)) => Some(Command::PrintFile(path.into())),
             Some(("workflow", name)) => Some(Command::RunAsIs(Trigger::Workflow(name.into()))),
             Some(("upload", path)) => Some(Command::Upload(Payload::File(path.into()), None)),
             Some(_) => None,
@@ -993,6 +1002,9 @@ impl App {
         if tasks.pin {
             self.pin(target, image.clone(), None);
         }
+        if tasks.print {
+            self.show_page(target, image.clone(), "PickPic".into());
+        }
         if tasks.copy_image {
             self.shared.clipboard.set_image(image.clone());
         }
@@ -1169,17 +1181,18 @@ impl App {
     }
 
     fn edit(&mut self, target: &ActiveEventLoop, doc: Document, meta: Meta) {
-        let room = target.primary_monitor().map_or((1200.0, 800.0), |m| {
+        let screen = target.primary_monitor().map_or((1280.0, 800.0), |m| {
             let size = m.size().to_logical::<f64>(m.scale_factor());
-            (size.width * 0.85, size.height * 0.8)
+            (size.width, size.height)
         });
+        // All buttons fit into one row then.
+        let least = (1110.0_f64.min(screen.0 * 0.9), 520.0_f64.min(screen.1 * 0.8));
         let (w, h) = doc.size();
         let (w, h) = (w as f64 + 40.0, h as f64 + 130.0);
         let title = format!("PickPic — {}", t("Editor", "編輯器"));
-        let attributes = self.attributes(&title, Style::Normal).with_inner_size(LogicalSize::new(
-            w.clamp(1110.0_f64.min(room.0), room.0),
-            h.clamp(520.0_f64.min(room.1), room.1),
-        ));
+        let attributes = self
+            .attributes(&title, Style::Normal)
+            .with_inner_size(LogicalSize::new(w.min(screen.0 * 0.85).max(least.0), h.min(screen.1 * 0.8).max(least.1)));
         // Other pictures may have them already.
         let usual = || self.shared.settings.with(meta.workflow.as_deref()).after_capture.effects;
         let effects = if meta.fresh { usual() } else { String::new() };
@@ -1271,6 +1284,68 @@ impl App {
         let title = format!("PickPic — {}", t("Combine pictures", "合併圖片"));
         let attributes = self.attributes(&title, Style::Normal).with_inner_size(LogicalSize::new(860.0, 600.0));
         self.open(target, attributes, Box::new(view));
+    }
+
+    fn print(&mut self, target: &ActiveEventLoop, image: Arc<RgbaImage>, meta: Meta, effects: String) {
+        if effects.is_empty() && meta.effects.is_none() {
+            return self.show_page(target, image, "PickPic".into());
+        }
+        let settings = self.shared.settings.with(meta.workflow.as_deref());
+        let proxy = self.shared.proxy.clone();
+        std::thread::spawn(move || {
+            let _ = proxy.send_event(match tasks::with_effects(&image, &effects, &meta, &settings) {
+                Ok(image) => Command::Print(Arc::new(image), Meta::default(), String::new()),
+                Err(e) => Command::Failed(format!("{e:#}")),
+            });
+        });
+    }
+
+    /// As it will be printed. The title is for the list of what waits for the printer.
+    fn show_page(&mut self, target: &ActiveEventLoop, image: Arc<RgbaImage>, title: String) {
+        let view = PrintWindow::new(image, title, self.shared.settings.print.clone());
+        let title = format!("PickPic — {}", t("Print", "列印"));
+        let attributes = self.attributes(&title, Style::Normal).with_inner_size(LogicalSize::new(760.0, 600.0));
+        self.open(target, attributes, Box::new(view));
+    }
+
+    fn print_file(&mut self, target: &ActiveEventLoop, path: &Path) {
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        match read_image(path) {
+            Ok(image) => self.show_page(target, Arc::new(image), name),
+            Err(e) => self.fail(target, format!("{e:#}")),
+        }
+    }
+
+    fn printed(&mut self, target: &ActiveEventLoop, window: WindowId, result: Result<Option<String>, String>) {
+        let failure = match result {
+            Ok(Some(printer)) => {
+                self.windows.remove(&window);
+                return self.show_toast(target, Toast::new(t("Sent to the printer", "已送到印表機"), printer));
+            }
+            Ok(None) => None,
+            Err(reason) => {
+                log::error!("cannot print: {reason}");
+                Some(reason)
+            }
+        };
+        match self.windows.get_mut(&window) {
+            Some(gui) => {
+                if let Some(view) = gui.view.as_any().downcast_mut::<PrintWindow>() {
+                    view.failed(failure);
+                }
+                gui.window.request_redraw();
+            }
+            // Closed in the meantime.
+            None => failure.into_iter().for_each(|reason| self.fail(target, reason)),
+        }
+    }
+
+    fn printer_set_up(&mut self, window: WindowId, result: Result<Option<Vec<u8>>, String>) {
+        let Some(gui) = self.windows.get_mut(&window) else { return };
+        if let Some(view) = gui.view.as_any().downcast_mut::<PrintWindow>() {
+            view.set_up(result);
+        }
+        gui.window.request_redraw();
     }
 
     fn split(&mut self, target: &ActiveEventLoop, file: PathBuf) {
@@ -1597,6 +1672,10 @@ impl App {
             Command::Upload(payload, entry) => self.upload_again(target, payload, entry),
             Command::Combine(files) => self.combine(target, files),
             Command::Combined(window, result) => self.combined(target, window, result),
+            Command::Print(image, meta, effects) => self.print(target, image, meta, effects),
+            Command::PrintFile(path) => self.print_file(target, &path),
+            Command::PrinterSetUp(window, result) => self.printer_set_up(window, result),
+            Command::Printed(window, result) => self.printed(target, window, result),
             Command::Split(file) => self.split(target, file),
             Command::SplitDone(window, file, result) => self.split_done(window, &file, result),
             Command::UploadTo(payloads, destination) => self.upload_to(target, payloads, &destination),
