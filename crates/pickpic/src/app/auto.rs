@@ -239,8 +239,8 @@ impl App {
             process: window.map(|w| w.process.clone()).unwrap_or_default(),
             workflow: auto.workflow.clone(),
             fresh: true,
-            open: false,
             auto: Some(run),
+            ..Meta::default()
         };
         let tasks: AfterCapture = self.shared.settings.with(auto.workflow.as_deref()).after_capture.unattended();
         self.finish(target, image, meta, tasks);

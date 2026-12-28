@@ -3,17 +3,18 @@
 use super::annotator::{draw_tool, icon_button, Annotator, Tool};
 use super::live::Live;
 use super::main::Page;
-use super::{options, squares, FULL, PICTURE_FILES};
+use super::{effects, options, squares, FULL, PICTURE_FILES};
 use crate::app::Command;
 use crate::gui::{Cx, View, ACCENT, DANGER, ON_ACCENT};
 use crate::tasks::{self, Meta};
 use egui::{pos2, vec2, Color32, CursorIcon, Event, Key, Modifiers, PointerButton, Pos2, Sense, Stroke, StrokeKind};
 use pickpic_core::annotate::{pt, Document, Kind, Pt};
-use pickpic_core::config::AfterCapture;
+use pickpic_core::config::{AfterCapture, Settings};
 use pickpic_core::i18n::t;
-use pickpic_core::preset::{Placement, Preset};
+use pickpic_core::preset::{Effect, Placement, Preset};
 use pickpic_core::stamps::Stamp;
 use pickpic_core::{Rect, RgbaImage};
+use std::path::Path;
 use std::sync::Arc;
 
 const PICTURE: u64 = 1;
@@ -25,6 +26,10 @@ pub struct Editor {
     meta: Meta,
     /// Name of the image effects that what leaves the editor gets; empty for none.
     effects: String,
+    /// Those in use, if they were changed for this picture only.
+    own: Option<Preset>,
+    /// Whether the panel to change them is open.
+    adjusting: bool,
     /// What to keep when cropping, or to remove when cutting out.
     area: Option<Rect>,
     /// Where dragging the area began, in the picture.
@@ -83,6 +88,8 @@ impl Editor {
             notes: Annotator::new(doc, Tool::Draw(Kind::Rect), true),
             meta,
             effects,
+            own: None,
+            adjusting: false,
             area: None,
             area_from: Pt::default(),
             area_tool: Tool::Select,
@@ -100,10 +107,39 @@ impl Editor {
         // Those tools are for the picture as it is.
         let plain = !self.preview || matches!(self.notes.tool(), Tool::Crop | Tool::CutOut);
         let settings = &cx.shared.settings;
-        let preset = if plain { None } else { settings.preset(&self.effects).ok().flatten().cloned() };
+        let preset = if plain { None } else { self.preset(settings).cloned() };
         let settings = preset.as_ref().map(|_| settings.with(self.meta.workflow.as_deref()));
         let context = |(w, h)| tasks::effects_context(&settings.unwrap_or_default(), &self.meta, w, h);
         self.live.refresh(&mut self.notes, preset.as_ref(), context, cx);
+    }
+
+    /// The effects in use, if any.
+    fn preset<'a>(&'a self, settings: &'a Settings) -> Option<&'a Preset> {
+        self.own.as_ref().or_else(|| settings.preset(&self.effects).ok().flatten())
+    }
+
+    /// The effects to change. They have to have some name, for messages.
+    fn draft(&self, settings: &Settings) -> Preset {
+        let new = || Preset { name: t("Image effects", "圖片效果").to_owned(), steps: Vec::new() };
+        self.preset(settings).cloned().unwrap_or_else(new)
+    }
+
+    /// Those that were changed until they are the same again are not changed.
+    fn adjust(&mut self, draft: Preset, settings: &Settings) {
+        let saved = settings.preset(&self.effects).ok().flatten().map_or(&[][..], |preset| &preset.steps);
+        self.own = (draft.steps != saved).then_some(draft);
+    }
+
+    pub fn set_watermark(&mut self, step: usize, file: &Path, settings: &Settings) {
+        let mut draft = self.draft(settings);
+        if let Some(Effect::Picture(mark)) = draft.steps.get_mut(step) {
+            mark.path = file.display().to_string();
+        }
+        self.adjust(draft, settings);
+    }
+
+    fn meta(&self) -> Meta {
+        Meta { effects: self.own.clone().map(Arc::new), ..self.meta.clone() }
     }
 
     fn layout(&self, area: egui::Rect, ppp: f32) -> Layout {
@@ -139,7 +175,7 @@ impl Editor {
     fn finish(&mut self, cx: &mut Cx, tasks: AfterCapture) {
         let image = Arc::new(self.notes.export());
         let tasks = AfterCapture { effects: self.effects.clone(), ..tasks };
-        let meta = Meta { open: !cx.close, ..self.meta.clone() };
+        let meta = Meta { open: !cx.close, ..self.meta() };
         cx.shared.send(Command::Finish(image, meta, tasks));
     }
 
@@ -200,7 +236,7 @@ impl Editor {
             }
             if ui.button(t("Save as…", "另存新檔…")).clicked() {
                 let image = Arc::new(self.notes.export());
-                cx.shared.send(Command::SaveAs(image, self.meta.clone(), self.effects.clone()));
+                cx.shared.send(Command::SaveAs(image, self.meta(), self.effects.clone()));
             }
             if ui.button(t("Upload", "上傳")).clicked() {
                 self.finish(cx, AfterCapture { upload: true, notify: true, ..AfterCapture::NOTHING });
@@ -263,7 +299,7 @@ impl Editor {
     }
 
     fn effects_controls(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
-        if !self.effects.is_empty() {
+        if !self.effects.is_empty() || self.own.is_some() {
             let (rect, response, color) = icon_button(ui, self.preview, true);
             draw_eye(ui.painter(), rect, color);
             if response.on_hover_text(t("Show the effects here", "在這裡顯示效果")).clicked() {
@@ -281,9 +317,75 @@ impl Editor {
                 ui.close();
             }
         };
-        options::effects(ui, &mut self.effects, &cx.shared.settings.effects, edit).on_hover_text(hint);
+        let before = self.effects.clone();
+        let (rect, response, color) = icon_button(ui, self.adjusting, true);
+        draw_sliders(ui.painter(), rect, color);
+        if response.on_hover_text(t("Adjust the effects for this picture", "為這張圖片調整效果")).clicked() {
+            self.adjusting = !self.adjusting;
+        }
+        let presets = &cx.shared.settings.effects;
+        options::effects(ui, &mut self.effects, self.own.is_some(), presets, edit).on_hover_text(hint);
+        if self.effects != before {
+            self.own = None;
+        }
         if ui.available_width() > 70.0 {
             ui.weak(t("Effects", "圖片效果"));
+        }
+    }
+
+    /// The same controls as on the page of effects, but for this picture.
+    fn effects_panel(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
+        let saved = cx.shared.settings.effects.iter().any(|preset| preset.name == self.effects);
+        // Always there: if it appeared with the first digit, the field would lose the rest.
+        egui::Panel::bottom("keep").frame(egui::Frame::NONE).show(ui, |ui| {
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| self.keep_effects(ui, cx, saved));
+        });
+        // Not before the buttons, which may change what it is.
+        let settings = &cx.shared.settings;
+        let mut draft = self.draft(settings);
+        egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+            let title = if saved { self.effects.as_str() } else { t("Image effects", "圖片效果") };
+            ui.label(egui::RichText::new(title).strong());
+            ui.weak(t("Changes are for this picture only.", "這裡的調整只影響這張圖片。"));
+            ui.add_space(6.0);
+            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                let (proxy, window) = (&cx.shared.proxy, cx.window.id());
+                let answer = |step| move |file| Command::Watermark(window, step, file);
+                effects::steps(ui, &mut draft, |step| effects::browse(proxy.clone(), answer(step)));
+            });
+        });
+        self.adjust(draft, settings);
+    }
+
+    /// What to do with changed effects besides applying them.
+    fn keep_effects(&mut self, ui: &mut egui::Ui, cx: &mut Cx, saved: bool) {
+        let changed = self.own.is_some();
+        let mut button = |able: bool, label: &str| ui.add_enabled(changed && able, egui::Button::new(label));
+        let hint = t("Also for later captures", "以後的擷取也會用調整後的效果");
+        let save = button(saved, t("Save to the set", "存回這一組")).on_hover_text(hint);
+        let add = button(true, t("Save as a new set", "存成新的一組"));
+        let undo = button(true, t("Undo the changes", "取消調整"));
+        let Some(own) = &mut self.own else { return };
+        if save.clicked() {
+            let own = own.clone();
+            cx.shared.send(Command::Change(Box::new(move |settings| {
+                let place = settings.effects.iter_mut().find(|preset| preset.name == own.name);
+                place.into_iter().for_each(|preset| preset.steps.clone_from(&own.steps));
+            })));
+            cx.shared.send(Command::EffectsChanged);
+        }
+        if add.clicked() {
+            let base = if saved { own.name.as_str() } else { t("Effects", "效果") };
+            let taken = |s: &Settings, name: &str| s.effects.iter().any(|preset| preset.name == name);
+            own.name = cx.shared.settings.free_name(base, taken);
+            self.effects.clone_from(&own.name);
+            let own = own.clone();
+            cx.shared.send(Command::Change(Box::new(move |settings| settings.effects.push(own))));
+            cx.shared.send(Command::EffectsChanged);
+        }
+        if undo.clicked() {
+            self.own = None;
         }
     }
 
@@ -382,7 +484,8 @@ impl Editor {
 
     /// Says why effects cannot be shown.
     fn explain(&self, painter: &egui::Painter, area: egui::Rect, presets: &[Preset]) {
-        let missing = !self.effects.is_empty() && !presets.iter().any(|preset| preset.name == self.effects);
+        let known = self.own.is_some() || presets.iter().any(|preset| preset.name == self.effects);
+        let missing = !self.effects.is_empty() && !known;
         let gone = || format!("{}: {}", t("These image effects do not exist", "找不到這組圖片效果"), self.effects);
         let Some(reason) = missing.then(gone).or(self.live.failure().map(ToOwned::to_owned)) else { return };
         let width = area.width() - 48.0;
@@ -427,6 +530,14 @@ fn draw_eye(painter: &egui::Painter, r: egui::Rect, color: Color32) {
     painter.circle_filled(r.center(), r.width() * 0.17, color);
 }
 
+fn draw_sliders(painter: &egui::Painter, r: egui::Rect, color: Color32) {
+    for (y, knob) in [(0.15, 0.7), (0.5, 0.3), (0.85, 0.6)] {
+        let at = |x: f32| r.min + vec2(x, y) * r.size();
+        painter.line_segment([at(0.0), at(1.0)], Stroke::new(1.6, color));
+        painter.circle_filled(at(knob), r.width() * 0.16, color);
+    }
+}
+
 /// Asks for a picture to insert, without waiting for the answer.
 fn choose_picture(cx: &Cx) {
     let (proxy, window) = (cx.shared.proxy.clone(), cx.window.id());
@@ -452,6 +563,57 @@ impl View for Editor {
             self.style_bar(ui, cx);
             ui.add_space(4.0);
         });
+        if self.adjusting {
+            let frame = egui::Frame::NONE.fill(ui.visuals().panel_fill).inner_margin(egui::Margin::same(12));
+            let panel = egui::Panel::right("effects").exact_size(360.0).resizable(false).frame(frame);
+            panel.show(ui, |ui| self.effects_panel(ui, cx));
+        }
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.canvas(ui, cx));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pickpic_core::preset::Scale;
+
+    fn half() -> Effect {
+        Effect::Scale(Scale { percent: 50 })
+    }
+
+    #[test]
+    fn changed_effects_belong_to_one_picture() {
+        let set = Preset { name: "Web".into(), steps: vec![half()] };
+        let settings = Settings { effects: vec![set.clone()], ..Settings::default() };
+        let document = || Document::new(RgbaImage::new(8, 8));
+        let mut editor = Editor::new(document(), Meta::default(), "Web".into());
+        assert_eq!(editor.preset(&settings), Some(&set));
+        let mut draft = editor.draft(&settings);
+        draft.steps.push(half());
+        editor.adjust(draft.clone(), &settings);
+        assert_eq!(editor.preset(&settings), Some(&draft));
+        assert_eq!(editor.meta().effects.as_deref(), Some(&draft));
+        // Back to what they were, or saved that way.
+        editor.adjust(set.clone(), &settings);
+        assert!(editor.own.is_none() && editor.meta().effects.is_none());
+        editor.adjust(draft.clone(), &settings);
+        let later = Settings { effects: vec![draft.clone()], ..Settings::default() };
+        editor.adjust(editor.draft(&later), &later);
+        assert!(editor.own.is_none());
+
+        // Without a set there may still be effects.
+        let mut editor = Editor::new(document(), Meta::default(), String::new());
+        assert!(editor.preset(&settings).is_none() && editor.draft(&settings).steps.is_empty());
+        editor.adjust(draft, &settings);
+        assert_eq!(editor.preset(&settings).map(|preset| preset.steps.len()), Some(2));
+
+        // The file dialog answers later, when that step may be something else.
+        let mark = Effect::all().into_iter().find(|step| matches!(step, Effect::Picture(_))).unwrap();
+        editor.adjust(Preset { name: "Marks".into(), steps: vec![half(), mark] }, &settings);
+        editor.set_watermark(0, Path::new("a.png"), &settings);
+        editor.set_watermark(1, Path::new("b.png"), &settings);
+        editor.set_watermark(7, Path::new("c.png"), &settings);
+        let steps = &editor.preset(&settings).unwrap().steps;
+        assert!(steps[0] == half() && matches!(&steps[1], Effect::Picture(mark) if mark.path == "b.png"));
     }
 }

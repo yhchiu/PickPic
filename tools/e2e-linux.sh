@@ -10,13 +10,14 @@
 # sound, "effects" image effects, "tools" the ruler and the page of tools, "text"
 # reading text, which needs the models: run tools/fetch-models.sh first, "servers"
 # uploads to servers, "uploads" their progress and how they are cancelled, "inside" the
-# parts of windows that a click selects, "clipboard" uploading what was copied, "combine" joining pictures.
+# parts of windows that a click selects, "clipboard" uploading what was copied, "combine" joining pictures,
+# "adjust" changing the effects of one picture.
 set -u
 if [ -z "${PICKPIC_E2E_PART:-}" ]; then
     logs=$(mktemp -d)
     trap 'rm -rf "$logs"' EXIT
     run() { PICKPIC_E2E_PART=$1 "$(dirname "$0")/with-xvfb.sh" dbus-run-session -- "$0" "$2" "${3:-}" > "$logs/$1" 2>&1; }
-    parts="main zh edit flows sound effects text tools servers uploads inside clipboard combine" status=0 jobs=()
+    parts="main zh edit flows sound effects text tools servers uploads inside clipboard combine adjust" status=0 jobs=()
     for part in $parts; do run "$part" "$@" & jobs+=($!); done
     for job in "${jobs[@]}"; do wait "$job" || status=1; done
     for part in $parts; do
@@ -124,6 +125,57 @@ finish() {
     echo "all checks passed"
     exit 0
 }
+
+if [ "$PICKPIC_E2E_PART" = adjust ]; then
+    cat >> "$settings" <<'TOML'
+[[effects]]
+name = "Frame"
+steps = [{ kind = "border", width = 10, color = [255, 0, 255] }]
+[after_capture]
+open_editor = true
+effects = "Frame"
+TOML
+    "$bin" --hidden & app=$!
+    pids+=("$app")
+    until_true test -S "$XDG_RUNTIME_DIR/pickpic.sock"
+    sleep 0.5
+    send region
+    until_true overlay_open
+    drag 540 200 739 299
+    until_true xdotool search --name Editor
+    editor=$(xdotool search --name Editor | head -1)
+    xdotool windowmove "$editor" 100 60 windowfocus "$editor" sleep 0.8
+    look before
+    xdotool mousemove 951 143 click 1 sleep 0.8
+    width() { # of the border
+        xdotool mousemove 1040 280 sleep 0.1 mousemove 1047 286 click 1 sleep 0.3 key ctrl+a type "$1"
+        xdotool sleep 0.2 key Return sleep 0.6
+    }
+    in_settings() { [ "$(grep -A9 "^name = \"$1\"" "$settings" | grep -m1 '^width' | tr -dc 0-9)" = "$2" ]; }
+    width 20
+    look changed
+    xdotool key ctrl+s
+    check "a picture can have other effects" until_true size_is "$pictures/shot-1.png" 240x140
+    check "the set stays as it is" in_settings Frame 10
+    # The number tool has the widest controls.
+    xdotool key n sleep 0.4
+    look number-tool
+    xdotool mousemove 900 570 sleep 0.1 mousemove 908 577 click 1 sleep 0.6 key ctrl+s
+    check "the changes can be undone" until_true size_is "$pictures/shot-2.png" 220x120
+    width 30
+    xdotool mousemove 1025 540 sleep 0.1 mousemove 1025 543 click 1 sleep 0.6
+    check "they can become a new set" until_true in_settings "Frame 1" 30
+    check "without changing the old one" in_settings Frame 10
+    width 40
+    xdotool mousemove 898 540 sleep 0.1 mousemove 898 543 click 1 sleep 0.6
+    check "or go into the set" until_true in_settings "Frame 1" 40
+    look kept
+    xdotool key ctrl+s
+    check "the picture has them" until_true size_is "$pictures/shot-3.png" 280x180
+    xdotool windowfocus "$editor" key alt+F4
+    "$bin" quit
+    finish
+fi
 
 if [ "$PICKPIC_E2E_PART" = combine ]; then
     mkdir "$work/files"

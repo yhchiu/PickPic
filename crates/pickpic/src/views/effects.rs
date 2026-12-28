@@ -10,6 +10,7 @@ use pickpic_core::naming::Context;
 use pickpic_core::preset::{Effect, Layout, Place, Preset};
 use pickpic_core::{output, RgbaImage};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 /// First of the pictures. Those of the history have times as their numbers.
@@ -50,7 +51,10 @@ pub fn page(ui: &mut egui::Ui, cx: &mut Cx, previews: &mut Previews) {
                 ui.horizontal_top(|ui| {
                     ui.vertical(|ui| {
                         ui.set_width(ui.available_width() - PREVIEW.x - GAP);
-                        steps(ui, &mut cx.shared.settings.effects[index], &cx.shared.proxy);
+                        let (proxy, name) = (&cx.shared.proxy, &names[index]);
+                        let answer = |step, name| move |file| set_watermark(name, step, file);
+                        let browse = |step| browse(proxy.clone(), answer(step, name.clone()));
+                        steps(ui, &mut cx.shared.settings.effects[index], browse);
                     });
                     ui.add_space(GAP - ui.spacing().item_spacing.x);
                     ui.vertical(|ui| previews.show(ui, cx, index));
@@ -100,7 +104,9 @@ fn general_part(ui: &mut egui::Ui, shared: &Shared, index: usize, names: &[Strin
     change
 }
 
-fn steps(ui: &mut egui::Ui, preset: &mut Preset, proxy: &Proxy) {
+/// The effects of a set one after the other. `browse` asks for the picture of a
+/// watermark, for the step with this number.
+pub fn steps(ui: &mut egui::Ui, preset: &mut Preset, browse: impl Fn(usize)) {
     enum Move {
         Up(usize),
         Down(usize),
@@ -126,8 +132,7 @@ fn steps(ui: &mut egui::Ui, preset: &mut Preset, proxy: &Proxy) {
                     }
                 });
             });
-            let browse = || browse(proxy.clone(), preset.name.clone(), index);
-            ui.indent("step", |ui| controls(ui, step, browse));
+            ui.indent("step", |ui| controls(ui, step, || browse(index)));
         });
         ui.add_space(4.0);
     }
@@ -365,19 +370,24 @@ pub fn strip(ui: &mut egui::Ui, shared: &Shared) {
     ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
 }
 
-fn browse(proxy: Proxy, preset: String, index: usize) {
+/// Asks for a picture, without waiting for the answer.
+pub fn browse(proxy: Proxy, answer: impl FnOnce(PathBuf) -> Command + Send + 'static) {
     std::thread::spawn(move || {
         let filter = t("Pictures", "圖片");
         let dialog = rfd::FileDialog::new().add_filter(filter, &PICTURE_FILES);
-        let Some(file) = dialog.pick_file() else { return };
-        let change = move |s: &mut Settings| {
-            let preset = s.effects.iter_mut().find(|p| p.name == preset);
-            if let Some(Effect::Picture(mark)) = preset.and_then(|p| p.steps.get_mut(index)) {
-                mark.path = file.display().to_string();
-            }
-        };
-        let _ = proxy.send_event(Command::Change(Box::new(change)));
+        if let Some(file) = dialog.pick_file() {
+            let _ = proxy.send_event(answer(file));
+        }
     });
+}
+
+fn set_watermark(preset: String, step: usize, file: PathBuf) -> Command {
+    Command::Change(Box::new(move |s: &mut Settings| {
+        let preset = s.effects.iter_mut().find(|p| p.name == preset);
+        if let Some(Effect::Picture(mark)) = preset.and_then(|p| p.steps.get_mut(step)) {
+            mark.path = file.display().to_string();
+        }
+    }))
 }
 
 impl Previews {

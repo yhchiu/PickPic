@@ -6,6 +6,7 @@ use crate::secrets::Secrets;
 use anyhow::{anyhow, Result};
 use pickpic_core::config::{AfterCapture, Paths, Settings, Workflow};
 use pickpic_core::i18n::t;
+use pickpic_core::preset::Preset;
 use pickpic_core::server::Server;
 use pickpic_core::transfer::Progress;
 use pickpic_core::upload::{Source, Uploaded, Uploader};
@@ -22,6 +23,8 @@ pub struct Meta {
     pub workflow: Option<Arc<Workflow>>,
     /// Just taken from the screen, so it cannot have any image effects yet.
     pub fresh: bool,
+    /// Its own image effects, in place of those that the tasks name.
+    pub effects: Option<Arc<Preset>>,
     /// Still open in the editor, so nothing is lost if it is not saved.
     pub open: bool,
     /// Number of the automatic captures it belongs to.
@@ -62,7 +65,10 @@ pub fn apply_effects(image: Arc<RgbaImage>, meta: Meta, tasks: AfterCapture, set
     std::thread::spawn(move || {
         let result = with_effects(&image, &tasks.effects, &meta, &settings);
         let _ = proxy.send_event(match result {
-            Ok(image) => Command::Finish(Arc::new(image), meta, AfterCapture { effects: String::new(), ..tasks }),
+            Ok(image) => {
+                let tasks = AfterCapture { effects: String::new(), ..tasks };
+                Command::Finish(Arc::new(image), Meta { effects: None, ..meta }, tasks)
+            }
             Err(e) => Command::EffectsFailed(image, meta, tasks, format!("{e:#}")),
         });
     });
@@ -74,9 +80,13 @@ pub fn effects_context(settings: &Settings, meta: &Meta, width: u32, height: u32
     naming::Context { counter: ctx.counter + 1, ..ctx }
 }
 
-/// `name` is that of the effects, or empty for none.
+/// `name` is that of the effects, or empty for none, unless the picture has its own.
 pub fn with_effects(image: &RgbaImage, name: &str, meta: &Meta, settings: &Settings) -> Result<RgbaImage> {
-    match settings.preset(name)? {
+    let preset = match &meta.effects {
+        Some(own) => Some(&**own),
+        None => settings.preset(name)?,
+    };
+    match preset {
         Some(preset) => preset.apply(image, &effects_context(settings, meta, image.width(), image.height())),
         None => Ok(image.clone()),
     }

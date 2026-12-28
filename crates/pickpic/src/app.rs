@@ -95,6 +95,8 @@ pub enum Command {
     Open(PathBuf),
     /// Into the picture in this editor.
     Insert(WindowId, PathBuf),
+    /// The picture for the watermark among the effects in this editor, at that step.
+    Watermark(WindowId, usize, PathBuf),
     /// Pictures to keep as stamps, for this editor.
     AddStamps(WindowId, Vec<PathBuf>),
     RemoveStamp(PathBuf),
@@ -706,8 +708,7 @@ impl App {
             process: window.map(|w| w.process.clone()).unwrap_or_default(),
             workflow: self.workflow.clone(),
             fresh: true,
-            open: false,
-            auto: None,
+            ..Meta::default()
         }
     }
 
@@ -978,7 +979,7 @@ impl App {
             let taken = tasks.copy_image || tasks.copy_path || tasks.upload;
             self.read_text(target, image.clone(), !taken);
         }
-        if !tasks.effects.is_empty() {
+        if !tasks.effects.is_empty() || meta.effects.is_some() {
             // Reading text goes without them; the rest continues when they are done.
             let settings = self.shared.settings.with(meta.workflow.as_deref());
             let tasks = AfterCapture { read_text: false, ..tasks };
@@ -1484,6 +1485,13 @@ impl App {
             }
             Command::Redraw(id) => {
                 if let Some(gui) = self.windows.get(&id) {
+                    gui.window.request_redraw();
+                }
+            }
+            Command::Watermark(window, step, file) => {
+                let Some(gui) = self.windows.get_mut(&window) else { return };
+                if let Some(editor) = gui.view.as_any().downcast_mut::<Editor>() {
+                    editor.set_watermark(step, &file, &self.shared.settings);
                     gui.window.request_redraw();
                 }
             }

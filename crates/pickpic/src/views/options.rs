@@ -26,7 +26,7 @@ pub fn after_capture(
         if !presets.is_empty() || !a.effects.is_empty() {
             ui.horizontal(|ui| {
                 ui.label(t("Image effects", "圖片效果"));
-                effects(ui, &mut a.effects, presets, |_| {});
+                effects(ui, &mut a.effects, false, presets, |_| {});
             });
         }
         ui.checkbox(&mut a.save_file, t("Save to a file", "儲存成檔案"));
@@ -60,18 +60,27 @@ pub fn after_capture(
     ui.checkbox(&mut a.notify, t("Show a notification", "顯示通知"));
 }
 
-/// A choice of image effects by their name, with `more` below them.
+/// A choice of image effects by their name, with `more` below them. `adjusted` if they
+/// are not quite those of that name.
 pub fn effects(
     ui: &mut egui::Ui,
     chosen: &mut String,
+    adjusted: bool,
     presets: &[Preset],
     more: impl FnOnce(&mut egui::Ui),
 ) -> egui::Response {
     let none = t("None", "無");
     let missing = !chosen.is_empty() && !presets.iter().any(|preset| preset.name == *chosen);
-    let shown = RichText::new(if chosen.is_empty() { none } else { chosen.as_str() });
+    let shown = match (chosen.is_empty(), adjusted) {
+        (true, false) => none.to_owned(),
+        (true, true) => t("Only here", "只在這裡").to_owned(),
+        (false, false) => chosen.clone(),
+        (false, true) => format!("{chosen} *"),
+    };
+    let missing = missing && !adjusted;
+    let shown = RichText::new(shown);
     let shown = if missing { shown.color(DANGER) } else { shown };
-    let list = egui::ComboBox::from_id_salt("effects").width(140.0).selected_text(shown).show_ui(ui, |ui| {
+    let list = egui::ComboBox::from_id_salt("effects").width(110.0).selected_text(shown).show_ui(ui, |ui| {
         ui.selectable_value(chosen, String::new(), none);
         for preset in presets {
             ui.selectable_value(chosen, preset.name.clone(), &preset.name);
