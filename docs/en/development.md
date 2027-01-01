@@ -49,7 +49,7 @@ Most end-to-end tests drive the real program with mouse and keyboard events on a
 
 ## Releasing
 
-Pushing a version tag matching `Cargo.toml` (for example `v0.15.0`) triggers [.github/workflows/release.yml](../../.github/workflows/release.yml), which builds Linux (x86_64) and Windows (x64 and x86) in Docker, verifies glibc 2.28 / Windows 7 compatibility, tests the `.deb` packages and Windows installers, and publishes all installers, portable archives, and `SHA256SUMS` to a GitHub Release. You can also run the workflow manually via `workflow_dispatch` for a dry-run build.
+Pushing a version tag matching `Cargo.toml` (for example `v1.0.0`) triggers [.github/workflows/release.yml](../../.github/workflows/release.yml), which builds Linux (x86_64) and Windows (x64 and x86) in Docker, verifies glibc 2.28 / Windows 7 compatibility, tests the `.deb` packages and Windows installers, and publishes all installers, portable archives, and `SHA256SUMS` to a GitHub Release. You can also run the workflow manually via `workflow_dispatch` for a dry-run build.
 
 ## Pictures in the documentation
 

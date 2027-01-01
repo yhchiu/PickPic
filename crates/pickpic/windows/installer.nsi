@@ -3,8 +3,8 @@
 ; Licensed under the GNU General Public License version 3 (GPL-3.0-only).
 ;
 ; Expected defines (passed by tools/package.sh):
-;   VERSION     - Display version, e.g. 0.15.0
-;   VI_VERSION  - 4-part numeric version, e.g. 0.15.0.0
+;   VERSION     - Display version, e.g. 1.0.0
+;   VI_VERSION  - 4-part numeric version, e.g. 1.0.0.0
 ;   ARCH        - x64 or x86
 ;   SRC_DIR     - Folder containing pickpic.exe, README*.md, LICENSE.txt, THIRD-PARTY-LICENSES.txt
 ;   MODELS_DIR  - Folder containing PP-OCRv6_* and LICENSE.txt

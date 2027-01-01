@@ -49,7 +49,7 @@ docker build -t pickpic-gnome   --target gnome -f tools/docker/wayland.Dockerfil
 
 ## 發布 Release
 
-推送與 `Cargo.toml` 版本相符的 tag（例如 `v0.15.0`）會自動觸發 [.github/workflows/release.yml](../../.github/workflows/release.yml)，在 Docker 中建置 Linux（x86_64）與 Windows（x64、x86）、驗證 glibc 2.28／Windows 7 相容性並測試 `.deb` 與 Windows 安裝檔，完成後自動將所有安裝檔、免安裝版與 `SHA256SUMS` 發布到 GitHub Release。亦可在 GitHub Actions 手動以 `workflow_dispatch` 執行乾跑測試。
+推送與 `Cargo.toml` 版本相符的 tag（例如 `v1.0.0`）會自動觸發 [.github/workflows/release.yml](../../.github/workflows/release.yml)，在 Docker 中建置 Linux（x86_64）與 Windows（x64、x86）、驗證 glibc 2.28／Windows 7 相容性並測試 `.deb` 與 Windows 安裝檔，完成後自動將所有安裝檔、免安裝版與 `SHA256SUMS` 發布到 GitHub Release。亦可在 GitHub Actions 手動以 `workflow_dispatch` 執行乾跑測試。
 
 ## 產生文件截圖
 
