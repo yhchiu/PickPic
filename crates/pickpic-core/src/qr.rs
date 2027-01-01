@@ -1,4 +1,4 @@
-use crate::i18n::t;
+use crate::i18n::{tr, Key};
 use anyhow::{anyhow, Result};
 use image::{Rgba, RgbaImage};
 
@@ -15,8 +15,8 @@ pub fn decode(image: &RgbaImage) -> Vec<String> {
 
 /// Renders `text` as a QR code, including the mandatory quiet zone.
 pub fn encode(text: &str, module_px: u32) -> Result<RgbaImage> {
-    let code = qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Medium)
-        .map_err(|_| anyhow!(t("This is too long for a QR code", "文字太長，放不進 QR Code")))?;
+    let code =
+        qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Medium).map_err(|_| anyhow!(tr(Key::QrTooLong)))?;
     const QUIET: i32 = 4;
     let size = (code.size() + 2 * QUIET) as u32 * module_px;
     Ok(RgbaImage::from_fn(size, size, |x, y| {

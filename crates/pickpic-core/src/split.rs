@@ -1,6 +1,6 @@
 //! Cuts a picture into several.
 
-use crate::i18n::t;
+use crate::i18n::{fmt, tr, Key};
 use crate::output::{self, Compression};
 use crate::Rect;
 use anyhow::{ensure, Context as _, Result};
@@ -49,8 +49,8 @@ impl Split {
     pub fn pieces(&self, size: (u32, u32)) -> Result<Vec<Rect>> {
         let (columns, rows) = self.grid(size);
         let count = (columns.len() - 1) * (rows.len() - 1);
-        ensure!(count > 1, "{}", t("That is the whole picture", "這樣只有一張，不需要分割"));
-        ensure!(count <= Self::MOST, "{} ({count})", t("Those are too many pictures", "張數太多"));
+        ensure!(count > 1, "{}", tr(Key::SplitWholePicture));
+        ensure!(count <= Self::MOST, "{}", fmt::split_too_many_pictures(count));
         let row = |y: &[u32]| {
             let y = (y[0], y[1] - y[0]);
             columns.windows(2).map(move |x| Rect::new(x[0] as i32, y.0 as i32, x[1] - x[0], y.1)).collect::<Vec<_>>()

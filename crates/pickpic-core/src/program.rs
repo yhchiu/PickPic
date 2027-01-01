@@ -1,6 +1,6 @@
 //! External programs that work on a saved capture.
 
-use crate::i18n::t;
+use crate::i18n::{fmt, tr, Key};
 use crate::{naming, output};
 use anyhow::{anyhow, ensure, Context as _, Result};
 use serde::{Deserialize, Serialize};
@@ -48,7 +48,7 @@ impl Program {
     fn try_run(&self, input: &Path) -> Result<PathBuf> {
         // Windows copies paths with quotes around them.
         let program = self.path.trim().trim_matches('"');
-        ensure!(!program.is_empty(), t("no program is chosen", "尚未選擇程式").to_owned());
+        ensure!(!program.is_empty(), tr(Key::ProgramNotChosen).to_owned());
         let output = self.arguments.contains(OUTPUT).then(|| self.output_path(input));
         let mut command = Command::new(program);
         for part in split(&self.arguments)? {
@@ -56,7 +56,7 @@ impl Program {
         }
         hide_console(&mut command);
         command.stdin(Stdio::null()).stdout(Stdio::null());
-        let cannot_start = || format!("{}: {program}", t("cannot be started", "無法啟動"));
+        let cannot_start = || fmt::program_cannot_start(program);
         if !self.wait {
             let mut child = command.stderr(Stdio::null()).spawn().with_context(cannot_start)?;
             // Otherwise it would stay behind as a zombie on Unix.
@@ -68,11 +68,11 @@ impl Program {
             let text = String::from_utf8_lossy(&result.stderr);
             let reason = text.lines().rev().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default();
             let reason: String = reason.chars().take(200).collect();
-            return Err(anyhow!("{} ({}) {reason}", t("reported a failure", "執行失敗"), result.status));
+            return Err(anyhow!("{}", fmt::program_failed(result.status, reason)));
         }
         let Some(output) = output else { return Ok(input.to_owned()) };
         let written = std::fs::metadata(&output).is_ok_and(|m| m.len() > 0);
-        ensure!(written, t("wrote no output file", "沒有產生輸出檔").to_owned());
+        ensure!(written, tr(Key::ProgramNoOutput).to_owned());
         Ok(output)
     }
 
@@ -123,7 +123,7 @@ fn split(arguments: &str) -> Result<Vec<String>> {
             c => part.get_or_insert_default().push(c),
         }
     }
-    ensure!(!quoted, t("a quote is missing in the arguments", "參數少了一個引號").to_owned());
+    ensure!(!quoted, tr(Key::ProgramMissingQuote).to_owned());
     parts.extend(part);
     Ok(parts)
 }

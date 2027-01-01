@@ -5,7 +5,7 @@ mod s3;
 mod sftp;
 mod tls;
 
-use crate::i18n::t;
+use crate::i18n::{tr, Key};
 use crate::naming::{self, Context};
 use crate::transfer::{Cancelled, Progress};
 use crate::upload::{is_http, Source, Uploaded};
@@ -33,9 +33,9 @@ impl Protocol {
         match self {
             Self::Sftp => "SFTP",
             Self::Ftps => "FTPS",
-            Self::FtpsImplicit => t("FTPS (implicit)", "FTPS（隱含式）"),
-            Self::Ftp => t("FTP (not encrypted)", "FTP（未加密）"),
-            Self::S3 => t("S3 (Amazon and compatible)", "S3（Amazon 與相容服務）"),
+            Self::FtpsImplicit => tr(Key::ServerProtocolFtpsImplicit),
+            Self::Ftp => tr(Key::ServerProtocolFtp),
+            Self::S3 => tr(Key::ServerProtocolS3),
         }
     }
 
@@ -78,9 +78,9 @@ impl Login {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Password => t("Password", "密碼"),
-            Self::Key => t("Key file", "金鑰檔"),
-            Self::Agent => t("ssh-agent or Pageant", "ssh-agent 或 Pageant"),
+            Self::Password => tr(Key::ServerLoginPassword),
+            Self::Key => tr(Key::ServerLoginKey),
+            Self::Agent => tr(Key::ServerLoginAgent),
         }
     }
 }
@@ -151,15 +151,10 @@ pub enum Problem {
 impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.write_str(match self {
-            Self::Password { refused: false } => t("the password is missing", "沒有密碼"),
-            Self::Password { refused: true } => t("the password was refused", "密碼不正確"),
-            Self::Identity { changed: false, .. } => t("the server is not confirmed yet", "尚未確認伺服器的身分"),
-            Self::Identity { changed: true, .. } => {
-                t(
-                    "the server identifies itself differently than before. If you know why, forget its fingerprint in the settings",
-                    "伺服器的指紋與先前確認的不同。若確定沒有問題，請到設定裡清除舊指紋",
-                )
-            }
+            Self::Password { refused: false } => tr(Key::ServerPasswordMissing),
+            Self::Password { refused: true } => tr(Key::ServerPasswordRefused),
+            Self::Identity { changed: false, .. } => tr(Key::ServerIdentityUnconfirmed),
+            Self::Identity { changed: true, .. } => tr(Key::ServerIdentityChanged),
         })
     }
 }
@@ -260,18 +255,18 @@ impl Server {
 
     fn connect(&self, password: Option<&str>, progress: &Progress) -> Result<Box<dyn Remote>> {
         if self.protocol != Protocol::S3 {
-            ensure!(!self.host.trim().is_empty(), t("the host is missing", "沒有填寫主機"));
+            ensure!(!self.host.trim().is_empty(), tr(Key::ServerHostMissing));
         }
         match self.protocol {
             Protocol::Sftp => {
-                ensure!(!self.user.trim().is_empty(), t("the user is missing", "沒有填寫使用者"));
+                ensure!(!self.user.trim().is_empty(), tr(Key::ServerUserMissing));
                 Ok(Box::new(sftp::Sftp::connect(self, password, progress)?))
             }
             Protocol::Ftps | Protocol::FtpsImplicit | Protocol::Ftp => {
                 Ok(Box::new(ftp::Ftp::connect(self, password, progress)?))
             }
             Protocol::S3 => {
-                ensure!(!self.user.trim().is_empty(), t("the ID of the access key is missing", "沒有填寫存取金鑰 ID"));
+                ensure!(!self.user.trim().is_empty(), tr(Key::ServerAccessKeyMissing));
                 Ok(Box::new(s3::S3::new(self, password.ok_or(Problem::Password { refused: false })?)?))
             }
         }
@@ -337,7 +332,7 @@ impl Server {
         let place = Place { absolute: self.folder.trim().starts_with(['/', '\\']), folders, name };
         // They would end a command of FTP and start another one.
         let clean = !place.path().contains(char::is_control);
-        ensure!(clean, t("the folder contains control characters", "資料夾含有控制字元"));
+        ensure!(clean, tr(Key::ServerFolderControlChars));
         Ok(place)
     }
 
@@ -372,7 +367,7 @@ fn fetch(link: &str, expected: &str) -> Result<()> {
     let mut reply = crate::upload::agent().get(link).call()?;
     ensure!(reply.status().is_success(), "HTTP {}", reply.status().as_u16());
     let text = reply.body_mut().with_config().limit(4096).lossy_utf8(true).read_to_string();
-    ensure!(text.is_ok_and(|text| text == expected), t("it leads to something else", "開啟後是別的內容"));
+    ensure!(text.is_ok_and(|text| text == expected), tr(Key::ServerLinkMismatch));
     Ok(())
 }
 

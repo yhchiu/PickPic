@@ -4,7 +4,7 @@
 use crate::annotate::{contrast, pt, Pt};
 use crate::colors::Colors;
 use crate::effects::{premultiply, unpremultiply};
-use crate::i18n::t;
+use crate::i18n::{fmt, tr, Key};
 use crate::naming::{self, Context};
 use crate::trim::{self, Rotate, Round, Torn};
 use crate::{output, scale, text};
@@ -216,16 +216,16 @@ impl Effect {
 
     pub fn label(&self) -> &'static str {
         match self {
-            Effect::Scale(_) => t("Resize", "縮放"),
-            Effect::Fit(_) => t("Limit the size", "限制大小"),
-            Effect::Text(_) => t("Text watermark", "文字浮水印"),
-            Effect::Picture(_) => t("Picture watermark", "圖片浮水印"),
-            Effect::Border(_) => t("Border", "邊框"),
-            Effect::Shadow(_) => t("Shadow", "陰影"),
-            Effect::Round(_) => t("Rounded corners", "圓角"),
-            Effect::Torn(_) => t("Torn edges", "撕紙邊緣"),
-            Effect::Rotate(_) => t("Rotate", "旋轉"),
-            Effect::Colors(_) => t("Adjust the colors", "色彩調整"),
+            Effect::Scale(_) => tr(Key::EffectScale),
+            Effect::Fit(_) => tr(Key::EffectFit),
+            Effect::Text(_) => tr(Key::EffectText),
+            Effect::Picture(_) => tr(Key::EffectPicture),
+            Effect::Border(_) => tr(Key::EffectBorder),
+            Effect::Shadow(_) => tr(Key::EffectShadow),
+            Effect::Round(_) => tr(Key::EffectRound),
+            Effect::Torn(_) => tr(Key::EffectTorn),
+            Effect::Rotate(_) => tr(Key::EffectRotate),
+            Effect::Colors(_) => tr(Key::EffectColors),
         }
     }
 
@@ -359,7 +359,7 @@ impl Border {
 fn ensure_size(before: &RgbaImage, w: u32, h: u32) -> Result<()> {
     let pixels = |w: u32, h: u32| w as u64 * h as u64;
     let most = MOST_PIXELS.max(pixels(before.width(), before.height()) * 11 / 10);
-    ensure!(pixels(w, h) <= most, "{} ({w} × {h})", t("The result would be too large", "結果會太大"));
+    ensure!(pixels(w, h) <= most, "{}", fmt::effect_too_large(w, h));
     Ok(())
 }
 
@@ -428,8 +428,7 @@ impl TextMark {
             return Ok(image);
         }
         let size = self.size.clamp(4, 1000) as f32;
-        let path = text::outline(words.trim(), size, 0.0, 0.0)
-            .context(t("The text cannot be drawn: no font has these letters", "無法畫出文字：找不到有這些字的字型"))?;
+        let path = text::outline(words.trim(), size, 0.0, 0.0).context(tr(Key::EffectNoFont))?;
         let rim = if self.rim { size * 0.14 } else { 0.0 };
         let ink = path.bounds();
         let (w, h) = (ink.width() + rim, ink.height() + rim);
@@ -460,7 +459,7 @@ impl TextMark {
 impl PictureMark {
     fn draw(&self, mut image: RgbaImage) -> Result<RgbaImage> {
         let path = self.path.trim();
-        ensure!(!path.is_empty(), t("No picture is chosen", "尚未選擇圖片").to_owned());
+        ensure!(!path.is_empty(), tr(Key::EffectNoPicture).to_owned());
         let bytes = std::fs::read(Path::new(path)).with_context(|| format!("cannot read {path}"))?;
         let mut mark = output::decode(&bytes).with_context(|| path.to_owned())?;
         premultiply(&mut mark);

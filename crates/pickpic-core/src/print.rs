@@ -1,7 +1,7 @@
 //! Where a picture goes on paper, and a PDF file with the pages. Lengths are in
 //! millimetres, from the top left corner.
 
-use crate::i18n::t;
+use crate::i18n::{fmt, tr, Key};
 use crate::output;
 use crate::Rect;
 use anyhow::{ensure, Result};
@@ -31,9 +31,9 @@ impl Orientation {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Auto => t("Auto", "自動"),
-            Self::Portrait => t("Portrait", "直向"),
-            Self::Landscape => t("Landscape", "橫向"),
+            Self::Auto => tr(Key::PrintOrientationAuto),
+            Self::Portrait => tr(Key::PrintOrientationPortrait),
+            Self::Landscape => tr(Key::PrintOrientationLandscape),
         }
     }
 }
@@ -118,7 +118,7 @@ impl PrintOptions {
         // Rounding must not put a last row on a page of its own.
         let rows = ((room.1 / scale + 0.01) as u32).clamp(1, h);
         let count = h.div_ceil(rows) as usize;
-        ensure!(count <= Self::MOST_PAGES, "{} ({count})", t("Those are too many pages", "頁數太多"));
+        ensure!(count <= Self::MOST_PAGES, "{}", fmt::print_too_many_pages(count));
         let parts = (0..h).step_by(rows as usize).map(|top| {
             let part = Rect::new(0, top as i32, w, rows.min(h - top));
             let (w, h) = (w as f32 * scale, part.h as f32 * scale);

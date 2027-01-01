@@ -2,7 +2,7 @@
 //! their default, so files survive both upgrades and downgrades.
 
 use crate::combine::Combine;
-use crate::i18n::{fmt, t, tr, Key, Locale};
+use crate::i18n::{fmt, tr, Key, Locale};
 use crate::lookup::Site;
 use crate::naming::Context;
 use crate::output::{self, Compression, Format};
@@ -180,21 +180,21 @@ impl Action {
 
     pub fn label(self) -> &'static str {
         match self {
-            Action::Region => t("Region", "區域"),
-            Action::Fullscreen => t("Full screen", "全螢幕"),
-            Action::Monitor => t("Current monitor", "目前螢幕"),
-            Action::Window => t("Active window", "作用中視窗"),
-            Action::LastRegion => t("Last region", "上次區域"),
-            Action::Scrolling => t("Scrolling capture", "捲動擷取"),
-            Action::Record => t("Screen recording", "螢幕錄影"),
-            Action::ColorPicker => t("Color picker", "螢幕取色"),
-            Action::ScanQr => t("Scan QR code", "掃描 QR Code"),
-            Action::ReadText => t("Read text (OCR)", "辨識文字"),
-            Action::PinRegion => t("Pin region to screen", "將區域釘選在螢幕上"),
-            Action::Ruler => t("Ruler", "螢幕尺規"),
-            Action::AutoCapture => t("Start or stop auto capture", "開始或停止自動擷取"),
-            Action::Pause => t("Pause or resume the recording", "暫停或繼續錄影"),
-            Action::UploadClipboard => t("Upload the clipboard", "上傳剪貼簿"),
+            Action::Region => tr(Key::ActionRegion),
+            Action::Fullscreen => tr(Key::ActionFullscreen),
+            Action::Monitor => tr(Key::ActionMonitor),
+            Action::Window => tr(Key::ActionWindow),
+            Action::LastRegion => tr(Key::ActionLastRegion),
+            Action::Scrolling => tr(Key::ActionScrolling),
+            Action::Record => tr(Key::ActionRecord),
+            Action::ColorPicker => tr(Key::ActionColorPicker),
+            Action::ScanQr => tr(Key::ActionScanQr),
+            Action::ReadText => tr(Key::ActionReadText),
+            Action::PinRegion => tr(Key::ActionPinRegion),
+            Action::Ruler => tr(Key::ActionRuler),
+            Action::AutoCapture => tr(Key::ActionAutoCapture),
+            Action::Pause => tr(Key::ActionPause),
+            Action::UploadClipboard => tr(Key::ActionUploadClipboard),
         }
     }
 }

@@ -5,7 +5,7 @@ use crate::app::{Command, Proxy};
 use crate::gui::DANGER;
 use egui::{vec2, RichText};
 use pickpic_core::config::{AfterCapture, Capture, Output, Record, RecordFormat, Settings, VideoCodec};
-use pickpic_core::i18n::t;
+use pickpic_core::i18n::{t, tr};
 use pickpic_core::naming;
 use pickpic_core::output::{Chroma, Compression, Format};
 use pickpic_core::preset::Preset;
@@ -250,11 +250,11 @@ pub fn file_name(ui: &mut egui::Ui, output: &mut Output, zone: Zone, next: u64) 
     ui.collapsing(t("Available placeholders", "可用的變數"), |ui| {
         egui::Grid::new("tokens").num_columns(4).spacing(vec2(18.0, 4.0)).show(ui, |ui| {
             for pair in naming::TOKENS.chunks(2) {
-                for (token, english, chinese) in pair {
+                for (token, description) in pair {
                     if ui.link(RichText::new(*token).monospace()).clicked() {
                         output.file_name.push_str(token);
                     }
-                    ui.label(t(english, chinese));
+                    ui.label(tr(*description));
                 }
                 ui.end_row();
             }

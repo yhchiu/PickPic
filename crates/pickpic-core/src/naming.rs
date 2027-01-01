@@ -33,28 +33,28 @@ impl Context {
     }
 }
 
-/// Tokens shown in the settings window, with a description in both languages.
-pub const TOKENS: &[(&str, &str, &str)] = &[
-    ("%y", "Year (4 digits)", "年（四位數）"),
-    ("%yy", "Year (2 digits)", "年（兩位數）"),
-    ("%mo", "Month", "月"),
-    ("%d", "Day", "日"),
-    ("%h", "Hour (24h)", "時（24 小時制）"),
-    ("%mi", "Minute", "分"),
-    ("%s", "Second", "秒"),
-    ("%ms", "Millisecond", "毫秒"),
-    ("%unix", "Unix timestamp", "Unix 時間戳"),
-    ("%i", "Auto-increment number, %i{4} pads to 4", "自動遞增數字，%i{4} 補零到 4 位"),
-    ("%rn", "Random digit, %rn{6} repeats", "隨機數字，%rn{6} 產生 6 位"),
-    ("%ra", "Random letter or digit, %ra{8} repeats", "隨機英數字，%ra{8} 產生 8 位"),
-    ("%rx", "Random hex digit, %rx{8} repeats", "隨機十六進位，%rx{8} 產生 8 位"),
-    ("%guid", "Random GUID", "隨機 GUID"),
-    ("%width", "Image width", "圖片寬度"),
-    ("%height", "Image height", "圖片高度"),
-    ("%t", "Window title", "視窗標題"),
-    ("%pn", "Process name", "程式名稱"),
-    ("%un", "User name", "使用者名稱"),
-    ("%cn", "Computer name", "電腦名稱"),
+/// Tokens shown in the settings window, with their localized description keys.
+pub const TOKENS: &[(&str, crate::i18n::Key)] = &[
+    ("%y", crate::i18n::Key::NamingYear4),
+    ("%yy", crate::i18n::Key::NamingYear2),
+    ("%mo", crate::i18n::Key::NamingMonth),
+    ("%d", crate::i18n::Key::NamingDay),
+    ("%h", crate::i18n::Key::NamingHour),
+    ("%mi", crate::i18n::Key::NamingMinute),
+    ("%s", crate::i18n::Key::NamingSecond),
+    ("%ms", crate::i18n::Key::NamingMillisecond),
+    ("%unix", crate::i18n::Key::NamingUnix),
+    ("%i", crate::i18n::Key::NamingIncrement),
+    ("%rn", crate::i18n::Key::NamingRandomDigit),
+    ("%ra", crate::i18n::Key::NamingRandomAlnum),
+    ("%rx", crate::i18n::Key::NamingRandomHex),
+    ("%guid", crate::i18n::Key::NamingGuid),
+    ("%width", crate::i18n::Key::NamingWidth),
+    ("%height", crate::i18n::Key::NamingHeight),
+    ("%t", crate::i18n::Key::NamingWindowTitle),
+    ("%pn", crate::i18n::Key::NamingProcess),
+    ("%un", crate::i18n::Key::NamingUser),
+    ("%cn", crate::i18n::Key::NamingHost),
 ];
 
 /// Expands `pattern`. The result may contain `/` only where the pattern itself

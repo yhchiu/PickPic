@@ -1,7 +1,7 @@
 //! Joins several pictures into one.
 
 use crate::effects::{premultiply, unpremultiply};
-use crate::i18n::t;
+use crate::i18n::{fmt, tr, Key};
 use crate::output;
 use crate::preset::{resize, MOST_PIXELS};
 use crate::Rect;
@@ -26,11 +26,11 @@ impl Align {
 
     pub fn label(self, across: bool) -> &'static str {
         match (self, across) {
-            (Align::Start, false) => t("Left", "靠左"),
-            (Align::Start, true) => t("Top", "靠上"),
-            (Align::Middle, _) => t("Middle", "置中"),
-            (Align::End, false) => t("Right", "靠右"),
-            (Align::End, true) => t("Bottom", "靠下"),
+            (Align::Start, false) => tr(Key::CombineAlignLeft),
+            (Align::Start, true) => tr(Key::CombineAlignTop),
+            (Align::Middle, _) => tr(Key::CombineAlignMiddle),
+            (Align::End, false) => tr(Key::CombineAlignRight),
+            (Align::End, true) => tr(Key::CombineAlignBottom),
         }
     }
 }
@@ -92,7 +92,7 @@ impl Combine {
         }
         let (w, h) = turned(whole);
         let small = w.checked_mul(h).is_some_and(|pixels| pixels <= MOST_PIXELS) && w.max(h) <= i32::MAX as u64;
-        ensure!(small, "{} ({w} × {h})", t("The result would be too large", "結果會太大"));
+        ensure!(small, "{}", fmt::combine_too_large(w, h));
         // Everything is inside of it.
         let places = places.into_iter().map(|((x, y), (w, h))| Rect::new(x as i32, y as i32, w as u32, h as u32));
         Ok(Layout { size: (w as u32, h as u32), places: places.collect() })
@@ -101,14 +101,14 @@ impl Combine {
     /// Never holds more than one of the pictures besides the result. `go_on` is asked
     /// before each of them.
     pub fn files<P: AsRef<Path>>(&self, files: &[P], mut go_on: impl FnMut() -> bool) -> Result<RgbaImage> {
-        ensure!(!files.is_empty(), "{}", t("There are no pictures", "沒有圖片"));
+        ensure!(!files.is_empty(), "{}", tr(Key::CombineNoPictures));
         let named = |file: &P| file.as_ref().display().to_string();
         let size = |file: &P| output::size_of(file.as_ref()).with_context(|| named(file));
         let Layout { size: (w, h), places } = self.layout(&files.iter().map(size).collect::<Result<Vec<_>>>()?)?;
         let [r, g, b, a] = self.background.map_or([0; 4], |[r, g, b]| [r, g, b, 255]);
         let mut canvas = RgbaImage::from_pixel(w, h, Rgba([r, g, b, a]));
         for (file, place) in files.iter().zip(places) {
-            ensure!(go_on(), "{}", t("Stopped", "已停止"));
+            ensure!(go_on(), "{}", tr(Key::CombineStopped));
             let bytes = std::fs::read(file).with_context(|| named(file))?;
             let mut image = output::decode(&bytes).with_context(|| named(file))?;
             drop(bytes);
