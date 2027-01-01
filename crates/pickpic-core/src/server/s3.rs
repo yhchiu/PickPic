@@ -1,7 +1,7 @@
 //! Storage with the protocol of Amazon S3, which many other services speak.
 
 use super::{encode, Place, Problem, Remote, Server};
-use crate::i18n::{tr, Key};
+use crate::i18n::{tr, Msg};
 use crate::upload::{agent, run, Source};
 use anyhow::{anyhow, bail, ensure, Result};
 use chrono::{DateTime, Utc};
@@ -63,8 +63,8 @@ impl S3 {
     pub fn new(server: &Server, secret: &str) -> Result<Self> {
         let region = Some(server.region.trim()).filter(|r| !r.is_empty()).unwrap_or("us-east-1").to_owned();
         let bucket = server.bucket.trim().to_owned();
-        ensure!(!bucket.is_empty(), tr(Key::ServerS3BucketMissing));
-        ensure!(!bucket.contains(['/', '?', '#']), tr(Key::ServerS3BucketInvalid));
+        ensure!(!bucket.is_empty(), tr(Msg::ServerS3BucketMissing));
+        ensure!(!bucket.contains(['/', '?', '#']), tr(Msg::ServerS3BucketInvalid));
         let mut base = server.host.trim().trim_end_matches('/').to_owned();
         if base.is_empty() {
             base = format!("s3.{region}.amazonaws.com");
@@ -72,7 +72,7 @@ impl S3 {
         if !base.contains("://") {
             base = format!("https://{base}");
         }
-        ensure!(crate::upload::is_http(&base), tr(Key::ServerS3AddressInvalid));
+        ensure!(crate::upload::is_http(&base), tr(Msg::ServerS3AddressInvalid));
         Ok(Self {
             base,
             bucket,

@@ -1,7 +1,7 @@
 //! Where a picture goes on paper, and a PDF file with the pages. Lengths are in
 //! millimetres, from the top left corner.
 
-use crate::i18n::{fmt, tr, Key};
+use crate::i18n::{fmt, tr, Msg};
 use crate::output;
 use crate::Rect;
 use anyhow::{ensure, Result};
@@ -31,9 +31,9 @@ impl Orientation {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Auto => tr(Key::PrintOrientationAuto),
-            Self::Portrait => tr(Key::PrintOrientationPortrait),
-            Self::Landscape => tr(Key::PrintOrientationLandscape),
+            Self::Auto => tr(Msg::PrintOrientationAuto),
+            Self::Portrait => tr(Msg::PrintOrientationPortrait),
+            Self::Landscape => tr(Msg::PrintOrientationLandscape),
         }
     }
 }

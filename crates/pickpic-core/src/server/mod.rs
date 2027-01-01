@@ -5,7 +5,7 @@ mod s3;
 mod sftp;
 mod tls;
 
-use crate::i18n::{tr, Key};
+use crate::i18n::{tr, Msg};
 use crate::naming::{self, Context};
 use crate::transfer::{Cancelled, Progress};
 use crate::upload::{is_http, Source, Uploaded};
@@ -33,9 +33,9 @@ impl Protocol {
         match self {
             Self::Sftp => "SFTP",
             Self::Ftps => "FTPS",
-            Self::FtpsImplicit => tr(Key::ServerProtocolFtpsImplicit),
-            Self::Ftp => tr(Key::ServerProtocolFtp),
-            Self::S3 => tr(Key::ServerProtocolS3),
+            Self::FtpsImplicit => tr(Msg::ServerProtocolFtpsImplicit),
+            Self::Ftp => tr(Msg::ServerProtocolFtp),
+            Self::S3 => tr(Msg::ServerProtocolS3),
         }
     }
 
@@ -78,9 +78,9 @@ impl Login {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Password => tr(Key::ServerLoginPassword),
-            Self::Key => tr(Key::ServerLoginKey),
-            Self::Agent => tr(Key::ServerLoginAgent),
+            Self::Password => tr(Msg::ServerLoginPassword),
+            Self::Key => tr(Msg::ServerLoginKey),
+            Self::Agent => tr(Msg::ServerLoginAgent),
         }
     }
 }
@@ -151,10 +151,10 @@ pub enum Problem {
 impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.write_str(match self {
-            Self::Password { refused: false } => tr(Key::ServerPasswordMissing),
-            Self::Password { refused: true } => tr(Key::ServerPasswordRefused),
-            Self::Identity { changed: false, .. } => tr(Key::ServerIdentityUnconfirmed),
-            Self::Identity { changed: true, .. } => tr(Key::ServerIdentityChanged),
+            Self::Password { refused: false } => tr(Msg::ServerPasswordMissing),
+            Self::Password { refused: true } => tr(Msg::ServerPasswordRefused),
+            Self::Identity { changed: false, .. } => tr(Msg::ServerIdentityUnconfirmed),
+            Self::Identity { changed: true, .. } => tr(Msg::ServerIdentityChanged),
         })
     }
 }
@@ -255,18 +255,18 @@ impl Server {
 
     fn connect(&self, password: Option<&str>, progress: &Progress) -> Result<Box<dyn Remote>> {
         if self.protocol != Protocol::S3 {
-            ensure!(!self.host.trim().is_empty(), tr(Key::ServerHostMissing));
+            ensure!(!self.host.trim().is_empty(), tr(Msg::ServerHostMissing));
         }
         match self.protocol {
             Protocol::Sftp => {
-                ensure!(!self.user.trim().is_empty(), tr(Key::ServerUserMissing));
+                ensure!(!self.user.trim().is_empty(), tr(Msg::ServerUserMissing));
                 Ok(Box::new(sftp::Sftp::connect(self, password, progress)?))
             }
             Protocol::Ftps | Protocol::FtpsImplicit | Protocol::Ftp => {
                 Ok(Box::new(ftp::Ftp::connect(self, password, progress)?))
             }
             Protocol::S3 => {
-                ensure!(!self.user.trim().is_empty(), tr(Key::ServerAccessKeyMissing));
+                ensure!(!self.user.trim().is_empty(), tr(Msg::ServerAccessKeyMissing));
                 Ok(Box::new(s3::S3::new(self, password.ok_or(Problem::Password { refused: false })?)?))
             }
         }
@@ -332,7 +332,7 @@ impl Server {
         let place = Place { absolute: self.folder.trim().starts_with(['/', '\\']), folders, name };
         // They would end a command of FTP and start another one.
         let clean = !place.path().contains(char::is_control);
-        ensure!(clean, tr(Key::ServerFolderControlChars));
+        ensure!(clean, tr(Msg::ServerFolderControlChars));
         Ok(place)
     }
 
@@ -367,7 +367,7 @@ fn fetch(link: &str, expected: &str) -> Result<()> {
     let mut reply = crate::upload::agent().get(link).call()?;
     ensure!(reply.status().is_success(), "HTTP {}", reply.status().as_u16());
     let text = reply.body_mut().with_config().limit(4096).lossy_utf8(true).read_to_string();
-    ensure!(text.is_ok_and(|text| text == expected), tr(Key::ServerLinkMismatch));
+    ensure!(text.is_ok_and(|text| text == expected), tr(Msg::ServerLinkMismatch));
     Ok(())
 }
 

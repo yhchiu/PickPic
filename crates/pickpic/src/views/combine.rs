@@ -5,7 +5,7 @@ use crate::app::{Command, Proxy};
 use crate::gui::{Cx, View, ACCENT, DANGER, ON_ACCENT};
 use egui::{pos2, vec2, Color32, RichText, Sense};
 use pickpic_core::combine::{Align, Combine, Layout};
-use pickpic_core::i18n::t;
+use pickpic_core::i18n::{tr, Msg};
 use pickpic_core::RgbaImage;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -87,10 +87,10 @@ impl CombineWindow {
     }
 
     fn list(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
-        if ui.button(t("Add pictures…", "加入圖片…")).clicked() {
+        if ui.button(tr(Msg::CombineAddPictures)).clicked() {
             choose(cx.shared.proxy.clone());
         }
-        ui.weak(t("or drop them here", "或把圖片拖進這個視窗"));
+        ui.weak(tr(Msg::CombineOrDrop));
         ui.add_space(6.0);
         enum Move {
             Up(usize),
@@ -121,13 +121,13 @@ impl CombineWindow {
                                 let mut button = |able: bool, label: &str| {
                                     ui.add_enabled(able, egui::Button::new(label).small()).clicked()
                                 };
-                                if button(index > 0, t("Up", "上移")) {
+                                if button(index > 0, tr(Msg::CommonUp)) {
                                     moved = Some(Move::Up(index));
                                 }
-                                if button(index < last, t("Down", "下移")) {
+                                if button(index < last, tr(Msg::CommonDown)) {
                                     moved = Some(Move::Up(index + 1));
                                 }
-                                if button(true, t("Remove", "移除")) {
+                                if button(true, tr(Msg::CommonRemove)) {
                                     moved = Some(Move::Away(index));
                                 }
                             });
@@ -150,8 +150,8 @@ impl CombineWindow {
     fn options(&mut self, ui: &mut egui::Ui) {
         let options = &mut self.options;
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut options.across, false, t("Below each other", "上下排列"));
-            ui.selectable_value(&mut options.across, true, t("Side by side", "左右排列"));
+            ui.selectable_value(&mut options.across, false, tr(Msg::CombineBelow));
+            ui.selectable_value(&mut options.across, true, tr(Msg::CombineSideBySide));
             ui.separator();
             ui.add_enabled_ui(!options.same_size, |ui| {
                 for align in Align::ALL {
@@ -159,34 +159,34 @@ impl CombineWindow {
                 }
             });
             ui.separator();
-            let hint = t("Enlarges the smaller ones", "把較小的放大");
-            let same = if options.across { t("Same height", "相同高度") } else { t("Same width", "相同寬度") };
+            let hint = tr(Msg::CombineSameSizeHint);
+            let same = if options.across { tr(Msg::CombineSameHeight) } else { tr(Msg::CombineSameWidth) };
             ui.checkbox(&mut options.same_size, same).on_hover_text(hint);
         });
         ui.horizontal(|ui| {
-            ui.label(t("Gap", "間距"));
+            ui.label(tr(Msg::CombineGap));
             ui.add(egui::DragValue::new(&mut options.gap).range(0..=Combine::WIDEST_GAP).suffix(" px"));
             ui.separator();
             let mut transparent = options.background.is_none();
-            let hint = t("White in JPEG and BMP files", "JPEG 與 BMP 沒有透明，會變成白色");
-            if ui.checkbox(&mut transparent, t("Transparent", "背景透明")).on_hover_text(hint).changed() {
+            let hint = tr(Msg::CommonWhiteInOpaque);
+            if ui.checkbox(&mut transparent, tr(Msg::CombineTransparent)).on_hover_text(hint).changed() {
                 options.background = (!transparent).then_some([255; 3]);
             }
             if let Some(color) = &mut options.background {
                 ui.color_edit_button_srgb(color);
             }
             ui.separator();
-            let per_line = if options.across { t("Per row", "每列張數") } else { t("Per column", "每欄張數") };
+            let per_line = if options.across { tr(Msg::CombinePerRow) } else { tr(Msg::CombinePerColumn) };
             ui.label(per_line);
             let number = egui::DragValue::new(&mut options.per_line).range(0..=1000).speed(0.05);
-            ui.add(number).on_hover_text(t("0 puts all of them into one", "0 表示全部排在一起"));
+            ui.add(number).on_hover_text(tr(Msg::CombinePerLineHint));
         });
     }
 
     fn buttons(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         ui.horizontal(|ui| {
             if let Some(stop) = &self.stop {
-                if ui.button(t("Cancel", "取消")).clicked() {
+                if ui.button(tr(Msg::CommonCancel)).clicked() {
                     stop.store(true, Ordering::Relaxed);
                 }
                 ui.spinner();
@@ -194,7 +194,7 @@ impl CombineWindow {
             }
             let (layout, loading) = (self.layout(), self.items.iter().any(|item| item.small.get().is_none()));
             let ready = !loading && layout.as_ref().is_ok_and(|layout| !layout.places.is_empty());
-            let label = RichText::new(t("Combine and edit", "合併並編輯")).color(ON_ACCENT).strong();
+            let label = RichText::new(tr(Msg::CombineCombineAndEdit)).color(ON_ACCENT).strong();
             if ui.add_enabled(ready, egui::Button::new(label).fill(ACCENT)).clicked() {
                 self.start(cx.shared.proxy.clone(), cx.window.id());
             }
@@ -264,7 +264,7 @@ impl Drop for CombineWindow {
 /// Adds the chosen files to the window, and opens it for them if necessary.
 pub fn choose(proxy: Proxy) {
     std::thread::spawn(move || {
-        let dialog = rfd::FileDialog::new().add_filter(t("Pictures", "圖片"), &PICTURE_FILES);
+        let dialog = rfd::FileDialog::new().add_filter(tr(Msg::CommonPictures), &PICTURE_FILES);
         if let Some(mut files) = dialog.pick_files() {
             // Windows begins with the one that was clicked last.
             files.sort();
@@ -275,7 +275,7 @@ pub fn choose(proxy: Proxy) {
 
 impl View for CombineWindow {
     fn title(&self) -> Option<String> {
-        Some(format!("PickPic — {}", t("Combine pictures", "合併圖片")))
+        Some(format!("PickPic — {}", tr(Msg::CombineTitle)))
     }
 
     fn as_any(&mut self) -> &mut dyn std::any::Any {

@@ -23,7 +23,7 @@ pub mod workflows;
 
 use crate::gui::DANGER;
 use egui::{pos2, vec2, Color32, Pos2, Rect, RichText, Sense};
-use pickpic_core::i18n::t;
+use pickpic_core::i18n::{tr, Msg};
 use pickpic_core::{output, RgbaImage};
 use std::path::Path;
 use std::sync::Arc;
@@ -133,7 +133,7 @@ pub(crate) fn name_field(ui: &mut egui::Ui, key: &str, name: &str, taken: impl F
     let wanted = text.trim();
     let free = wanted == name || !taken(wanted);
     if !free {
-        ui.colored_label(DANGER, t("This name is taken", "名稱已被使用"));
+        ui.colored_label(DANGER, tr(Msg::CommonNameTaken));
     }
     if response.lost_focus() {
         ui.data_mut(|d| d.remove::<String>(id));
@@ -149,11 +149,8 @@ pub(crate) fn name_field(ui: &mut egui::Ui, key: &str, name: &str, taken: impl F
 pub(crate) fn remove_button(ui: &mut egui::Ui, key: &str) -> bool {
     let id = ui.scope_id().with(key);
     let sure = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or_default();
-    let label = if sure {
-        RichText::new(t("Really remove?", "確定移除？")).color(DANGER)
-    } else {
-        t("Remove", "移除").into()
-    };
+    let label =
+        if sure { RichText::new(tr(Msg::CommonReallyRemove)).color(DANGER) } else { tr(Msg::CommonRemove).into() };
     let response = ui.button(label);
     if response.clicked() {
         ui.data_mut(|d| d.insert_temp(id, !sure));

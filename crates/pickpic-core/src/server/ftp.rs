@@ -1,7 +1,7 @@
 //! The part of FTP that uploads need, with and without TLS.
 
 use super::{encode, tls, Place, Problem, Protocol, Remote, Server};
-use crate::i18n::{tr, Key};
+use crate::i18n::{tr, Msg};
 use crate::transfer::{Cancelled, Progress};
 use crate::upload::Source;
 use anyhow::{anyhow, bail, ensure, Context as _, Result};
@@ -152,7 +152,7 @@ impl Ftp {
         if let Stream::Plain(stream) = self.control.get_ref() {
             let stream = stream.try_clone()?;
             let reply = self.command("AUTH TLS")?;
-            let refused = || tr(Key::ServerFtpNoEncryption);
+            let refused = || tr(Msg::ServerFtpNoEncryption);
             reply.ok().with_context(refused)?;
             // Whatever came along was not protected and may be from somebody else.
             ensure!(self.control.buffer().is_empty(), "unexpected data before the encryption");
@@ -190,7 +190,7 @@ impl Ftp {
     fn line(&mut self) -> Result<String> {
         let mut line = Vec::new();
         (&mut self.control).take(8192).read_until(b'\n', &mut line).context("no answer from the server")?;
-        ensure!(line.ends_with(b"\n"), tr(Key::ServerFtpClosed));
+        ensure!(line.ends_with(b"\n"), tr(Msg::ServerFtpClosed));
         Ok(String::from_utf8_lossy(&line).trim_end().to_owned())
     }
 
@@ -235,7 +235,7 @@ impl Ftp {
             numbers.last_chunk().map(|[high, low]| (high << 8) | low)
         };
         let port = port.context("the server did not say where to send the data")?;
-        open([SocketAddr::new(self.peer, port)].into_iter()).with_context(|| tr(Key::ServerFtpNoDataConn))
+        open([SocketAddr::new(self.peer, port)].into_iter()).with_context(|| tr(Msg::ServerFtpNoDataConn))
     }
 
     fn store(&mut self, name: &str, source: &mut Source) -> Result<()> {

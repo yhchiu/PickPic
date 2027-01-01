@@ -1,7 +1,7 @@
 //! Multi-language UI strings compiled from `locales/*.toml`.
 //!
 //! `build.rs` validates at compile time that every locale defines the exact same keys
-//! and matching `{placeholder}` sets, then generates [`Key`], the static lookup table,
+//! and matching `{placeholder}` sets, then generates [`Msg`], the static lookup table,
 //! and typed formatters in [`fmt`].
 
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -95,22 +95,13 @@ pub fn locale() -> Locale {
 }
 
 /// Returns the static string for `key` in the active language.
-pub fn tr(key: Key) -> &'static str {
+pub fn tr(key: Msg) -> &'static str {
     tr_in(locale(), key)
 }
 
 /// Returns the static string for `key` in a specific `locale`.
-pub fn tr_in(loc: Locale, key: Key) -> &'static str {
+pub fn tr_in(loc: Locale, key: Msg) -> &'static str {
     TABLE[key as usize][loc as usize]
-}
-
-/// Temporary compatibility shim while call sites migrate to [`tr`] and [`fmt`].
-pub fn t<'a>(english: &'a str, chinese: &'a str) -> &'a str {
-    if locale() == Locale::ZhTw {
-        chinese
-    } else {
-        english
-    }
 }
 
 #[cfg(test)]
@@ -153,17 +144,39 @@ mod tests {
         for loc in Locale::ALL {
             assert!(!loc.code().is_empty());
             assert!(!loc.native_name().is_empty());
-            for &key in Key::ALL {
+            for &key in Msg::ALL {
                 assert!(!tr_in(loc, key).is_empty(), "{loc:?} {key:?}");
             }
+            // Literal braces in static strings are unescaped at build time.
+            let lookup_hint = tr_in(loc, Msg::MainLookupSitesHint);
+            assert!(lookup_hint.contains("{text}") && lookup_hint.contains("{language}"), "{loc:?}: {lookup_hint}");
+            assert!(!lookup_hint.contains("{{") && !lookup_hint.contains("}}"), "{loc:?}: {lookup_hint}");
+            let inc_hint = tr_in(loc, Msg::NamingIncrement);
+            assert!(inc_hint.contains("%i{4}") && !inc_hint.contains("{{"), "{loc:?}: {inc_hint}");
+
+            // Parameterized formatters substitute arguments without leaking placeholders
+            // and never double-substitute placeholder-like user input.
             let msg = fmt::config_missing_program_in(loc, "optipng");
-            assert!(msg.contains("optipng"), "{loc:?}: {msg}");
-            assert!(!msg.contains("{name}"), "{loc:?}: {msg}");
+            assert!(msg.contains("optipng") && !msg.contains("{name}"), "{loc:?}: {msg}");
+            let sent = fmt::uploads_cancelled_sent_maybe_on_in(loc, "{destination}.png", "Server");
+            assert!(sent.contains("{destination}.png") && sent.contains("Server"), "{loc:?}: {sent}");
+            let wait = fmt::transfers_waiting_in(loc, "SFTP");
+            assert!(wait.contains("SFTP") && !wait.contains("{place}"), "{loc:?}: {wait}");
+            let rem = fmt::transfers_remaining_in(loc, "5 s");
+            assert!(rem.contains("5 s") && !rem.contains("{time}"), "{loc:?}: {rem}");
+            let skipped = fmt::auto_skipped_in(loc, 3);
+            assert!(skipped.contains('3') && !skipped.contains("{count}"), "{loc:?}: {skipped}");
+            let deb = fmt::reading_missing_models_deb_in(loc, "models.deb");
+            assert_eq!(deb.matches("models.deb").count(), 2, "{loc:?}: {deb}");
+            let zip = fmt::reading_missing_models_zip_in(loc, "models.zip", "/opt/pickpic");
+            assert!(zip.contains("models.zip") && zip.contains("/opt/pickpic"), "{loc:?}: {zip}");
+            let run = fmt::options_run_program_in(loc, "oxipng");
+            assert!(run.contains("oxipng") && !run.contains("{name}"), "{loc:?}: {run}");
         }
-        assert_eq!(tr_in(Locale::En, Key::LookupTranslate), "Translate");
-        assert_eq!(tr_in(Locale::ZhTw, Key::LookupTranslate), "翻譯");
-        assert_eq!(tr_in(Locale::ZhCn, Key::LookupTranslate), "翻译");
-        assert_eq!(tr_in(Locale::Ja, Key::LookupTranslate), "翻訳");
-        assert_eq!(tr_in(Locale::Ko, Key::LookupTranslate), "번역");
+        assert_eq!(tr_in(Locale::En, Msg::LookupTranslate), "Translate");
+        assert_eq!(tr_in(Locale::ZhTw, Msg::LookupTranslate), "翻譯");
+        assert_eq!(tr_in(Locale::ZhCn, Msg::LookupTranslate), "翻译");
+        assert_eq!(tr_in(Locale::Ja, Msg::LookupTranslate), "翻訳");
+        assert_eq!(tr_in(Locale::Ko, Msg::LookupTranslate), "번역");
     }
 }

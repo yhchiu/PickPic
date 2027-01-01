@@ -2,7 +2,7 @@
 //! their default, so files survive both upgrades and downgrades.
 
 use crate::combine::Combine;
-use crate::i18n::{fmt, tr, Key, Locale};
+use crate::i18n::{fmt, tr, Locale, Msg};
 use crate::lookup::Site;
 use crate::naming::Context;
 use crate::output::{self, Compression, Format};
@@ -61,7 +61,7 @@ impl Language {
 
     pub fn label(self) -> &'static str {
         match self {
-            Language::Auto => tr(Key::GeneralLanguageAuto),
+            Language::Auto => tr(Msg::GeneralLanguageAuto),
             Language::English => Locale::En.native_name(),
             Language::TraditionalChinese => Locale::ZhTw.native_name(),
             Language::SimplifiedChinese => Locale::ZhCn.native_name(),
@@ -180,21 +180,21 @@ impl Action {
 
     pub fn label(self) -> &'static str {
         match self {
-            Action::Region => tr(Key::ActionRegion),
-            Action::Fullscreen => tr(Key::ActionFullscreen),
-            Action::Monitor => tr(Key::ActionMonitor),
-            Action::Window => tr(Key::ActionWindow),
-            Action::LastRegion => tr(Key::ActionLastRegion),
-            Action::Scrolling => tr(Key::ActionScrolling),
-            Action::Record => tr(Key::ActionRecord),
-            Action::ColorPicker => tr(Key::ActionColorPicker),
-            Action::ScanQr => tr(Key::ActionScanQr),
-            Action::ReadText => tr(Key::ActionReadText),
-            Action::PinRegion => tr(Key::ActionPinRegion),
-            Action::Ruler => tr(Key::ActionRuler),
-            Action::AutoCapture => tr(Key::ActionAutoCapture),
-            Action::Pause => tr(Key::ActionPause),
-            Action::UploadClipboard => tr(Key::ActionUploadClipboard),
+            Action::Region => tr(Msg::ActionRegion),
+            Action::Fullscreen => tr(Msg::ActionFullscreen),
+            Action::Monitor => tr(Msg::ActionMonitor),
+            Action::Window => tr(Msg::ActionWindow),
+            Action::LastRegion => tr(Msg::ActionLastRegion),
+            Action::Scrolling => tr(Msg::ActionScrolling),
+            Action::Record => tr(Msg::ActionRecord),
+            Action::ColorPicker => tr(Msg::ActionColorPicker),
+            Action::ScanQr => tr(Msg::ActionScanQr),
+            Action::ReadText => tr(Msg::ActionReadText),
+            Action::PinRegion => tr(Msg::ActionPinRegion),
+            Action::Ruler => tr(Msg::ActionRuler),
+            Action::AutoCapture => tr(Msg::ActionAutoCapture),
+            Action::Pause => tr(Msg::ActionPause),
+            Action::UploadClipboard => tr(Msg::ActionUploadClipboard),
         }
     }
 }

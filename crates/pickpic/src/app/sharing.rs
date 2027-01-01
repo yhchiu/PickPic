@@ -5,7 +5,7 @@ use crate::recorder::Control;
 use crate::select::beside;
 use crate::views::small::{Bar, Room};
 use pickpic_core::config::{write_private, Action};
-use pickpic_core::i18n::t;
+use pickpic_core::i18n::{tr, Msg};
 use pickpic_core::Rect;
 use pickpic_platform::{Cast, Desktop, Monitor, Session};
 use std::path::Path;
@@ -23,11 +23,8 @@ impl Shared {
         }
         match action {
             // It keeps programs from looking at the windows of others.
-            Action::Scrolling | Action::Window => Err(t("Not available under Wayland", "Wayland 下無法使用")),
-            Action::Record | Action::Pause if !self.sharing => Err(t(
-                "Under Wayland, recording needs PipeWire 0.3 or later",
-                "在 Wayland 下錄影需要 PipeWire 0.3 以上",
-            )),
+            Action::Scrolling | Action::Window => Err(tr(Msg::SharingNoWayland)),
+            Action::Record | Action::Pause if !self.sharing => Err(tr(Msg::SharingNeedsPipewire)),
             _ => Ok(()),
         }
     }

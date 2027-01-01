@@ -34,27 +34,27 @@ impl Context {
 }
 
 /// Tokens shown in the settings window, with their localized description keys.
-pub const TOKENS: &[(&str, crate::i18n::Key)] = &[
-    ("%y", crate::i18n::Key::NamingYear4),
-    ("%yy", crate::i18n::Key::NamingYear2),
-    ("%mo", crate::i18n::Key::NamingMonth),
-    ("%d", crate::i18n::Key::NamingDay),
-    ("%h", crate::i18n::Key::NamingHour),
-    ("%mi", crate::i18n::Key::NamingMinute),
-    ("%s", crate::i18n::Key::NamingSecond),
-    ("%ms", crate::i18n::Key::NamingMillisecond),
-    ("%unix", crate::i18n::Key::NamingUnix),
-    ("%i", crate::i18n::Key::NamingIncrement),
-    ("%rn", crate::i18n::Key::NamingRandomDigit),
-    ("%ra", crate::i18n::Key::NamingRandomAlnum),
-    ("%rx", crate::i18n::Key::NamingRandomHex),
-    ("%guid", crate::i18n::Key::NamingGuid),
-    ("%width", crate::i18n::Key::NamingWidth),
-    ("%height", crate::i18n::Key::NamingHeight),
-    ("%t", crate::i18n::Key::NamingWindowTitle),
-    ("%pn", crate::i18n::Key::NamingProcess),
-    ("%un", crate::i18n::Key::NamingUser),
-    ("%cn", crate::i18n::Key::NamingHost),
+pub const TOKENS: &[(&str, crate::i18n::Msg)] = &[
+    ("%y", crate::i18n::Msg::NamingYear4),
+    ("%yy", crate::i18n::Msg::NamingYear2),
+    ("%mo", crate::i18n::Msg::NamingMonth),
+    ("%d", crate::i18n::Msg::NamingDay),
+    ("%h", crate::i18n::Msg::NamingHour),
+    ("%mi", crate::i18n::Msg::NamingMinute),
+    ("%s", crate::i18n::Msg::NamingSecond),
+    ("%ms", crate::i18n::Msg::NamingMillisecond),
+    ("%unix", crate::i18n::Msg::NamingUnix),
+    ("%i", crate::i18n::Msg::NamingIncrement),
+    ("%rn", crate::i18n::Msg::NamingRandomDigit),
+    ("%ra", crate::i18n::Msg::NamingRandomAlnum),
+    ("%rx", crate::i18n::Msg::NamingRandomHex),
+    ("%guid", crate::i18n::Msg::NamingGuid),
+    ("%width", crate::i18n::Msg::NamingWidth),
+    ("%height", crate::i18n::Msg::NamingHeight),
+    ("%t", crate::i18n::Msg::NamingWindowTitle),
+    ("%pn", crate::i18n::Msg::NamingProcess),
+    ("%un", crate::i18n::Msg::NamingUser),
+    ("%cn", crate::i18n::Msg::NamingHost),
 ];
 
 /// Expands `pattern`. The result may contain `/` only where the pattern itself

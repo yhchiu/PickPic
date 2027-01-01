@@ -2,7 +2,7 @@
 
 use crate::{Paper, PrintJob};
 use anyhow::{anyhow, bail, Context as _, Result};
-use pickpic_core::i18n::{tr, Key};
+use pickpic_core::i18n::{tr, Msg};
 use pickpic_core::print::pdf;
 use std::io::{ErrorKind, Write};
 use std::process::{Command, Stdio};
@@ -39,7 +39,7 @@ fn run(program: &str, arguments: &[&str], input: &[u8]) -> Result<String> {
     let mut command = Command::new(program);
     command.args(arguments).env("LC_ALL", "C").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = command.spawn().map_err(|e| match e.kind() {
-        ErrorKind::NotFound => anyhow!("{}", tr(Key::PrintCupsMissing)),
+        ErrorKind::NotFound => anyhow!("{}", tr(Msg::PrintCupsMissing)),
         _ => anyhow!("cannot run {program}: {e}"),
     })?;
     let written = child.stdin.take().context("no input")?.write_all(input);

@@ -8,7 +8,7 @@ use crate::app::{Command, Shared};
 use crate::gui::{Cx, View, ACCENT};
 use egui::text::LayoutJob;
 use egui::{Align, FontId, Label, Layout, RichText, StrokeKind, TextFormat};
-use pickpic_core::i18n::t;
+use pickpic_core::i18n::{fmt, tr, Msg};
 use pickpic_core::transfer::{amount, part_of, Stage};
 use std::time::{Duration, Instant};
 
@@ -29,7 +29,7 @@ impl Transfers {
 }
 
 fn title(count: usize) -> String {
-    let title = t("Uploading", "上傳中");
+    let title = tr(Msg::TransfersUploading);
     if count > 1 {
         format!("{title} ({count})")
     } else {
@@ -40,14 +40,12 @@ fn title(count: usize) -> String {
 fn status(transfer: &mut Transfer) -> String {
     let progress = &transfer.progress;
     if progress.is_stopped() {
-        return t("Cancelling…", "正在取消…").to_owned();
+        return tr(Msg::TransfersCancelling).to_owned();
     }
     let place = &transfer.destination;
     match progress.stage() {
-        Stage::Connecting => format!("{} {place}…", t("Connecting to", "正在連線到")),
-        Stage::Waiting => {
-            format!("{} {place}{}…", t("Everything is sent. Waiting for", "已全部送出，等待"), t("", " 回應"))
-        }
+        Stage::Connecting => fmt::transfers_connecting(place),
+        Stage::Waiting => fmt::transfers_waiting(place),
         Stage::Sending => {
             let (sent, size) = (progress.sent(), progress.size());
             transfer.pace.update(Instant::now(), sent);
@@ -56,7 +54,7 @@ fn status(transfer: &mut Transfer) -> String {
                 text += &format!(" · {}/s", amount(speed as u64));
             }
             if let Some(seconds) = transfer.pace.remaining(size - sent) {
-                text += &format!(" · {}{}{}", t("", "剩 "), spoken(seconds), t(" left", ""));
+                text += &format!(" · {}", fmt::transfers_remaining(spoken(seconds)));
             }
             text
         }
@@ -69,7 +67,7 @@ fn row(ui: &mut egui::Ui, transfer: &mut Transfer) -> bool {
     ui.spacing_mut().item_spacing.y = 4.0;
     ui.horizontal(|ui| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let button = egui::Button::new(t("Cancel", "取消")).small();
+            let button = egui::Button::new(tr(Msg::CommonCancel)).small();
             cancelled = ui.add_enabled(!transfer.progress.is_stopped(), button).clicked();
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 let part = |color| TextFormat::simple(FontId::proportional(13.0), color);
@@ -134,17 +132,13 @@ impl View for Transfers {
             ui.horizontal(|ui| {
                 ui.add(Label::new(RichText::new(title(count)).strong()).selectable(false));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let hint = t(
-                        "The upload goes on. The main window shows it as well.",
-                        "上傳會繼續，在主視窗也看得到進度。",
-                    );
-                    cx.close = ui.small_button(t("Hide", "隱藏")).on_hover_text(hint).clicked();
+                    let hint = tr(Msg::TransfersHideHint);
+                    cx.close = ui.small_button(tr(Msg::TransfersHide)).on_hover_text(hint).clicked();
                 });
             });
             rows(ui, cx.shared, SHOWN);
             if count > SHOWN {
-                let more = format!("{}{}{}", t("", "另有 "), count - SHOWN, t(" more", " 個檔案"));
-                ui.weak(RichText::new(more).small());
+                ui.weak(RichText::new(fmt::transfers_more_files(count - SHOWN)).small());
             }
         });
         ui.ctx().request_repaint_after(Duration::from_millis(100));

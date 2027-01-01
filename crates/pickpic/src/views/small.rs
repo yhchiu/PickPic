@@ -5,7 +5,7 @@ use crate::app::Command;
 use crate::gui::{Cx, View, ACCENT, DANGER};
 use crate::recorder::Control;
 use egui::{pos2, vec2, Color32, PointerButton, Sense, Stroke, StrokeKind};
-use pickpic_core::i18n::t;
+use pickpic_core::i18n::{fmt, tr, Msg};
 use pickpic_core::RgbaImage;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -35,7 +35,7 @@ impl Toast {
 
     pub fn error(detail: impl Into<String>) -> Self {
         let until = Instant::now() + Duration::from_secs(9);
-        Self { error: true, until, ..Self::new(t("Something went wrong", "發生錯誤"), detail) }
+        Self { error: true, until, ..Self::new(tr(Msg::SmallErrorTitle), detail) }
     }
 }
 
@@ -118,20 +118,20 @@ impl View for Pin {
             let _ = cx.window.request_inner_size(self.size());
         }
         response.context_menu(|ui| {
-            if ui.button(t("Copy", "複製")).clicked() {
+            if ui.button(tr(Msg::CommonCopy)).clicked() {
                 cx.shared.clipboard.set_image(self.image.clone());
                 ui.close();
             }
-            if ui.button(t("Edit", "編輯")).clicked() {
+            if ui.button(tr(Msg::CommonEdit)).clicked() {
                 cx.shared.send(Command::Edit(self.image.clone(), Default::default()));
                 cx.close = true;
             }
-            if ui.button(t("Original size", "原始大小")).clicked() {
+            if ui.button(tr(Msg::SmallOriginalSize)).clicked() {
                 self.zoom = 1.0;
                 let _ = cx.window.request_inner_size(self.size());
                 ui.close();
             }
-            if ui.button(t("Close", "關閉")).clicked() {
+            if ui.button(tr(Msg::CommonClose)).clicked() {
                 cx.close = true;
             }
         });
@@ -217,16 +217,16 @@ impl View for Bar {
                 if !running {
                     // Finishing a video can take a while; the timer standing still
                     // without a word would look like a hang.
-                    ui.label(t("Saving…", "正在儲存…"));
+                    ui.label(tr(Msg::SmallSaving));
                 } else if waiting {
                     ui.label(match self.room {
-                        Some(Room::Nowhere) => t("Hides once you start", "開始後會自動縮小"),
-                        _ => t("Drag this out of the picture", "請先拖到錄影範圍外"),
+                        Some(Room::Nowhere) => tr(Msg::SmallHidesOnStart),
+                        _ => tr(Msg::SmallDragOut),
                     });
                 } else if self.control.countdown() > 0 {
-                    ui.label(format!("{} {}", t("Starts in", "即將開始："), self.control.countdown()));
+                    ui.label(fmt::small_starts_in(self.control.countdown()));
                 } else if self.control.preparing() {
-                    ui.label(t("Getting ready…", "準備中…"));
+                    ui.label(tr(Msg::SmallGettingReady));
                 } else if recording {
                     let seconds = self.control.elapsed().as_secs();
                     ui.monospace(minutes(seconds));
@@ -246,26 +246,26 @@ impl View for Bar {
                         }
                     }
                     if paused {
-                        ui.label(t("Paused", "已暫停"));
+                        ui.label(tr(Msg::SmallPaused));
                     }
                 } else if paused {
-                    ui.label(t("Paused · move back to go on", "已暫停，滑鼠移回即繼續"));
+                    ui.label(tr(Msg::SmallPausedMoveBack));
                 } else {
-                    ui.label(format!("{} {} px", t("Scrolling ·", "捲動擷取中 ·"), self.control.rows()));
+                    ui.label(fmt::small_scrolling_px(self.control.rows()));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button(t("Discard", "捨棄")).clicked() {
+                    if ui.button(tr(Msg::SmallDiscard)).clicked() {
                         self.control.discard();
                     }
-                    let finish = if recording { t("Stop", "停止") } else { t("Finish", "完成") };
+                    let finish = if recording { tr(Msg::CommonStop) } else { tr(Msg::SmallFinish) };
                     if waiting {
-                        if ui.button(t("Start", "開始")).clicked() {
+                        if ui.button(tr(Msg::CommonStart)).clicked() {
                             self.control.go();
                         }
                     } else if running && ui.button(finish).clicked() {
                         self.control.stop();
                     }
-                    let pause = if paused { t("Resume", "繼續") } else { t("Pause", "暫停") };
+                    let pause = if paused { tr(Msg::SmallResume) } else { tr(Msg::SmallPause) };
                     if recording && running && !self.control.preparing() && ui.button(pause).clicked() {
                         self.control.toggle_pause();
                     }

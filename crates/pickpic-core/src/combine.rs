@@ -1,7 +1,7 @@
 //! Joins several pictures into one.
 
 use crate::effects::{premultiply, unpremultiply};
-use crate::i18n::{fmt, tr, Key};
+use crate::i18n::{fmt, tr, Msg};
 use crate::output;
 use crate::preset::{resize, MOST_PIXELS};
 use crate::Rect;
@@ -26,11 +26,11 @@ impl Align {
 
     pub fn label(self, across: bool) -> &'static str {
         match (self, across) {
-            (Align::Start, false) => tr(Key::CombineAlignLeft),
-            (Align::Start, true) => tr(Key::CombineAlignTop),
-            (Align::Middle, _) => tr(Key::CombineAlignMiddle),
-            (Align::End, false) => tr(Key::CombineAlignRight),
-            (Align::End, true) => tr(Key::CombineAlignBottom),
+            (Align::Start, false) => tr(Msg::CombineAlignLeft),
+            (Align::Start, true) => tr(Msg::CombineAlignTop),
+            (Align::Middle, _) => tr(Msg::CombineAlignMiddle),
+            (Align::End, false) => tr(Msg::CombineAlignRight),
+            (Align::End, true) => tr(Msg::CombineAlignBottom),
         }
     }
 }
@@ -101,14 +101,14 @@ impl Combine {
     /// Never holds more than one of the pictures besides the result. `go_on` is asked
     /// before each of them.
     pub fn files<P: AsRef<Path>>(&self, files: &[P], mut go_on: impl FnMut() -> bool) -> Result<RgbaImage> {
-        ensure!(!files.is_empty(), "{}", tr(Key::CombineNoPictures));
+        ensure!(!files.is_empty(), "{}", tr(Msg::CombineNoPictures));
         let named = |file: &P| file.as_ref().display().to_string();
         let size = |file: &P| output::size_of(file.as_ref()).with_context(|| named(file));
         let Layout { size: (w, h), places } = self.layout(&files.iter().map(size).collect::<Result<Vec<_>>>()?)?;
         let [r, g, b, a] = self.background.map_or([0; 4], |[r, g, b]| [r, g, b, 255]);
         let mut canvas = RgbaImage::from_pixel(w, h, Rgba([r, g, b, a]));
         for (file, place) in files.iter().zip(places) {
-            ensure!(go_on(), "{}", tr(Key::CombineStopped));
+            ensure!(go_on(), "{}", tr(Msg::CombineStopped));
             let bytes = std::fs::read(file).with_context(|| named(file))?;
             let mut image = output::decode(&bytes).with_context(|| named(file))?;
             drop(bytes);

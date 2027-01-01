@@ -1,6 +1,6 @@
 //! How far an upload is, how fast it goes, and a way to stop it.
 
-use crate::i18n::{tr, Key};
+use crate::i18n::{tr, Msg};
 use std::collections::VecDeque;
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
@@ -16,7 +16,7 @@ pub struct Cancelled {
 
 impl fmt::Display for Cancelled {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str(tr(Key::TransferCancelled))
+        f.write_str(tr(Msg::TransferCancelled))
     }
 }
 

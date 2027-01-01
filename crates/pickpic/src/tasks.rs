@@ -5,7 +5,7 @@ use crate::recorder::Recording;
 use crate::secrets::Secrets;
 use anyhow::{anyhow, Result};
 use pickpic_core::config::{AfterCapture, Paths, Settings, Workflow};
-use pickpic_core::i18n::t;
+use pickpic_core::i18n::{tr, Msg};
 use pickpic_core::preset::Preset;
 use pickpic_core::server::Server;
 use pickpic_core::transfer::Progress;
@@ -107,10 +107,10 @@ pub fn save(job: Job, settings: &Settings, paths: &Paths, proxy: Proxy) {
                 Err(e) => (None, Err(e)),
             }
         } else if !tasks.programs.is_empty() {
-            let reason = t("External programs need the capture to be saved", "要執行外部程式，必須先儲存成檔案");
+            let reason = tr(Msg::TasksProgramsNeedSave);
             (None, Err(anyhow!(reason)))
         } else if tasks.copy_file {
-            let reason = t("The file can only be copied if the capture is saved", "要複製檔案，必須先儲存成檔案");
+            let reason = tr(Msg::TasksCopyFileNeedsSave);
             (None, Err(anyhow!(reason)))
         } else {
             (None, Ok(()))

@@ -6,7 +6,7 @@ use crate::tasks::{Destination, Meta};
 use crate::views::small::Toast;
 use anyhow::{Context as _, Result};
 use pickpic_core::config::{Action, AfterCapture, Trigger, Workflow};
-use pickpic_core::i18n::t;
+use pickpic_core::i18n::{fmt, tr, Msg};
 use pickpic_core::schedule::{has_changed, Schedule};
 use pickpic_core::server::{Problem, Server};
 use pickpic_core::{Rect, RgbaImage};
@@ -36,7 +36,7 @@ pub struct Auto {
 
 /// "90 s" or "2 h 30 min", as exact as it was set.
 pub fn spoken(seconds: u32) -> String {
-    let units = [(3600, t("h", "小時")), (60, t("min", "分")), (1, t("s", "秒"))];
+    let units = [(3600, tr(Msg::AutoUnitH)), (60, tr(Msg::AutoUnitMin)), (1, tr(Msg::AutoUnitS))];
     let mut left = seconds;
     let mut parts = Vec::new();
     for (size, unit) in units {
@@ -50,7 +50,7 @@ pub fn spoken(seconds: u32) -> String {
 
 /// "3 without changes".
 pub fn nothing_new(count: u32) -> String {
-    format!("{}{count} {}", t("", "略過 "), t("without changes skipped", "張沒變化的"))
+    fmt::auto_skipped(count)
 }
 
 impl App {
@@ -60,7 +60,7 @@ impl App {
             return self.stop_auto(target);
         }
         if self.preparing.take().is_some() {
-            let title = t("Auto capture was not started", "自動擷取未開始");
+            let title = tr(Msg::AutoNotStarted);
             return self.show_toast(target, Toast::new(title, ""));
         }
         if self.adopt_auto(target).is_none() {
@@ -73,7 +73,7 @@ impl App {
         let destination = settings.after_capture.unattended().upload.then(|| self.shared.destination(&settings.upload));
         if let Some(Ok(Destination::Server(server))) = destination {
             // Later nobody may be there to answer its questions.
-            self.show_toast(target, Toast::new(t("Connecting…", "連線中…"), server.name.clone()));
+            self.show_toast(target, Toast::new(tr(Msg::AutoConnecting), server.name.clone()));
             return self.log_in_for_auto(*server, number, hide);
         }
         self.launch_auto(target, number, hide);
@@ -88,8 +88,7 @@ impl App {
         }
         let action = self.adopt(target, self.shared.settings.auto_trigger())?;
         if !action.repeats() {
-            let text = t("This cannot be done automatically:", "這個動作不能自動執行：");
-            self.fail(target, format!("{text} {}", action.label()));
+            self.fail(target, fmt::auto_cannot_repeat(action.label()));
             return None;
         }
         Some(action)
@@ -175,17 +174,17 @@ impl App {
         let Some(auto) = self.shared.auto.take() else { return };
         let (taken, failed, skipped) = (auto.schedule.taken(), auto.schedule.failed(), auto.schedule.skipped());
         log::info!("auto capture ended: {taken} taken, {failed} failed, {skipped} skipped");
-        let mut detail = format!("{taken} {}", t("pictures", "張圖片"));
+        let mut detail = fmt::auto_pictures_count(taken);
         if skipped > 0 {
             detail += &format!(" · {}", nothing_new(skipped));
         }
         if failed > 0 {
-            detail += &format!(" · {failed} {}", t("failed", "次失敗"));
+            detail += &format!(" · {}", fmt::auto_failed_count(failed));
         }
         if let Some(failure) = auto.failure {
             detail += &format!(" · {failure}");
         }
-        let toast = Toast::new(t("Auto capture ended", "自動擷取已結束"), detail);
+        let toast = Toast::new(tr(Msg::AutoEnded), detail);
         self.show_toast(target, Toast { target: auto.folder, ..toast });
         self.redraw_main();
     }
@@ -271,9 +270,8 @@ impl App {
             Some(failure) => log::warn!("auto capture: {failure}"),
             None if first && !finished => {
                 let every = spoken(interval.as_secs() as u32);
-                let hint = t("Start it again to stop", "再執行一次即可停止");
-                let detail = format!("{} {every} · {hint}", t("Every", "每隔"));
-                self.show_toast(target, Toast::new(t("Auto capture is running", "自動擷取進行中"), detail));
+                let detail = fmt::auto_every_hint(every);
+                self.show_toast(target, Toast::new(tr(Msg::AutoRunning), detail));
             }
             None => {}
         }
@@ -290,12 +288,12 @@ impl Auto {
             Action::Fullscreen => vec![desktop.area],
             Action::Monitor => desktop.current_monitor().map(|m| m.rect).into_iter().collect(),
             Action::Window => {
-                let none = || t("There is no active window to capture", "找不到作用中的視窗");
+                let none = || tr(Msg::AutoNoActiveWindow);
                 vec![desktop.active.as_ref().with_context(none)?.rect]
             }
             _ => self.regions.clone(),
         };
-        desktop.gather(&parts).with_context(|| t("The region is outside of the screen", "選取的區域不在螢幕上"))
+        desktop.gather(&parts).with_context(|| tr(Msg::AutoRegionOutside))
     }
 
     /// The name of what is being captured.
@@ -320,8 +318,7 @@ impl App {
             }
             Trigger::Workflow(name) => {
                 let Some(workflow) = self.shared.settings.workflow(&name).cloned() else {
-                    let text = t("There is no workflow with this name:", "找不到這個工作流程：");
-                    self.fail(target, format!("{text} {name}"));
+                    self.fail(target, fmt::auto_no_workflow(&name));
                     return None;
                 };
                 let action = workflow.action;

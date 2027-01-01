@@ -1,6 +1,6 @@
 //! Sites that text can be sent to, such as for a translation or a search.
 
-use crate::i18n::{locale, tr, Key};
+use crate::i18n::{locale, tr, Msg};
 use crate::upload::is_http;
 use serde::{Deserialize, Serialize};
 
@@ -40,8 +40,8 @@ impl Site {
     /// The name for the user. The usual ones are kept in English.
     pub fn label(&self) -> &str {
         match self.name.as_str() {
-            "Translate" => tr(Key::LookupTranslate),
-            "Search" => tr(Key::LookupSearch),
+            "Translate" => tr(Msg::LookupTranslate),
+            "Search" => tr(Msg::LookupSearch),
             "" => self.host(),
             name => name,
         }

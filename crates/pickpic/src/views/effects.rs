@@ -5,7 +5,7 @@ use crate::app::{Command, Proxy, Shared};
 use crate::gui::{Cx, ACCENT, DANGER};
 use egui::{vec2, Color32, RichText, Sense, Slider, Stroke, StrokeKind};
 use pickpic_core::config::Settings;
-use pickpic_core::i18n::t;
+use pickpic_core::i18n::{tr, Msg};
 use pickpic_core::naming::Context;
 use pickpic_core::preset::{Effect, Layout, Place, Preset};
 use pickpic_core::{output, RgbaImage};
@@ -35,11 +35,8 @@ struct Shown {
 }
 
 pub fn page(ui: &mut egui::Ui, cx: &mut Cx, previews: &mut Previews) {
-    heading(ui, t("Image effects", "圖片效果"));
-    ui.label(t(
-        "Sets of effects that every new capture can get, such as a watermark and a border. They are applied from top to bottom, and not to recordings. A workflow can use a set of its own.",
-        "把浮水印、邊框等效果存成一組，新擷取的圖片就能自動套用。效果由上到下依序套用，不影響錄影。工作流程可以選用自己的一組。",
-    ));
+    heading(ui, tr(Msg::CommonImageEffects));
+    ui.label(tr(Msg::EffectsIntro));
     ui.add_space(6.0);
     let mut change: Option<Change> = None;
     let names: Vec<String> = cx.shared.settings.effects.iter().map(|p| p.name.clone()).collect();
@@ -63,9 +60,9 @@ pub fn page(ui: &mut egui::Ui, cx: &mut Cx, previews: &mut Previews) {
         });
         ui.add_space(6.0);
     }
-    if ui.button(t("Add a set", "新增一組效果")).clicked() {
+    if ui.button(tr(Msg::EffectsAddSet)).clicked() {
         change = Some(Box::new(|s| {
-            let name = s.free_name(t("Effects", "效果"), |s, name| s.effects.iter().any(|p| p.name == name));
+            let name = s.free_name(tr(Msg::EffectsDefaultName), |s, name| s.effects.iter().any(|p| p.name == name));
             s.effects.push(Preset { name, steps: Vec::new() });
         }));
     }
@@ -78,22 +75,19 @@ fn general_part(ui: &mut egui::Ui, shared: &Shared, index: usize, names: &[Strin
     let settings = &shared.settings;
     let mut change: Option<Change> = None;
     ui.horizontal(|ui| {
-        ui.label(t("Name", "名稱"));
+        ui.label(tr(Msg::CommonName));
         let taken = |name: &str| names.iter().any(|n| n == name);
         if let Some(name) = name_field(ui, "name", &names[index], taken) {
             change = Some(Box::new(move |s| s.rename_preset(index, name)));
         }
         let mut on = settings.after_capture.effects == names[index];
-        if ui.checkbox(&mut on, t("Apply to every capture", "每次擷取都套用")).changed() {
+        if ui.checkbox(&mut on, tr(Msg::EffectsApplyEvery)).changed() {
             let chosen = if on { names[index].clone() } else { String::new() };
             change = Some(Box::new(move |s| s.after_capture.effects = chosen));
         }
-        let button = egui::Button::new(t("Apply to files…", "套用到檔案…"));
+        let button = egui::Button::new(tr(Msg::EffectsApplyToFiles));
         let ready = shared.batch.is_none() && !settings.effects[index].steps.is_empty();
-        let hint = t(
-            "Choose any number of pictures. The results go to a folder next to them, and the files stay as they are.",
-            "可一次選取多張圖片。結果存到圖片旁邊的資料夾，原檔不變。",
-        );
+        let hint = tr(Msg::EffectsApplyToFilesHint);
         if ui.add_enabled(ready, button).on_hover_text(hint).clicked() {
             choose_files(shared.proxy.clone(), names[index].clone());
         }
@@ -120,14 +114,14 @@ pub fn steps(ui: &mut egui::Ui, preset: &mut Preset, browse: impl Fn(usize)) {
                 ui.label(RichText::new(format!("{}. {}", index + 1, step.label())).strong());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
-                    if ui.small_button(t("Remove", "移除")).clicked() {
+                    if ui.small_button(tr(Msg::CommonRemove)).clicked() {
                         moved = Some(Move::Away(index));
                     }
-                    let down = egui::Button::new(t("Down", "下移")).small();
+                    let down = egui::Button::new(tr(Msg::CommonDown)).small();
                     if ui.add_enabled(index + 1 < count, down).clicked() {
                         moved = Some(Move::Down(index));
                     }
-                    if ui.add_enabled(index > 0, egui::Button::new(t("Up", "上移")).small()).clicked() {
+                    if ui.add_enabled(index > 0, egui::Button::new(tr(Msg::CommonUp)).small()).clicked() {
                         moved = Some(Move::Up(index));
                     }
                 });
@@ -142,7 +136,7 @@ pub fn steps(ui: &mut egui::Ui, preset: &mut Preset, browse: impl Fn(usize)) {
         Some(Move::Away(index)) => drop(preset.steps.remove(index)),
         None => {}
     }
-    ui.menu_button(t("Add an effect", "加入效果"), |ui| {
+    ui.menu_button(tr(Msg::EffectsAddEffect), |ui| {
         for effect in Effect::all() {
             if ui.button(effect.label()).clicked() {
                 preset.steps.push(effect);
@@ -160,80 +154,81 @@ fn controls(ui: &mut egui::Ui, step: &mut Effect, browse: impl FnOnce()) {
             ui.end_row();
         };
         match step {
-            Effect::Scale(scale) => slider(ui, t("Size", "大小"), &mut scale.percent, 5..=400, " %"),
+            Effect::Scale(scale) => slider(ui, tr(Msg::CommonSize), &mut scale.percent, 5..=400, " %"),
             Effect::Fit(fit) => {
-                for (label, side) in [(t("Width", "寬度"), &mut fit.width), (t("Height", "高度"), &mut fit.height)]
+                for (label, side) in
+                    [(tr(Msg::EffectsWidth), &mut fit.width), (tr(Msg::EffectsHeight), &mut fit.height)]
                 {
                     ui.label(label);
                     ui.horizontal(|ui| {
-                        ui.label(t("at most", "最多"));
+                        ui.label(tr(Msg::EffectsAtMost));
                         ui.add(egui::DragValue::new(side).range(0..=65535).suffix(" px"));
                         if *side == 0 {
-                            ui.weak(t("0: no limit", "0 為不限"));
+                            ui.weak(tr(Msg::EffectsZeroNoLimit));
                         }
                     });
                     ui.end_row();
                 }
                 ui.label("");
-                ui.weak(t("Smaller pictures stay as they are", "較小的圖片維持原狀"));
+                ui.weak(tr(Msg::EffectsSmallerUnchanged));
                 ui.end_row();
             }
             Effect::Text(mark) => {
-                ui.label(t("Text", "文字"));
-                let hint = t("Placeholders of file names such as %y work here", "可使用檔名的變數，例如 %y");
+                ui.label(tr(Msg::CommonText));
+                let hint = tr(Msg::EffectsPlaceholdersHint);
                 ui.add(egui::TextEdit::singleline(&mut mark.text).desired_width(200.0)).on_hover_text(hint);
                 ui.end_row();
-                slider(ui, t("Text size", "字級"), &mut mark.size, 8..=200, " px");
-                ui.label(t("Color", "顏色"));
+                slider(ui, tr(Msg::AnnotatorTextSize), &mut mark.size, 8..=200, " px");
+                ui.label(tr(Msg::EffectsColor));
                 ui.horizontal(|ui| {
                     ui.color_edit_button_srgb(&mut mark.color);
-                    let hint = t("Keeps it readable on every background", "在任何背景上都看得清楚");
-                    ui.checkbox(&mut mark.rim, t("Contrasting rim", "對比色描邊")).on_hover_text(hint);
+                    let hint = tr(Msg::EffectsRimHint);
+                    ui.checkbox(&mut mark.rim, tr(Msg::EffectsContrastingRim)).on_hover_text(hint);
                 });
                 ui.end_row();
                 layout(ui, &mut mark.layout, slider);
             }
             Effect::Picture(mark) => {
-                ui.label(t("Picture", "圖片"));
+                ui.label(tr(Msg::CommonPicture));
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut mark.path).desired_width(130.0));
-                    if ui.button(t("Browse…", "瀏覽…")).clicked() {
+                    if ui.button(tr(Msg::CommonBrowse)).clicked() {
                         browse();
                     }
                 });
                 ui.end_row();
-                slider(ui, t("Size", "大小"), &mut mark.percent, 5..=400, " %");
+                slider(ui, tr(Msg::CommonSize), &mut mark.percent, 5..=400, " %");
                 layout(ui, &mut mark.layout, slider);
             }
             Effect::Border(border) => {
-                slider(ui, t("Width", "粗細"), &mut border.width, 1..=100, " px");
-                ui.label(t("Color", "顏色"));
+                slider(ui, tr(Msg::AnnotatorStrokeWidth), &mut border.width, 1..=100, " px");
+                ui.label(tr(Msg::EffectsColor));
                 ui.horizontal(|ui| {
                     ui.color_edit_button_srgb(&mut border.color);
-                    let hint = t("Around rounded corners and torn edges, for example", "例如圍住圓角與撕紙邊緣");
-                    ui.checkbox(&mut border.follow, t("Follow the outline", "沿著圖片的形狀")).on_hover_text(hint);
+                    let hint = tr(Msg::EffectsFollowOutlineHint);
+                    ui.checkbox(&mut border.follow, tr(Msg::EffectsFollowOutline)).on_hover_text(hint);
                 });
                 ui.end_row();
             }
             Effect::Round(round) => {
-                slider(ui, t("Radius", "半徑"), &mut round.radius, 1..=200, " px");
+                slider(ui, tr(Msg::EffectsRadius), &mut round.radius, 1..=200, " px");
                 transparent_hint(ui);
             }
             Effect::Torn(torn) => {
-                ui.label(t("Sides", "哪幾邊"));
+                ui.label(tr(Msg::EffectsSides));
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut torn.top, t("Top", "上"));
-                    ui.checkbox(&mut torn.bottom, t("Bottom", "下"));
-                    ui.checkbox(&mut torn.left, t("Left", "左"));
-                    ui.checkbox(&mut torn.right, t("Right", "右"));
+                    ui.checkbox(&mut torn.top, tr(Msg::EffectsTop));
+                    ui.checkbox(&mut torn.bottom, tr(Msg::EffectsBottom));
+                    ui.checkbox(&mut torn.left, tr(Msg::EffectsLeft));
+                    ui.checkbox(&mut torn.right, tr(Msg::EffectsRight));
                 });
                 ui.end_row();
-                slider(ui, t("Depth", "深度"), &mut torn.depth, 3..=100, " px");
-                slider(ui, t("Length", "長度"), &mut torn.length, 8..=300, " px");
+                slider(ui, tr(Msg::EffectsDepth), &mut torn.depth, 3..=100, " px");
+                slider(ui, tr(Msg::EffectsLength), &mut torn.length, 8..=300, " px");
                 transparent_hint(ui);
             }
             Effect::Rotate(rotate) => {
-                ui.label(t("Angle", "角度"));
+                ui.label(tr(Msg::EffectsAngle));
                 ui.horizontal(|ui| {
                     ui.add(Slider::new(&mut rotate.degrees, -180..=180).suffix("°"));
                     for (degrees, label) in [(-90, "-90°"), (90, "90°"), (180, "180°")] {
@@ -249,30 +244,30 @@ fn controls(ui: &mut egui::Ui, step: &mut Effect, browse: impl FnOnce()) {
             }
             Effect::Colors(colors) => {
                 for (label, value) in [
-                    (t("Brightness", "亮度"), &mut colors.brightness),
-                    (t("Contrast", "對比"), &mut colors.contrast),
-                    (t("Saturation", "飽和度"), &mut colors.saturation),
+                    (tr(Msg::EffectsBrightness), &mut colors.brightness),
+                    (tr(Msg::EffectsContrast), &mut colors.contrast),
+                    (tr(Msg::EffectsSaturation), &mut colors.saturation),
                 ] {
                     ui.label(label);
                     ui.add(Slider::new(value, -100..=100));
                     ui.end_row();
                 }
-                ui.label(t("Hue", "色相"));
+                ui.label(tr(Msg::EffectsHue));
                 ui.add(Slider::new(&mut colors.hue, -180..=180).suffix("°"));
                 ui.end_row();
                 ui.label("");
-                ui.checkbox(&mut colors.invert, t("Invert", "反相"));
+                ui.checkbox(&mut colors.invert, tr(Msg::EffectsInvert));
                 ui.end_row();
             }
             Effect::Shadow(shadow) => {
-                slider(ui, t("Size", "大小"), &mut shadow.size, 3..=100, " px");
-                slider(ui, t("Darkness", "深淺"), &mut shadow.strength, 5..=100, " %");
-                slider(ui, t("Down by", "往下偏移"), &mut shadow.down, 0..=100, " px");
-                ui.label(t("Background", "背景"));
+                slider(ui, tr(Msg::CommonSize), &mut shadow.size, 3..=100, " px");
+                slider(ui, tr(Msg::EffectsDarkness), &mut shadow.strength, 5..=100, " %");
+                slider(ui, tr(Msg::EffectsDownBy), &mut shadow.down, 0..=100, " px");
+                ui.label(tr(Msg::EffectsBackground));
                 ui.horizontal(|ui| {
                     let mut transparent = shadow.background.is_none();
                     let hint = white_hint();
-                    if ui.checkbox(&mut transparent, t("Transparent", "透明")).on_hover_text(hint).changed() {
+                    if ui.checkbox(&mut transparent, tr(Msg::EffectsTransparent)).on_hover_text(hint).changed() {
                         shadow.background = (!transparent).then_some([255; 3]);
                     }
                     if let Some(color) = &mut shadow.background {
@@ -286,12 +281,12 @@ fn controls(ui: &mut egui::Ui, step: &mut Effect, browse: impl FnOnce()) {
 }
 
 fn white_hint() -> &'static str {
-    t("White in JPEG and BMP files", "JPEG 與 BMP 沒有透明，會變成白色")
+    tr(Msg::CommonWhiteInOpaque)
 }
 
 fn transparent_hint(ui: &mut egui::Ui) {
     ui.label("");
-    ui.weak(t("What is cut off becomes transparent", "切掉的部分是透明的")).on_hover_text(white_hint());
+    ui.weak(tr(Msg::EffectsCutTransparent)).on_hover_text(white_hint());
     ui.end_row();
 }
 
@@ -300,18 +295,18 @@ fn layout(
     layout: &mut Layout,
     slider: impl Fn(&mut egui::Ui, &str, &mut u32, std::ops::RangeInclusive<u32>, &str),
 ) {
-    ui.label(t("Position", "位置"));
+    ui.label(tr(Msg::EffectsPosition));
     let row = vec2(ui.available_width(), 3.0 * CELL.y);
     ui.allocate_ui_with_layout(row, egui::Layout::left_to_right(egui::Align::Center), |ui| {
         places(ui, &mut layout.place);
         let mut everywhere = layout.place == Place::Everywhere;
-        if ui.checkbox(&mut everywhere, t("Everywhere", "鋪滿整張圖")).changed() {
+        if ui.checkbox(&mut everywhere, tr(Msg::EffectsEverywhere)).changed() {
             layout.place = if everywhere { Place::Everywhere } else { Place::default() };
         }
     });
     ui.end_row();
-    slider(ui, t("Distance", "間距"), &mut layout.margin, 0..=200, " px");
-    slider(ui, t("Opacity", "不透明度"), &mut layout.opacity, 5..=100, " %");
+    slider(ui, tr(Msg::EffectsDistance), &mut layout.margin, 0..=200, " px");
+    slider(ui, tr(Msg::EffectsOpacity), &mut layout.opacity, 5..=100, " %");
 }
 
 /// A small picture with nine places to click.
@@ -342,7 +337,7 @@ fn places(ui: &mut egui::Ui, chosen: &mut Place) {
 
 fn choose_files(proxy: Proxy, name: String) {
     std::thread::spawn(move || {
-        let dialog = rfd::FileDialog::new().add_filter(t("Pictures", "圖片"), &PICTURE_FILES);
+        let dialog = rfd::FileDialog::new().add_filter(tr(Msg::CommonPictures), &PICTURE_FILES);
         if let Some(files) = dialog.pick_files() {
             let _ = proxy.send_event(Command::ApplyToFiles(name, files));
         }
@@ -355,11 +350,11 @@ pub fn strip(ui: &mut egui::Ui, shared: &Shared) {
     let frame = egui::Frame::NONE.fill(ui.visuals().faint_bg_color).inner_margin(egui::Margin::symmetric(20, 10));
     egui::Panel::bottom("batch").resizable(false).frame(frame).show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new(t("Applying image effects", "正在套用圖片效果")).strong());
+            ui.label(RichText::new(tr(Msg::EffectsApplying)).strong());
             let done = batch.progress.done();
             ui.label(format!("{} — {done} / {}", batch.name, batch.total));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let button = egui::Button::new(t("Cancel", "取消")).small();
+                let button = egui::Button::new(tr(Msg::CommonCancel)).small();
                 if ui.add_enabled(!batch.progress.is_stopped(), button).clicked() {
                     batch.progress.stop();
                 }
@@ -373,7 +368,7 @@ pub fn strip(ui: &mut egui::Ui, shared: &Shared) {
 /// Asks for a picture, without waiting for the answer.
 pub fn browse(proxy: Proxy, answer: impl FnOnce(PathBuf) -> Command + Send + 'static) {
     std::thread::spawn(move || {
-        let filter = t("Pictures", "圖片");
+        let filter = tr(Msg::CommonPictures);
         let dialog = rfd::FileDialog::new().add_filter(filter, &PICTURE_FILES);
         if let Some(file) = dialog.pick_file() {
             let _ = proxy.send_event(answer(file));
@@ -416,7 +411,7 @@ impl Previews {
                 let id = egui::TextureId::User(PREVIEWS + index as u64);
                 ui.painter().image(id, place, FULL, Color32::WHITE);
                 let ((w, h), (from_w, from_h)) = (shown.result, SAMPLE);
-                let words = t("Example", "範例");
+                let words = tr(Msg::EffectsExample);
                 ui.weak(RichText::new(format!("{words}  {from_w} × {from_h} → {w} × {h}")).small());
             }
             Err(reason) => {
@@ -443,7 +438,7 @@ fn draw(
 ) -> Result<(RgbaImage, (u32, u32)), String> {
     let sample = sample();
     let context = Context {
-        window_title: t("Window title", "視窗標題").into(),
+        window_title: tr(Msg::CommonWindowTitle).into(),
         process: "app".into(),
         counter: 1,
         ..Context::now(SAMPLE.0, SAMPLE.1, zone)

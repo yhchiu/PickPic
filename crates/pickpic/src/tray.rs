@@ -2,7 +2,7 @@
 
 use crate::app::{Command, Proxy};
 use pickpic_core::config::Action;
-use pickpic_core::i18n::t;
+use pickpic_core::i18n::{tr, Msg};
 
 /// Menu entries in order, each with the message it stands for; `None` is a
 /// separator.
@@ -17,10 +17,10 @@ fn entries(workflows: &[String]) -> Vec<Option<(String, String)>> {
         list.extend(workflows.iter().map(|name| entry(&format!("workflow\n{name}"), name)));
         list.push(None);
     }
-    list.push(entry("folder", t("Open screenshots folder", "開啟截圖資料夾")));
-    list.push(entry("show", t("Open PickPic", "開啟 PickPic")));
+    list.push(entry("folder", tr(Msg::TrayOpenFolder)));
+    list.push(entry("show", tr(Msg::TrayOpenPickpic)));
     list.push(None);
-    list.push(entry("quit", t("Quit", "結束")));
+    list.push(entry("quit", tr(Msg::TrayQuit)));
     list
 }
 

@@ -7,7 +7,7 @@ use crate::tasks::{self, Payload};
 use egui::{vec2, Align, Color32, Key, Label, Layout, RichText};
 use pickpic_core::config::Settings;
 use pickpic_core::history::Entry;
-use pickpic_core::i18n::t;
+use pickpic_core::i18n::{tr, Msg};
 use pickpic_core::{naming, transfer, RgbaImage};
 use std::path::Path;
 use std::sync::Arc;
@@ -108,7 +108,7 @@ impl ConfirmWindow {
                 return;
             }
             Preview::Loading => return,
-            Preview::Nothing => t("This file cannot be shown here", "這裡無法顯示這個檔案"),
+            Preview::Nothing => tr(Msg::ConfirmCannotShow),
         };
         let font = egui::FontId::proportional(14.0);
         ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, words, font, ui.visuals().weak_text_color());
@@ -116,7 +116,7 @@ impl ConfirmWindow {
 
     /// Returns whether it is over.
     fn buttons(&mut self, ui: &mut egui::Ui, cx: &mut Cx) -> bool {
-        let button = egui::Button::new(RichText::new(t("Upload", "上傳")).color(ON_ACCENT).strong()).fill(ACCENT);
+        let button = egui::Button::new(RichText::new(tr(Msg::CommonUpload)).color(ON_ACCENT).strong()).fill(ACCENT);
         let mut cancelled = false;
         ui.horizontal(|ui| {
             // A name may belong to a place that is not there any more.
@@ -125,10 +125,10 @@ impl ConfirmWindow {
             // Enter alone ends the selection of a region, and may still be held.
             let key = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Enter));
             self.agreed = send.clicked() || (known && key);
-            ui.label(t("to", "到"));
+            ui.label(tr(Msg::ConfirmTo));
             choose_destination(ui, cx.shared, &mut self.destination);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                cancelled = ui.button(t("Cancel", "取消")).on_hover_text("Esc").clicked();
+                cancelled = ui.button(tr(Msg::CommonCancel)).on_hover_text("Esc").clicked();
             });
         });
         self.agreed || cancelled
@@ -153,7 +153,7 @@ pub fn preview(payload: &Payload, image: Option<Arc<RgbaImage>>) -> impl FnOnce(
 
 impl View for ConfirmWindow {
     fn title(&self) -> Option<String> {
-        Some(format!("PickPic — {}", t("Upload", "上傳")))
+        Some(format!("PickPic — {}", tr(Msg::CommonUpload)))
     }
 
     fn as_any(&mut self) -> &mut dyn std::any::Any {
@@ -166,12 +166,12 @@ impl View for ConfirmWindow {
         let escape = ui.input(|i| i.key_pressed(Key::Escape));
         egui::Panel::top("what").frame(frame).show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(t("Upload this?", "要上傳嗎？")).size(16.0).strong());
+                ui.label(RichText::new(tr(Msg::ConfirmUploadThis)).size(16.0).strong());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let file = self.file().map(Path::to_owned);
                     if let Some(file) = file {
-                        let hint = t("With the usual program", "以預設的程式開啟");
-                        if ui.button(t("Open the file", "開啟檔案")).on_hover_text(hint).clicked() {
+                        let hint = tr(Msg::ConfirmOpenFileHint);
+                        if ui.button(tr(Msg::ConfirmOpenFile)).on_hover_text(hint).clicked() {
                             tasks::open_external(file);
                             // It should not cover the other program.
                             cx.window.set_window_level(WindowLevel::Normal);
@@ -185,10 +185,7 @@ impl View for ConfirmWindow {
             .frame(frame)
             .show(ui, |ui| {
                 if self.proposal.fleeting {
-                    ui.weak(t(
-                        "It is not saved to a file. If you cancel, it is gone.",
-                        "這張圖片沒有存成檔案，取消後就不會保留。",
-                    ));
+                    ui.weak(tr(Msg::ConfirmFleetingHint));
                 }
                 self.buttons(ui, cx)
             })

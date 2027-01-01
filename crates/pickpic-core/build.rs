@@ -64,7 +64,7 @@ fn main() {
             let variant = to_pascal_case(key);
             assert!(
                 seen_variants.insert(variant.clone()),
-                "duplicate Key variant '{variant}' generated for key '{key}'"
+                "duplicate Msg variant '{variant}' generated for key '{key}'"
             );
             static_entries.push((key.clone(), variant, locale_values));
         } else {
@@ -203,24 +203,24 @@ fn emit(
 
     writeln!(out, "/// Static translated strings (zero placeholders).").unwrap();
     writeln!(out, "#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]").unwrap();
-    writeln!(out, "pub enum Key {{").unwrap();
+    writeln!(out, "pub enum Msg {{").unwrap();
     for (_, variant, _) in static_entries {
         writeln!(out, "    {variant},").unwrap();
     }
     writeln!(out, "}}").unwrap();
     writeln!(out).unwrap();
 
-    writeln!(out, "impl Key {{").unwrap();
+    writeln!(out, "impl Msg {{").unwrap();
     writeln!(out, "    pub const COUNT: usize = {};", static_entries.len()).unwrap();
-    writeln!(out, "    pub const ALL: &'static [Key] = &[").unwrap();
+    writeln!(out, "    pub const ALL: &'static [Msg] = &[").unwrap();
     for (_, variant, _) in static_entries {
-        writeln!(out, "        Key::{variant},").unwrap();
+        writeln!(out, "        Msg::{variant},").unwrap();
     }
     writeln!(out, "    ];").unwrap();
     writeln!(out, "}}").unwrap();
     writeln!(out).unwrap();
 
-    writeln!(out, "const TABLE: [[&str; {}]; Key::COUNT] = [", LOCALES.len()).unwrap();
+    writeln!(out, "static TABLE: [[&str; {}]; Msg::COUNT] = [", LOCALES.len()).unwrap();
     for (_, _, values) in static_entries {
         write!(out, "    [").unwrap();
         for (i, v) in values.iter().enumerate() {

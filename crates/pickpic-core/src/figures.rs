@@ -1,7 +1,7 @@
 //! The catalogue of geometric shapes and stamps. To add one, add a line to its
 //! table; menus, drawing and hit testing all work from the tables.
 
-use crate::i18n::{tr, Key};
+use crate::i18n::{tr, Msg};
 use tiny_skia::{Path, PathBuilder, Rect, Transform};
 
 /// A geometric shape. It fills the box it is drawn in, whatever its proportions.
@@ -21,13 +21,13 @@ enum Outline {
 use Outline::{Made, Plain};
 
 struct ShapeEntry {
-    name: Key,
+    name: Msg,
     outline: Outline,
     /// Where text is centred, as a share of the width and height.
     middle: (f32, f32),
 }
 
-const fn shape(name: Key, outline: Outline) -> ShapeEntry {
+const fn shape(name: Msg, outline: Outline) -> ShapeEntry {
     ShapeEntry { name, outline, middle: (0.5, 0.5) }
 }
 
@@ -36,35 +36,35 @@ const fn shape_with_text_at(middle: (f32, f32), entry: ShapeEntry) -> ShapeEntry
 }
 
 static SHAPES: &[ShapeEntry] = &[
-    shape(Key::ShapeRoundedRectangle, Made(rounded)),
-    shape_with_text_at((0.5, 0.66), shape(Key::ShapeTriangle, Plain("M50 0 L100 100 L0 100 Z"))),
-    shape_with_text_at((0.35, 0.68), shape(Key::ShapeRightTriangle, Plain("M0 0 L100 100 L0 100 Z"))),
-    shape(Key::ShapeDiamond, Plain("M50 0 L100 50 L50 100 L0 50 Z")),
-    shape(Key::ShapeParallelogram, Plain("M25 0 L100 0 L75 100 L0 100 Z")),
-    shape(Key::ShapeTrapezoid, Plain("M22 0 L78 0 L100 100 L0 100 Z")),
-    shape(Key::ShapePentagon, Plain("M50 0 L100 38.2 L80.9 100 L19.1 100 L0 38.2 Z")),
-    shape(Key::ShapeHexagon, Plain("M25 0 L75 0 L100 50 L75 100 L25 100 L0 50 Z")),
-    shape(Key::ShapeOctagon, Plain("M29.3 0 L70.7 0 L100 29.3 L100 70.7 L70.7 100 L29.3 100 L0 70.7 L0 29.3 Z")),
-    shape(Key::ShapeCross, Plain("M33 0 H67 V33 H100 V67 H67 V100 H33 V67 H0 V33 H33 Z")),
-    shape(Key::ShapeStar4, Made(|w, h| star(4, 0.38, w, h))),
-    shape(Key::ShapeStar5, Made(|w, h| star(5, 0.4, w, h))),
-    shape(Key::ShapeStar6, Made(|w, h| star(6, 0.58, w, h))),
-    shape(Key::ShapeBurst, Made(|w, h| star(14, 0.74, w, h))),
-    shape(Key::ShapeHeart, Plain(HEART)),
-    shape(Key::ShapeLightning, Plain("M58 0 L10 56 L44 56 L32 100 L90 40 L55 40 L80 0 Z")),
-    shape(Key::ShapeMoon, Plain("M70 0 C30 0 0 22 0 50 C0 78 30 100 70 100 C53 90 45 71 45 50 C45 29 53 10 70 0 Z")),
-    shape(Key::ShapeCloud, Plain(CLOUD)),
-    shape(Key::ShapeArrowRight, Made(|w, h| block_arrow(w, h, false))),
-    shape(Key::ShapeArrowLeft, Made(|w, h| turn(block_arrow(w, h, false), 2, w, h))),
-    shape(Key::ShapeArrowUp, Made(|w, h| turn(block_arrow(h, w, false), 3, w, h))),
-    shape(Key::ShapeArrowDown, Made(|w, h| turn(block_arrow(h, w, false), 1, w, h))),
-    shape(Key::ShapeArrowHorizontal, Made(|w, h| block_arrow(w, h, true))),
-    shape(Key::ShapeArrowVertical, Made(|w, h| turn(block_arrow(h, w, true), 1, w, h))),
-    shape(Key::ShapeLabelArrow, Made(|w, h| pointed(w, h, false))),
-    shape(Key::ShapeChevron, Made(|w, h| pointed(w, h, true))),
-    shape_with_text_at((0.5, 0.39), shape(Key::ShapeSpeechBalloon, Made(speech_box))),
-    shape_with_text_at((0.5, 0.41), shape(Key::ShapeOvalSpeechBalloon, Made(speech_oval))),
-    shape_with_text_at((0.5, 0.4), shape(Key::ShapeThoughtBalloon, Plain(THOUGHT))),
+    shape(Msg::ShapeRoundedRectangle, Made(rounded)),
+    shape_with_text_at((0.5, 0.66), shape(Msg::ShapeTriangle, Plain("M50 0 L100 100 L0 100 Z"))),
+    shape_with_text_at((0.35, 0.68), shape(Msg::ShapeRightTriangle, Plain("M0 0 L100 100 L0 100 Z"))),
+    shape(Msg::ShapeDiamond, Plain("M50 0 L100 50 L50 100 L0 50 Z")),
+    shape(Msg::ShapeParallelogram, Plain("M25 0 L100 0 L75 100 L0 100 Z")),
+    shape(Msg::ShapeTrapezoid, Plain("M22 0 L78 0 L100 100 L0 100 Z")),
+    shape(Msg::ShapePentagon, Plain("M50 0 L100 38.2 L80.9 100 L19.1 100 L0 38.2 Z")),
+    shape(Msg::ShapeHexagon, Plain("M25 0 L75 0 L100 50 L75 100 L25 100 L0 50 Z")),
+    shape(Msg::ShapeOctagon, Plain("M29.3 0 L70.7 0 L100 29.3 L100 70.7 L70.7 100 L29.3 100 L0 70.7 L0 29.3 Z")),
+    shape(Msg::ShapeCross, Plain("M33 0 H67 V33 H100 V67 H67 V100 H33 V67 H0 V33 H33 Z")),
+    shape(Msg::ShapeStar4, Made(|w, h| star(4, 0.38, w, h))),
+    shape(Msg::ShapeStar5, Made(|w, h| star(5, 0.4, w, h))),
+    shape(Msg::ShapeStar6, Made(|w, h| star(6, 0.58, w, h))),
+    shape(Msg::ShapeBurst, Made(|w, h| star(14, 0.74, w, h))),
+    shape(Msg::ShapeHeart, Plain(HEART)),
+    shape(Msg::ShapeLightning, Plain("M58 0 L10 56 L44 56 L32 100 L90 40 L55 40 L80 0 Z")),
+    shape(Msg::ShapeMoon, Plain("M70 0 C30 0 0 22 0 50 C0 78 30 100 70 100 C53 90 45 71 45 50 C45 29 53 10 70 0 Z")),
+    shape(Msg::ShapeCloud, Plain(CLOUD)),
+    shape(Msg::ShapeArrowRight, Made(|w, h| block_arrow(w, h, false))),
+    shape(Msg::ShapeArrowLeft, Made(|w, h| turn(block_arrow(w, h, false), 2, w, h))),
+    shape(Msg::ShapeArrowUp, Made(|w, h| turn(block_arrow(h, w, false), 3, w, h))),
+    shape(Msg::ShapeArrowDown, Made(|w, h| turn(block_arrow(h, w, false), 1, w, h))),
+    shape(Msg::ShapeArrowHorizontal, Made(|w, h| block_arrow(w, h, true))),
+    shape(Msg::ShapeArrowVertical, Made(|w, h| turn(block_arrow(h, w, true), 1, w, h))),
+    shape(Msg::ShapeLabelArrow, Made(|w, h| pointed(w, h, false))),
+    shape(Msg::ShapeChevron, Made(|w, h| pointed(w, h, true))),
+    shape_with_text_at((0.5, 0.39), shape(Msg::ShapeSpeechBalloon, Made(speech_box))),
+    shape_with_text_at((0.5, 0.41), shape(Msg::ShapeOvalSpeechBalloon, Made(speech_oval))),
+    shape_with_text_at((0.5, 0.4), shape(Msg::ShapeThoughtBalloon, Plain(THOUGHT))),
 ];
 
 const HEART: &str = "M50 100 C46 95 0 66 0 30 C0 11 13 0 27 0 C38 0 46 7 50 17 C54 7 62 0 73 0 \
@@ -101,18 +101,18 @@ const fn line(tone: Tone, line: f32, data: &'static str) -> Layer {
 }
 
 struct StampEntry {
-    name: Key,
+    name: Msg,
     /// Quarter turns clockwise.
     turns: u8,
     upside_down: bool,
     layers: &'static [Layer],
 }
 
-const fn stamp(name: Key, layers: &'static [Layer]) -> StampEntry {
+const fn stamp(name: Msg, layers: &'static [Layer]) -> StampEntry {
     StampEntry { name, turns: 0, upside_down: false, layers }
 }
 
-const fn turned(turns: u8, name: Key, layers: &'static [Layer]) -> StampEntry {
+const fn turned(turns: u8, name: Msg, layers: &'static [Layer]) -> StampEntry {
     StampEntry { name, turns, upside_down: false, layers }
 }
 
@@ -136,20 +136,20 @@ const CURSOR: &str = "M25 8 V82 L43 67 L54 92 L68 86 L57 61 H80 Z";
 const TRIANGLE: &str = "M50 10 L94 88 H6 Z";
 
 static STAMPS: &[StampEntry] = &[
-    stamp(Key::StampCheckMark, &[line(Ink, 16.0, "M12 54 L38 80 L88 22")]),
-    stamp(Key::StampCrossMark, &[line(Ink, 16.0, "M18 18 L82 82 M82 18 L18 82")]),
-    stamp(Key::StampCorrect, &[DISC, line(Contrast, 10.0, "M27 52 L44 69 L74 34")]),
-    stamp(Key::StampWrong, &[DISC, line(Contrast, 10.0, "M32 32 L68 68 M68 32 L32 68")]),
-    stamp(Key::StampAdd, &[DISC, line(Contrast, 10.0, "M50 25 V75 M25 50 H75")]),
-    stamp(Key::StampRemove, &[DISC, line(Contrast, 10.0, "M25 50 H75")]),
+    stamp(Msg::StampCheckMark, &[line(Ink, 16.0, "M12 54 L38 80 L88 22")]),
+    stamp(Msg::StampCrossMark, &[line(Ink, 16.0, "M18 18 L82 82 M82 18 L18 82")]),
+    stamp(Msg::StampCorrect, &[DISC, line(Contrast, 10.0, "M27 52 L44 69 L74 34")]),
+    stamp(Msg::StampWrong, &[DISC, line(Contrast, 10.0, "M32 32 L68 68 M68 32 L32 68")]),
+    stamp(Msg::StampAdd, &[DISC, line(Contrast, 10.0, "M50 25 V75 M25 50 H75")]),
+    stamp(Msg::StampRemove, &[DISC, line(Contrast, 10.0, "M25 50 H75")]),
     stamp(
-        Key::StampQuestion,
+        Msg::StampQuestion,
         &[DISC, line(Contrast, 9.0, "M34 38 C34 17 67 17 67 38 C67 51 50 50 50 62"), fill(Contrast, "O50 78 6")],
     ),
-    stamp(Key::StampExclamation, &[DISC, line(Contrast, 10.0, "M50 22 V56"), fill(Contrast, "O50 76 6.5")]),
-    stamp(Key::StampInformation, &[DISC, fill(Contrast, "O50 26 6.5"), line(Contrast, 10.0, "M50 45 V77")]),
+    stamp(Msg::StampExclamation, &[DISC, line(Contrast, 10.0, "M50 22 V56"), fill(Contrast, "O50 76 6.5")]),
+    stamp(Msg::StampInformation, &[DISC, fill(Contrast, "O50 26 6.5"), line(Contrast, 10.0, "M50 45 V77")]),
     stamp(
-        Key::StampWarning,
+        Msg::StampWarning,
         &[
             line(YELLOW, 10.0, TRIANGLE),
             fill(YELLOW, TRIANGLE),
@@ -157,57 +157,57 @@ static STAMPS: &[StampEntry] = &[
             fill(DARK, "O50 76 5.5"),
         ],
     ),
-    stamp(Key::StampForbidden, &[line(Ink, 12.0, "O50 50 42 M20.5 20.5 L79.5 79.5")]),
-    stamp(Key::StampTarget, &[line(Ink, 7.0, "O50 50 33 M50 4 V32 M50 68 V96 M4 50 H32 M68 50 H96")]),
-    stamp(Key::StampStar, &[fill(Ink, "M50 3 L64.5 34 L98 38 L73.3 61 L79.8 95 L50 78 L20.2 95 L26.7 61 L2 38 L35.5 34 Z")]),
+    stamp(Msg::StampForbidden, &[line(Ink, 12.0, "O50 50 42 M20.5 20.5 L79.5 79.5")]),
+    stamp(Msg::StampTarget, &[line(Ink, 7.0, "O50 50 33 M50 4 V32 M50 68 V96 M4 50 H32 M68 50 H96")]),
+    stamp(Msg::StampStar, &[fill(Ink, "M50 3 L64.5 34 L98 38 L73.3 61 L79.8 95 L50 78 L20.2 95 L26.7 61 L2 38 L35.5 34 Z")]),
     stamp(
-        Key::StampHeart,
+        Msg::StampHeart,
         &[fill(
             Ink,
             "M50 95 C46 90 4 64 4 34 C4 17 16 7 29 7 C39 7 46 13 50 22 C54 13 61 7 71 7 C84 7 96 17 96 34 C96 64 54 90 50 95 Z",
         )],
     ),
     stamp(
-        Key::StampFlag,
+        Msg::StampFlag,
         &[fill(Ink, "M22 11 C45 2 58 23 88 12 V55 C58 66 45 45 22 54 Z"), line(DARK, 7.0, "M20 8 V95")],
     ),
     stamp(
-        Key::StampLocation,
+        Msg::StampLocation,
         &[
             fill(Ink, "M50 98 C46 90 16 62 16 36 C16 16 31 3 50 3 C69 3 84 16 84 36 C84 62 54 90 50 98 Z"),
             fill(Contrast, "O50 36 13"),
         ],
     ),
-    stamp(Key::StampBookmark, &[fill(Ink, "M22 4 H78 V96 L50 74 L22 96 Z")]),
-    turned(0, Key::StampHandUp, HAND),
-    turned(1, Key::StampHandRight, HAND),
-    turned(2, Key::StampHandDown, HAND),
-    turned(3, Key::StampHandLeft, HAND),
-    stamp(Key::StampThumbsUp, THUMBS),
-    StampEntry { name: Key::StampThumbsDown, turns: 0, upside_down: true, layers: THUMBS },
-    stamp(Key::StampSmile, &[FACE, EYES, line(BROWN, 6.0, "M27 60 C36 80 64 80 73 60")]),
+    stamp(Msg::StampBookmark, &[fill(Ink, "M22 4 H78 V96 L50 74 L22 96 Z")]),
+    turned(0, Msg::StampHandUp, HAND),
+    turned(1, Msg::StampHandRight, HAND),
+    turned(2, Msg::StampHandDown, HAND),
+    turned(3, Msg::StampHandLeft, HAND),
+    stamp(Msg::StampThumbsUp, THUMBS),
+    StampEntry { name: Msg::StampThumbsDown, turns: 0, upside_down: true, layers: THUMBS },
+    stamp(Msg::StampSmile, &[FACE, EYES, line(BROWN, 6.0, "M27 60 C36 80 64 80 73 60")]),
     stamp(
-        Key::StampLaugh,
+        Msg::StampLaugh,
         &[
             FACE,
             line(BROWN, 6.0, "M24 42 C28 32 38 32 42 42 M58 42 C62 32 72 32 76 42"),
             fill(BROWN, "M24 54 H76 C76 92 24 92 24 54 Z"),
         ],
     ),
-    stamp(Key::StampSad, &[FACE, EYES, line(BROWN, 6.0, "M30 76 C38 60 62 60 70 76")]),
-    stamp(Key::StampSurprised, &[FACE, EYES, fill(BROWN, "O50 71 11")]),
-    stamp(Key::StampMousePointer, &[line(DARK, 12.0, CURSOR), fill(WHITE, CURSOR)]),
+    stamp(Msg::StampSad, &[FACE, EYES, line(BROWN, 6.0, "M30 76 C38 60 62 60 70 76")]),
+    stamp(Msg::StampSurprised, &[FACE, EYES, fill(BROWN, "O50 71 11")]),
+    stamp(Msg::StampMousePointer, &[line(DARK, 12.0, CURSOR), fill(WHITE, CURSOR)]),
     stamp(
-        Key::StampMagnifier,
+        Msg::StampMagnifier,
         &[
             line(DARK, 14.0, "M68 68 L90 90"),
             fill(Fixed(216, 236, 250), "O42 42 32"),
             line(Ink, 9.0, "O42 42 33"),
         ],
     ),
-    stamp(Key::StampEye, &[line(Ink, 7.0, "M5 50 C24 18 76 18 95 50 C76 82 24 82 5 50 Z"), fill(Ink, "O50 50 14")]),
+    stamp(Msg::StampEye, &[line(Ink, 7.0, "M5 50 C24 18 76 18 95 50 C76 82 24 82 5 50 Z"), fill(Ink, "O50 50 14")]),
     stamp(
-        Key::StampLock,
+        Msg::StampLock,
         &[
             line(GREY, 9.0, "M30 46 V32 C30 5 70 5 70 32 V46"),
             fill(Ink, "M22 43 H78 Q84 43 84 49 V89 Q84 95 78 95 H22 Q16 95 16 89 V49 Q16 43 22 43 Z"),
@@ -216,7 +216,7 @@ static STAMPS: &[StampEntry] = &[
         ],
     ),
     stamp(
-        Key::StampIdea,
+        Msg::StampIdea,
         &[
             fill(
                 YELLOW,
@@ -227,15 +227,15 @@ static STAMPS: &[StampEntry] = &[
         ],
     ),
     stamp(
-        Key::StampBell,
+        Msg::StampBell,
         &[
             fill(BROWN, "O50 86 10"),
             fill(YELLOW, "M50 5 C32 5 24 20 24 40 C24 62 16 69 9 79 H91 C84 69 76 62 76 40 C76 20 68 5 50 5 Z"),
         ],
     ),
-    stamp(Key::StampClock, &[fill(WHITE, "O50 50 44"), line(Ink, 8.0, "O50 50 44"), line(DARK, 7.0, "M50 24 V52 L68 62")]),
+    stamp(Msg::StampClock, &[fill(WHITE, "O50 50 44"), line(Ink, 8.0, "O50 50 44"), line(DARK, 7.0, "M50 24 V52 L68 62")]),
     stamp(
-        Key::StampBug,
+        Msg::StampBug,
         &[
             line(Ink, 6.0, "M16 38 L34 48 M8 62 H32 M16 88 L34 74 M84 38 L66 48 M92 62 H68 M84 88 L66 74"),
             fill(Ink, "O50 20 13 M50 30 C68 30 73 46 73 61 C73 81 62 94 50 94 C38 94 27 81 27 61 C27 46 32 30 50 30 Z"),
@@ -247,16 +247,16 @@ static STAMPS: &[StampEntry] = &[
 /// Wording offered for text stamps; it can be changed afterwards.
 pub fn labels() -> [&'static str; 10] {
     [
-        tr(Key::StampLabelApproved),
-        tr(Key::StampLabelRejected),
-        tr(Key::StampLabelDraft),
-        tr(Key::StampLabelConfidential),
-        tr(Key::StampLabelUrgent),
-        tr(Key::StampLabelVoid),
-        tr(Key::StampLabelSample),
-        tr(Key::StampLabelDone),
-        tr(Key::StampLabelNew),
-        tr(Key::StampLabelOk),
+        tr(Msg::StampLabelApproved),
+        tr(Msg::StampLabelRejected),
+        tr(Msg::StampLabelDraft),
+        tr(Msg::StampLabelConfidential),
+        tr(Msg::StampLabelUrgent),
+        tr(Msg::StampLabelVoid),
+        tr(Msg::StampLabelSample),
+        tr(Msg::StampLabelDone),
+        tr(Msg::StampLabelNew),
+        tr(Msg::StampLabelOk),
     ]
 }
 
@@ -537,7 +537,7 @@ mod tests {
             let path = Shape(index).outline(100.0, 60.0).unwrap();
             path.points().iter().any(|p| (p.x - x).abs() < 0.01 && (p.y - y).abs() < 0.01)
         };
-        let first = SHAPES.iter().position(|s| s.name == Key::ShapeArrowRight).unwrap() as u8;
+        let first = SHAPES.iter().position(|s| s.name == Msg::ShapeArrowRight).unwrap() as u8;
         assert!(tip_is_at(first, 100.0, 30.0));
         assert!(tip_is_at(first + 1, 0.0, 30.0));
         assert!(tip_is_at(first + 2, 50.0, 0.0));

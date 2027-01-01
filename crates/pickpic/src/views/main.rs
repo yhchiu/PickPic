@@ -10,7 +10,7 @@ use crate::tasks::{self, Payload};
 use egui::{pos2, vec2, Color32, RichText, Sense, Stroke, StrokeKind};
 use pickpic_core::config::{Action, General, Language, Settings, Theme, Trigger};
 use pickpic_core::history::Entry;
-use pickpic_core::i18n::{t, tr, Key};
+use pickpic_core::i18n::{fmt, tr, Msg};
 use pickpic_core::lookup::Site;
 use pickpic_core::output::Format;
 use pickpic_core::preset::Preset;
@@ -51,16 +51,16 @@ impl Page {
 
     fn label(self) -> &'static str {
         match self {
-            Page::Capture => t("Capture", "擷取"),
-            Page::History => t("History", "歷史紀錄"),
-            Page::Output => t("Saving", "儲存"),
-            Page::Effects => t("Image effects", "圖片效果"),
-            Page::Hotkeys => t("Hotkeys", "快速鍵"),
-            Page::Workflows => t("Workflows", "工作流程"),
-            Page::Upload => t("Upload", "上傳"),
-            Page::Programs => t("Programs", "外部程式"),
-            Page::Tools => t("Tools", "小工具"),
-            Page::General => t("General", "一般"),
+            Page::Capture => tr(Msg::MainPageCapture),
+            Page::History => tr(Msg::MainPageHistory),
+            Page::Output => tr(Msg::MainPageSaving),
+            Page::Effects => tr(Msg::CommonImageEffects),
+            Page::Hotkeys => tr(Msg::MainPageHotkeys),
+            Page::Workflows => tr(Msg::MainPageWorkflows),
+            Page::Upload => tr(Msg::CommonUpload),
+            Page::Programs => tr(Msg::MainPagePrograms),
+            Page::Tools => tr(Msg::MainPageTools),
+            Page::General => tr(Msg::MainPageGeneral),
         }
     }
 }
@@ -144,14 +144,14 @@ impl Main {
             ui.add_space(10.0);
             ui.weak(format!("v{} · GPL v3", env!("CARGO_PKG_VERSION")))
                 .on_hover_text("Copyright (C) Yu-Hsiung Chiu\nhttps://github.com/yhchiu/PickPic");
-            if ui.link(t("Screenshots folder", "截圖資料夾")).clicked() {
+            if ui.link(tr(Msg::MainScreenshotsFolder)).clicked() {
                 cx.shared.send(Command::OpenFolder);
             }
         });
     }
 
     fn capture(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
-        heading(ui, t("Capture", "擷取"));
+        heading(ui, tr(Msg::MainPageCapture));
         let columns = 6;
         let gap = 10.0;
         let width = (ui.available_width() - gap * (columns - 1) as f32) / columns as f32;
@@ -191,7 +191,7 @@ impl Main {
         workflows::buttons(ui, cx.shared);
         let settings = &mut cx.shared.settings;
         ui.columns(2, |ui| {
-            card(&mut ui[0], t("After a capture", "擷取之後"), |ui| {
+            card(&mut ui[0], tr(Msg::MainAfterCapture), |ui| {
                 options::after_capture(
                     ui,
                     &mut settings.after_capture,
@@ -201,15 +201,15 @@ impl Main {
                     &settings.upload.destination,
                 );
             });
-            card(&mut ui[1], t("Options", "選項"), |ui| options::capture(ui, &mut settings.capture));
+            card(&mut ui[1], tr(Msg::MainOptions), |ui| options::capture(ui, &mut settings.capture));
         });
         ui.add_space(8.0);
-        card(ui, t("Recording", "錄影"), |ui| {
+        card(ui, tr(Msg::MainRecording), |ui| {
             options::record(ui, &mut cx.shared.settings.record);
             if cx.shared.remembers_choice() {
                 ui.horizontal(|ui| {
-                    ui.label(t("The desktop remembers what you share", "桌面已記住要分享的畫面"));
-                    if ui.button(t("Choose again next time", "下次重新選擇")).clicked() {
+                    ui.label(tr(Msg::MainWaylandRemembered));
+                    if ui.button(tr(Msg::MainChooseAgain)).clicked() {
                         cx.shared.forget_choice();
                     }
                 });
@@ -218,8 +218,8 @@ impl Main {
     }
 
     fn history(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
-        heading(ui, t("History", "歷史紀錄"));
-        let hint = t("Search file or window names", "搜尋檔名或視窗標題");
+        heading(ui, tr(Msg::MainPageHistory));
+        let hint = tr(Msg::MainSearchHistory);
         ui.add(egui::TextEdit::singleline(&mut self.search).hint_text(hint).desired_width(280.0));
         ui.add_space(6.0);
         let needle = self.search.to_lowercase();
@@ -230,7 +230,7 @@ impl Main {
         let entries: Vec<Entry> = cx.shared.history.entries().iter().rev().filter(matches).cloned().collect();
         if entries.is_empty() {
             ui.add_space(60.0);
-            ui.vertical_centered(|ui| ui.weak(t("Nothing here yet.", "目前沒有紀錄。")));
+            ui.vertical_centered(|ui| ui.weak(tr(Msg::MainHistoryEmpty)));
             return;
         }
         let gap = 12.0;
@@ -281,8 +281,8 @@ impl Main {
                     let extension = entry.path.as_ref().and_then(|p| p.extension()).map(|e| e.to_string_lossy());
                     let text = match (&entry.path, entry.path.as_ref().is_some_and(|p| p.exists())) {
                         (Some(_), true) => extension.unwrap_or_default().to_uppercase(),
-                        (Some(_), false) => t("File was moved or deleted", "檔案已移動或刪除").to_owned(),
-                        (None, _) => t("Not saved to a file", "未儲存成檔案").to_owned(),
+                        (Some(_), false) => tr(Msg::MainFileMissing).to_owned(),
+                        (None, _) => tr(Msg::MainNotSavedFile).to_owned(),
                     };
                     let font = egui::FontId::proportional(13.0);
                     let color = ui.visuals().weak_text_color();
@@ -310,69 +310,69 @@ impl Main {
                 ui.spacing_mut().button_padding = vec2(7.0, 2.0);
                 if let Some(path) = &path {
                     let editable = Format::from_path(path).is_some();
-                    if editable && ui.small_button(t("Edit", "編輯")).clicked() {
+                    if editable && ui.small_button(tr(Msg::CommonEdit)).clicked() {
                         cx.shared.send(Command::Open(path.clone()));
                     }
-                    if editable && ui.small_button(t("Copy", "複製")).clicked() {
+                    if editable && ui.small_button(tr(Msg::CommonCopy)).clicked() {
                         cx.shared.send(Command::CopyPicture(path.clone()));
                     }
                 }
                 ui.menu_button(RichText::new("…").small(), |ui| {
                     if let Some(url) = &entry.url {
-                        if ui.button(t("Copy link", "複製連結")).clicked() {
+                        if ui.button(tr(Msg::MainCopyLink)).clicked() {
                             cx.shared.clipboard.set_text(url);
                             ui.close();
                         }
-                        if is_web(url) && ui.button(t("Open link", "開啟連結")).clicked() {
+                        if is_web(url) && ui.button(tr(Msg::MainOpenLink)).clicked() {
                             tasks::open_external(url);
                             ui.close();
                         }
                     }
                     if let Some(url) = &entry.deletion_url {
-                        let hint = t("Opens the server's deletion page", "開啟伺服器提供的刪除頁面");
-                        if ui.button(t("Delete upload…", "刪除已上傳檔案…")).on_hover_text(hint).clicked() {
+                        let hint = tr(Msg::MainDeleteUploadHint);
+                        if ui.button(tr(Msg::MainDeleteUpload)).on_hover_text(hint).clicked() {
                             tasks::open_external(url);
                             ui.close();
                         }
                     }
                     if let Some(path) = &path {
-                        if ui.button(t("Upload", "上傳")).clicked() {
+                        if ui.button(tr(Msg::CommonUpload)).clicked() {
                             cx.shared.send(Command::Upload(Payload::File(path.clone()), Some(entry.time)));
                             ui.close();
                         }
                         let editable = Format::from_path(path).is_some();
-                        if editable && ui.button(t("Read text", "辨識文字")).clicked() {
+                        if editable && ui.button(tr(Msg::MainReadText)).clicked() {
                             cx.shared.send(Command::ReadFile(path.clone()));
                             ui.close();
                         }
-                        if editable && ui.button(t("Combine with others…", "與其他圖片合併…")).clicked() {
+                        if editable && ui.button(tr(Msg::MainCombineWithOthers)).clicked() {
                             cx.shared.send(Command::Combine(vec![path.clone()]));
                             ui.close();
                         }
-                        if editable && ui.button(t("Split…", "分割…")).clicked() {
+                        if editable && ui.button(tr(Msg::MainSplitMenu)).clicked() {
                             cx.shared.send(Command::Split(path.clone()));
                             ui.close();
                         }
-                        if editable && ui.button(t("Print…", "列印…")).clicked() {
+                        if editable && ui.button(tr(Msg::MainPrintMenu)).clicked() {
                             cx.shared.send(Command::PrintFile(path.clone()));
                             ui.close();
                         }
-                        let hint = t("To paste it into a folder, a mail or a chat", "可貼到資料夾、郵件或聊天軟體");
-                        if ui.button(t("Copy file", "複製檔案")).on_hover_text(hint).clicked() {
+                        let hint = tr(Msg::MainCopyFileHint);
+                        if ui.button(tr(Msg::MainCopyFile)).on_hover_text(hint).clicked() {
                             cx.shared.send(Command::CopyFile(path.clone()));
                             ui.close();
                         }
-                        if ui.button(t("Copy path", "複製路徑")).clicked() {
+                        if ui.button(tr(Msg::MainCopyPath)).clicked() {
                             cx.shared.clipboard.set_text(path.display().to_string());
                             ui.close();
                         }
-                        if ui.button(t("Show in folder", "開啟所在資料夾")).clicked() {
+                        if ui.button(tr(Msg::CommonShowInFolder)).clicked() {
                             tasks::open_external(path.parent().unwrap_or(path));
                             ui.close();
                         }
                     }
-                    let hint = t("The file itself is kept", "不會刪除檔案本身");
-                    if ui.button(t("Remove from history", "從紀錄移除")).on_hover_text(hint).clicked() {
+                    let hint = tr(Msg::MainRemoveHistoryHint);
+                    if ui.button(tr(Msg::MainRemoveHistory)).on_hover_text(hint).clicked() {
                         if let Err(e) = cx.shared.history.remove(entry.time) {
                             cx.shared.send(Command::Failed(format!("{e:#}")));
                         }
@@ -384,31 +384,28 @@ impl Main {
     }
 
     fn output(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
-        heading(ui, t("Saving", "儲存"));
+        heading(ui, tr(Msg::MainPageSaving));
         let shared = &mut *cx.shared;
         let zone = shared.settings.general.zone();
         let output = &mut shared.settings.output;
-        card(ui, t("Location", "位置"), |ui| {
+        card(ui, tr(Msg::MainLocation), |ui| {
             let choose = |s: &mut Settings, dir| s.output.directory = Some(dir);
             options::location(ui, output, &shared.paths.pictures, &shared.proxy, choose);
         });
         let next = output.counter + 1;
-        card(ui, t("File name", "檔名"), |ui| options::file_name(ui, output, zone, next));
-        card(ui, t("Format", "格式"), |ui| {
+        card(ui, tr(Msg::MainFileName), |ui| options::file_name(ui, output, zone, next));
+        card(ui, tr(Msg::MainFormat), |ui| {
             options::format(ui, output);
             options::thumbnail(ui, output);
         });
-        card(ui, t("Compression", "壓縮"), |ui| options::compression(ui, &mut output.compression));
+        card(ui, tr(Msg::MainCompression), |ui| options::compression(ui, &mut output.compression));
     }
 
     fn hotkeys(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
-        heading(ui, t("Hotkeys", "快速鍵"));
+        heading(ui, tr(Msg::MainPageHotkeys));
         let shared = &mut *cx.shared;
         if shared.session == Session::Wayland {
-            let text = t(
-                "Wayland does not let programs register hotkeys. Bind the commands below in your desktop's keyboard settings instead.",
-                "Wayland 不允許程式自行註冊快速鍵。請在桌面環境的鍵盤設定中，將按鍵綁定到下列指令。",
-            );
+            let text = tr(Msg::MainWaylandHotkeysHint);
             ui.label(text);
             let line = |ui: &mut egui::Ui, label: &str, command: String| {
                 ui.horizontal(|ui| {
@@ -424,12 +421,12 @@ impl Main {
             }
             return;
         }
-        card(ui, t("Work everywhere, also while PickPic is in the tray", "在任何程式中都有效"), |ui| {
+        card(ui, tr(Msg::MainHotkeysGlobalHint), |ui| {
             egui::Grid::new("hotkeys").num_columns(3).spacing(vec2(16.0, 8.0)).show(ui, |ui| {
                 for action in Action::ALL {
                     ui.label(action.label());
                     let text = shared.settings.hotkeys.entry(action).or_default();
-                    let field = egui::TextEdit::singleline(text).hint_text(t("none", "無"));
+                    let field = egui::TextEdit::singleline(text).hint_text(tr(Msg::HotkeysNone));
                     if ui.add_sized([200.0, 26.0], field).lost_focus() {
                         shared.proxy.send_event(Command::ApplyHotkeys).ok();
                     }
@@ -440,32 +437,26 @@ impl Main {
                 }
             });
         });
-        ui.weak(t(
-            "Examples: PrintScreen, Ctrl+Shift+4, Alt+F9, Super+S",
-            "範例：PrintScreen、Ctrl+Shift+4、Alt+F9、Super+S",
-        ));
+        ui.weak(tr(Msg::MainHotkeysExamples));
     }
 
     fn upload(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let shared = &mut *cx.shared;
-        heading_with(ui, t("Upload", "上傳"), |ui| {
-            let hint = t("Shows what is on the clipboard first", "會先顯示剪貼簿的內容");
-            let button = ui.button(t("Upload text or the clipboard…", "上傳文字或剪貼簿…"));
+        heading_with(ui, tr(Msg::CommonUpload), |ui| {
+            let hint = tr(Msg::MainUploadClipboardHint);
+            let button = ui.button(tr(Msg::MainUploadClipboardBtn));
             if button.on_hover_text(hint).clicked() {
                 shared.send(Command::RunAsIs(Trigger::Action(Action::UploadClipboard)));
             }
         });
-        card(ui, t("Destination", "目的地"), |ui| {
+        card(ui, tr(Msg::MainDestination), |ui| {
             let chosen = &mut shared.settings.upload.destination;
-            ui.radio_value(chosen, String::new(), t("None", "不上傳"));
+            ui.radio_value(chosen, String::new(), tr(Msg::MainDestinationNone));
             ui.radio_value(chosen, "Imgur".into(), "Imgur");
             if chosen == "Imgur" {
                 ui.indent("imgur", |ui| {
                     field(ui, "Client ID", &mut shared.settings.upload.imgur_client_id);
-                    ui.weak(t(
-                        "Create one for your own use at api.imgur.com/oauth2/addclient.",
-                        "請到 api.imgur.com/oauth2/addclient 申請自己的 Client ID。",
-                    ));
+                    ui.weak(tr(Msg::MainImgurHint));
                 });
             }
             self.servers.rows(ui, shared);
@@ -475,7 +466,7 @@ impl Main {
                     let chosen = &mut shared.settings.upload.destination;
                     ui.radio_value(chosen, uploader.name.clone(), &uploader.name);
                     ui.weak(&uploader.request_url);
-                    if ui.small_button(t("Remove", "移除")).clicked() {
+                    if ui.small_button(tr(Msg::CommonRemove)).clicked() {
                         removed = Some((path.clone(), uploader.name.clone()));
                     }
                 });
@@ -493,7 +484,7 @@ impl Main {
         self.servers.form(ui, shared);
         ui.horizontal(|ui| {
             self.servers.add_button(ui, shared);
-            if ui.button(t("Import ShareX uploader (.sxcu)…", "匯入 ShareX 上傳設定 (.sxcu)…")).clicked() {
+            if ui.button(tr(Msg::MainImportSxcu)).clicked() {
                 let proxy = shared.proxy.clone();
                 std::thread::spawn(move || {
                     let dialog = rfd::FileDialog::new().add_filter("ShareX custom uploader", &["sxcu"]);
@@ -503,11 +494,8 @@ impl Main {
                 });
             }
         });
-        ui.checkbox(&mut shared.settings.upload.open_url, t("Open the link after uploading", "上傳後開啟連結"));
-        ui.weak(t(
-            "Uploaded images may be visible to anyone who has the link.",
-            "上傳後，任何取得連結的人都可能看到圖片。",
-        ));
+        ui.checkbox(&mut shared.settings.upload.open_url, tr(Msg::MainOpenLinkAfter));
+        ui.weak(tr(Msg::MainUploadedPublicHint));
     }
 
     /// Used in file names and the history.
@@ -515,18 +503,18 @@ impl Main {
         let label = |zone: Zone| offset_label(&zone.now());
         let mut custom = !general.timezone.is_empty();
         ui.horizontal(|ui| {
-            let system = format!("{} ({})", t("Follow the system", "跟隨系統"), label(Zone::System));
+            let system = fmt::main_timezone_system(label(Zone::System));
             if ui.radio_value(&mut custom, false, system).clicked() {
                 general.timezone.clear();
             }
-            if ui.radio_value(&mut custom, true, t("Choose:", "自訂：")).clicked() && general.timezone.is_empty() {
+            if ui.radio_value(&mut custom, true, tr(Msg::MainTimezoneChoose)).clicked() && general.timezone.is_empty() {
                 general.timezone = "UTC".to_owned();
             }
             let button = ui.add_enabled(custom, egui::Button::new(format!("{} …", general.timezone)));
             let popup = egui::Popup::menu(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
             popup.show(|ui| {
                 ui.set_width(300.0);
-                let hint = t("City, or an offset such as UTC+8", "城市英文名稱，或 UTC+8 這類時差");
+                let hint = tr(Msg::MainTimezoneHint);
                 let field =
                     ui.add(egui::TextEdit::singleline(&mut self.zone_search).margin(vec2(8.0, 5.0)).hint_text(hint));
                 if !field.has_focus() {
@@ -559,20 +547,20 @@ impl Main {
             });
         });
         if Zone::parse(&general.timezone).is_none() {
-            ui.colored_label(DANGER, t("Unknown time zone; the system's is used", "無法辨識的時區，改用系統時區"));
+            ui.colored_label(DANGER, tr(Msg::MainTimezoneUnknown));
         }
         let now = general.zone().now();
-        let text = t("Used for file names, folders and the history. Now:", "用於檔名、資料夾與歷史紀錄。現在：");
-        ui.weak(format!("{text} {} {}", now.format("%Y-%m-%d %H:%M"), offset_label(&now)));
+        let stamp = format!("{} {}", now.format("%Y-%m-%d %H:%M"), offset_label(&now));
+        ui.weak(fmt::main_timezone_now(stamp));
     }
 
     fn general(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
-        heading(ui, t("General", "一般"));
+        heading(ui, tr(Msg::MainPageGeneral));
         let shared = &mut *cx.shared;
-        card(ui, t("Appearance", "外觀"), |ui| {
+        card(ui, tr(Msg::MainAppearance), |ui| {
             let general = &mut shared.settings.general;
             ui.horizontal(|ui| {
-                ui.label(tr(Key::GeneralLanguage));
+                ui.label(tr(Msg::GeneralLanguage));
                 egui::ComboBox::from_id_salt("language").selected_text(general.language.label()).show_ui(ui, |ui| {
                     for language in Language::ALL {
                         ui.selectable_value(&mut general.language, language, language.label());
@@ -580,52 +568,46 @@ impl Main {
                 });
             });
             if general.language != Language::Auto && !pickpic_core::text::can_display(general.language.resolve("")) {
-                ui.weak(tr(Key::GeneralLanguageFontMissing));
+                ui.weak(tr(Msg::GeneralLanguageFontMissing));
             }
             ui.horizontal(|ui| {
-                ui.label(t("Theme", "主題"));
-                ui.selectable_value(&mut general.theme, Theme::Dark, t("Dark", "深色"));
-                ui.selectable_value(&mut general.theme, Theme::Light, t("Light", "淺色"));
+                ui.label(tr(Msg::MainTheme));
+                ui.selectable_value(&mut general.theme, Theme::Dark, tr(Msg::MainThemeDark));
+                ui.selectable_value(&mut general.theme, Theme::Light, tr(Msg::MainThemeLight));
             });
         });
-        card(ui, t("Time zone", "時區"), |ui| self.time_zone(ui, &mut shared.settings.general));
-        card(ui, t("Startup", "啟動"), |ui| {
-            if ui.checkbox(&mut self.autostart, t("Start with the computer", "開機時自動啟動")).changed() {
+        card(ui, tr(Msg::MainTimezone), |ui| self.time_zone(ui, &mut shared.settings.general));
+        card(ui, tr(Msg::MainStartup), |ui| {
+            if ui.checkbox(&mut self.autostart, tr(Msg::MainAutostart)).changed() {
                 if let Err(e) = pickpic_platform::set_autostart(self.autostart) {
                     shared.send(Command::Failed(format!("{e:#}")));
                 }
                 self.autostart = pickpic_platform::autostart();
             }
             let general = &mut shared.settings.general;
-            ui.checkbox(&mut general.start_hidden, t("Start without this window", "啟動時不顯示主視窗"));
+            ui.checkbox(&mut general.start_hidden, tr(Msg::MainStartHidden));
             let enabled = shared.tray;
-            let label = t("Keep running in the tray when closed", "關閉視窗後繼續在系統匣執行");
+            let label = tr(Msg::MainCloseToTray);
             ui.add_enabled(enabled, egui::Checkbox::new(&mut general.close_to_tray, label));
             if !enabled {
-                ui.weak(t(
-                    "This desktop has no system tray, so closing the window quits.",
-                    "此桌面環境沒有系統匣，關閉視窗即結束程式。",
-                ));
+                ui.weak(tr(Msg::MainNoTrayHint));
             }
         });
-        card(ui, t("Reading text", "辨識文字"), |ui| {
-            let label = t("Show the text in a window, to check and change it", "顯示結果視窗，可檢查並修改");
+        card(ui, tr(Msg::MainReadingTextCard), |ui| {
+            let label = tr(Msg::MainShowTextWindow);
             ui.checkbox(&mut shared.settings.general.show_text, label);
             ui.add_space(4.0);
             sites(ui, &mut shared.settings.sites);
         });
-        card(ui, t("About", "關於"), |ui| {
+        card(ui, tr(Msg::MainAbout), |ui| {
             ui.label(format!("PickPic v{}", env!("CARGO_PKG_VERSION")));
             ui.label("Copyright (C) Yu-Hsiung Chiu");
-            ui.weak(t(
-                "GNU General Public License version 3 (GPL-3.0-only)",
-                "GNU 通用公共授權條款第 3 版（GPL-3.0-only）",
-            ));
+            ui.weak(tr(Msg::MainLicense));
             if ui.link("https://github.com/yhchiu/PickPic").clicked() {
                 tasks::open_external("https://github.com/yhchiu/PickPic");
             }
         });
-        if ui.button(t("Quit PickPic", "結束 PickPic")).clicked() {
+        if ui.button(tr(Msg::MainQuitPickpic)).clicked() {
             shared.send(Command::Quit);
         }
     }
@@ -633,7 +615,7 @@ impl Main {
 
 /// Where the window with the text can send it.
 fn sites(ui: &mut egui::Ui, sites: &mut Vec<Site>) {
-    ui.label(t("Buttons that open a site with the text:", "把文字送到網站的按鈕："));
+    ui.label(tr(Msg::MainLookupSitesLabel));
     let mut removed = None;
     for (index, site) in sites.iter_mut().enumerate() {
         ui.push_id(index, |ui| {
@@ -646,7 +628,7 @@ fn sites(ui: &mut egui::Ui, sites: &mut Vec<Site>) {
                 let color = (!site.is_usable()).then_some(DANGER);
                 let address = egui::TextEdit::singleline(&mut site.url).desired_width(400.0);
                 ui.add(address.text_color_opt(color).hint_text("https://www.example.com/?q={text}"));
-                if ui.button(t("Remove", "移除")).clicked() {
+                if ui.button(tr(Msg::CommonRemove)).clicked() {
                     removed = Some(index);
                 }
             });
@@ -656,17 +638,14 @@ fn sites(ui: &mut egui::Ui, sites: &mut Vec<Site>) {
         sites.remove(index);
     }
     ui.horizontal(|ui| {
-        if ui.button(t("Add a site", "新增網站")).clicked() {
-            sites.push(Site { name: t("Site", "網站").to_owned(), url: String::new() });
+        if ui.button(tr(Msg::MainAddSite)).clicked() {
+            sites.push(Site { name: tr(Msg::MainDefaultSite).to_owned(), url: String::new() });
         }
-        if *sites != Site::usual() && ui.button(t("Back to the usual ones", "還原預設")).clicked() {
+        if *sites != Site::usual() && ui.button(tr(Msg::MainResetSites)).clicked() {
             *sites = Site::usual();
         }
     });
-    ui.weak(t(
-        "{text} is replaced by the text and {language} by the language of this program. Nothing is sent before you click such a button.",
-        "{text} 會換成文字，{language} 會換成本程式的語言。按下按鈕之前不會送出任何內容。",
-    ));
+    ui.weak(tr(Msg::MainLookupSitesHint));
 }
 
 impl View for Main {
@@ -727,13 +706,13 @@ fn load_thumbnail(shared: &Shared, entry: &Entry) {
 /// Fits on a tile.
 fn short_label(action: Action) -> &'static str {
     match action {
-        Action::Monitor => t("Monitor", "目前螢幕"),
-        Action::Window => t("Window", "作用中視窗"),
-        Action::Scrolling => t("Scrolling", "捲動擷取"),
-        Action::Record => t("Record", "螢幕錄影"),
-        Action::ScanQr => t("QR code", "掃描 QR Code"),
-        Action::ReadText => t("Read text", "辨識文字"),
-        Action::PinRegion => t("Pin region", "釘選區域"),
+        Action::Monitor => tr(Msg::MainShortMonitor),
+        Action::Window => tr(Msg::MainShortWindow),
+        Action::Scrolling => tr(Msg::MainShortScrolling),
+        Action::Record => tr(Msg::MainShortRecord),
+        Action::ScanQr => tr(Msg::MainShortQr),
+        Action::ReadText => tr(Msg::MainReadText),
+        Action::PinRegion => tr(Msg::MainShortPin),
         other => other.label(),
     }
 }

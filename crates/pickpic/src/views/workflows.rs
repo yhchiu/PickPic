@@ -5,7 +5,7 @@ use crate::app::{Command, Shared};
 use crate::gui::DANGER;
 use egui::vec2;
 use pickpic_core::config::{Action, Output, Settings, Trigger, Workflow};
-use pickpic_core::i18n::t;
+use pickpic_core::i18n::{tr, Msg};
 use pickpic_platform::Session;
 
 /// What to enter in a terminal or the keyboard settings of the desktop.
@@ -18,7 +18,7 @@ pub fn buttons(ui: &mut egui::Ui, shared: &Shared) {
         return;
     }
     ui.horizontal_wrapped(|ui| {
-        ui.weak(t("Workflows", "工作流程"));
+        ui.weak(tr(Msg::MainPageWorkflows));
         for workflow in &shared.settings.workflows {
             run_button(ui, shared, workflow, &workflow.name);
         }
@@ -38,11 +38,8 @@ fn run_button(ui: &mut egui::Ui, shared: &Shared, workflow: &Workflow, label: &s
 }
 
 pub fn page(ui: &mut egui::Ui, shared: &mut Shared) {
-    heading(ui, t("Workflows", "工作流程"));
-    ui.label(t(
-        "A workflow is a way to capture with a hotkey and settings of its own. Whatever is not switched on follows the general settings.",
-        "工作流程是帶有專屬快速鍵與設定的擷取方式。沒有勾選的項目會跟隨一般設定。",
-    ));
+    heading(ui, tr(Msg::MainPageWorkflows));
+    ui.label(tr(Msg::WorkflowsIntro));
     ui.add_space(6.0);
     // Taken out, so the general settings stay readable beside them.
     let mut workflows = std::mem::take(&mut shared.settings.workflows);
@@ -71,9 +68,9 @@ pub fn page(ui: &mut egui::Ui, shared: &mut Shared) {
         shared.send(Command::ApplyHotkeys);
     }
     shared.settings.workflows = workflows;
-    if ui.button(t("Add a workflow", "新增工作流程")).clicked() {
+    if ui.button(tr(Msg::WorkflowsAdd)).clicked() {
         let taken = |s: &Settings, name: &str| s.workflow(name).is_some();
-        let name = shared.settings.free_name(t("Workflow", "工作流程"), taken);
+        let name = shared.settings.free_name(tr(Msg::WorkflowsDefaultName), taken);
         let after_capture = Some(shared.settings.after_capture.clone());
         shared.settings.workflows.push(Workflow { name, after_capture, ..Workflow::default() });
     }
@@ -83,7 +80,7 @@ pub fn page(ui: &mut egui::Ui, shared: &mut Shared) {
 fn general_part(ui: &mut egui::Ui, shared: &Shared, workflow: &mut Workflow, names: &[String]) -> bool {
     let mut remove = false;
     egui::Grid::new("workflow").num_columns(2).spacing(vec2(14.0, 8.0)).show(ui, |ui| {
-        ui.label(t("Name", "名稱"));
+        ui.label(tr(Msg::CommonName));
         ui.horizontal(|ui| {
             let taken = |name: &str| names.iter().any(|n| n == name);
             if let Some(name) = name_field(ui, "name", &workflow.name, taken) {
@@ -91,11 +88,11 @@ fn general_part(ui: &mut egui::Ui, shared: &Shared, workflow: &mut Workflow, nam
                 shared.send(Command::ApplyHotkeys);
             }
             ui.add_space(20.0);
-            run_button(ui, shared, workflow, t("Start", "開始"));
+            run_button(ui, shared, workflow, tr(Msg::CommonStart));
             remove = remove_button(ui, "remove");
         });
         ui.end_row();
-        ui.label(t("Action", "動作"));
+        ui.label(tr(Msg::WorkflowsAction));
         let chosen = &mut workflow.action;
         egui::ComboBox::from_id_salt("action").width(200.0).height(400.0).selected_text(chosen.label()).show_ui(
             ui,
@@ -107,12 +104,12 @@ fn general_part(ui: &mut egui::Ui, shared: &Shared, workflow: &mut Workflow, nam
         );
         ui.end_row();
         if shared.session == Session::Wayland {
-            ui.label(t("Command", "指令"));
+            ui.label(tr(Msg::WorkflowsCommand));
             ui.monospace(command(&workflow.name));
         } else {
-            ui.label(t("Hotkey", "快速鍵"));
+            ui.label(tr(Msg::WorkflowsHotkey));
             ui.horizontal(|ui| {
-                let field = egui::TextEdit::singleline(&mut workflow.hotkey).hint_text(t("none", "無"));
+                let field = egui::TextEdit::singleline(&mut workflow.hotkey).hint_text(tr(Msg::HotkeysNone));
                 if ui.add(field.desired_width(200.0)).lost_focus() {
                     shared.send(Command::ApplyHotkeys);
                 }
@@ -135,15 +132,15 @@ fn own_settings(ui: &mut egui::Ui, shared: &Shared, workflow: &mut Workflow) {
         Action::ColorPicker | Action::ScanQr | Action::ReadText | Action::PinRegion | Action::Ruler
     );
     let names = [
-        t("After a capture", "擷取之後"),
-        t("Options", "選項"),
-        t("Saving", "儲存"),
-        t("Recording", "錄影"),
-        t("Upload destination", "上傳目的地"),
+        tr(Msg::MainAfterCapture),
+        tr(Msg::MainOptions),
+        tr(Msg::MainPageSaving),
+        tr(Msg::MainRecording),
+        tr(Msg::WorkflowsDestination),
     ];
     let mut added = [false; 5];
     ui.horizontal_wrapped(|ui| {
-        ui.label(t("Own settings:", "自訂設定："));
+        ui.label(tr(Msg::WorkflowsOwnSettings));
         added[0] = toggle(ui, files, &mut workflow.after_capture, &general.after_capture, names[0]);
         added[1] = toggle(ui, !recording, &mut workflow.capture, &general.capture, names[1]);
         let output = Output { counter: 0, ..general.output.clone() };
@@ -176,7 +173,7 @@ fn own_settings(ui: &mut egui::Ui, shared: &Shared, workflow: &mut Workflow) {
             if !recording {
                 options::format(ui, output);
                 options::thumbnail(ui, output);
-                ui.collapsing(t("Compression", "壓縮"), |ui| options::compression(ui, &mut output.compression));
+                ui.collapsing(tr(Msg::MainCompression), |ui| options::compression(ui, &mut output.compression));
             }
         });
     }
@@ -186,7 +183,7 @@ fn own_settings(ui: &mut egui::Ui, shared: &Shared, workflow: &mut Workflow) {
     if let Some(chosen) = &mut workflow.destination {
         part(4).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.selectable_value(chosen, String::new(), t("None", "不上傳"));
+                ui.selectable_value(chosen, String::new(), tr(Msg::MainDestinationNone));
                 ui.selectable_value(chosen, "Imgur".to_owned(), "Imgur");
                 for server in &shared.settings.servers {
                     ui.selectable_value(chosen, server.name.clone(), &server.name);

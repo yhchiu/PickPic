@@ -10,7 +10,7 @@ use crate::tasks::{self, Meta};
 use egui::{pos2, vec2, Color32, CursorIcon, Event, Key, Modifiers, PointerButton, Pos2, Sense, Stroke, StrokeKind};
 use pickpic_core::annotate::{pt, Document, Kind, Pt};
 use pickpic_core::config::{AfterCapture, Settings};
-use pickpic_core::i18n::t;
+use pickpic_core::i18n::{fmt, tr, Msg};
 use pickpic_core::preset::{Effect, Placement, Preset};
 use pickpic_core::stamps::Stamp;
 use pickpic_core::{Rect, RgbaImage};
@@ -120,7 +120,7 @@ impl Editor {
 
     /// The effects to change. They have to have some name, for messages.
     fn draft(&self, settings: &Settings) -> Preset {
-        let new = || Preset { name: t("Image effects", "圖片效果").to_owned(), steps: Vec::new() };
+        let new = || Preset { name: tr(Msg::CommonImageEffects).to_owned(), steps: Vec::new() };
         self.preset(settings).cloned().unwrap_or_else(new)
     }
 
@@ -228,36 +228,36 @@ impl Editor {
             self.notes.tool_buttons(ui, cx);
             let (rect, response, color) = icon_button(ui, false, true);
             draw_tool(ui.painter(), rect, Tool::Draw(Kind::Image), color);
-            if response.on_hover_text(t("Insert a picture (I)", "插入圖片 (I)")).clicked() {
+            if response.on_hover_text(tr(Msg::EditorInsertPicture)).clicked() {
                 choose_picture(cx);
             }
             ui.separator();
             self.notes.undo_buttons(ui);
             ui.spacing_mut().item_spacing.x = 4.0;
             ui.separator();
-            if ui.button(t("Copy", "複製")).clicked() {
+            if ui.button(tr(Msg::CommonCopy)).clicked() {
                 self.copy(cx);
             }
-            if ui.button(t("Save", "儲存")).clicked() {
+            if ui.button(tr(Msg::CommonSave)).clicked() {
                 self.save(cx);
             }
-            if ui.button(t("Save as…", "另存新檔…")).clicked() {
+            if ui.button(tr(Msg::CommonSaveAs)).clicked() {
                 let image = Arc::new(self.notes.export());
                 cx.shared.send(Command::SaveAs(image, self.meta(), self.effects.clone()));
             }
-            if ui.button(t("Upload", "上傳")).clicked() {
+            if ui.button(tr(Msg::CommonUpload)).clicked() {
                 self.finish(cx, AfterCapture { upload: true, notify: true, ..AfterCapture::NOTHING });
             }
-            if ui.button(t("Pin", "釘選")).clicked() {
+            if ui.button(tr(Msg::CommonPin)).clicked() {
                 self.finish(cx, AfterCapture { pin: true, ..AfterCapture::NOTHING });
             }
             let (rect, response, color) = icon_button(ui, false, true);
             draw_printer(ui.painter(), rect, color);
-            if response.on_hover_text(t("Print (Ctrl+P)", "列印 (Ctrl+P)")).clicked() {
+            if response.on_hover_text(tr(Msg::EditorPrintShortcut)).clicked() {
                 self.print(cx);
             }
-            let done = egui::Button::new(egui::RichText::new(t("Done", "完成")).color(ON_ACCENT).strong());
-            let hint = t("Run the usual after-capture tasks and close", "執行平常的擷取後動作並關閉");
+            let done = egui::Button::new(egui::RichText::new(tr(Msg::CommonDone)).color(ON_ACCENT).strong());
+            let hint = tr(Msg::EditorDoneHint);
             if ui.add(done.fill(ACCENT)).on_hover_text(hint).clicked() {
                 let settings = cx.shared.settings.with(self.meta.workflow.as_deref());
                 let tasks = AfterCapture { open_editor: false, ..settings.after_capture };
@@ -274,16 +274,8 @@ impl Editor {
         ui.horizontal(|ui| {
             ui.set_min_height(28.0);
             let (hint, apply) = match self.notes.tool() {
-                Tool::Crop => {
-                    (t("Drag the area to keep.", "拖曳選取要保留的範圍。"), t("Apply crop (Enter)", "套用裁切 (Enter)"))
-                }
-                Tool::CutOut => (
-                    t(
-                        "Drag across what to remove, down for rows or sideways for columns.",
-                        "拖過要移除的部分：往下拖移除橫列，往旁邊拖移除直欄。",
-                    ),
-                    t("Cut out (Enter)", "剪掉 (Enter)"),
-                ),
+                Tool::Crop => (tr(Msg::EditorCropHint), tr(Msg::EditorApplyCrop)),
+                Tool::CutOut => (tr(Msg::EditorCutStripHint), tr(Msg::EditorCutOut)),
                 _ => {
                     self.notes.style_controls(ui);
                     ("", "")
@@ -298,7 +290,7 @@ impl Editor {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let (w, h) = self.live.placement().size;
                 ui.weak(format!("{w} × {h}"));
-                let fit = ui.selectable_label(self.zoom.is_none(), t("Fit", "符合視窗"));
+                let fit = ui.selectable_label(self.zoom.is_none(), tr(Msg::EditorFit));
                 if fit.on_hover_text("Ctrl+0").clicked() {
                     (self.zoom, self.pan) = (None, egui::Vec2::ZERO);
                 }
@@ -314,17 +306,14 @@ impl Editor {
         if !self.effects.is_empty() || self.own.is_some() {
             let (rect, response, color) = icon_button(ui, self.preview, true);
             draw_eye(ui.painter(), rect, color);
-            if response.on_hover_text(t("Show the effects here", "在這裡顯示效果")).clicked() {
+            if response.on_hover_text(tr(Msg::EditorShowEffectsHere)).clicked() {
                 self.preview = !self.preview;
             }
         }
-        let hint = t(
-            "Applied when you save, copy, upload or finish. Until then you can draw below them",
-            "儲存、複製、上傳或完成時才真正套用，在那之前都可以繼續標註",
-        );
+        let hint = tr(Msg::EditorEffectsAppliedHint);
         let edit = |ui: &mut egui::Ui| {
             ui.separator();
-            if ui.button(t("Edit the effects…", "編輯圖片效果…")).clicked() {
+            if ui.button(tr(Msg::EditorEditEffects)).clicked() {
                 cx.shared.send(Command::ShowPage(Page::Effects));
                 ui.close();
             }
@@ -332,7 +321,7 @@ impl Editor {
         let before = self.effects.clone();
         let (rect, response, color) = icon_button(ui, self.adjusting, true);
         draw_sliders(ui.painter(), rect, color);
-        if response.on_hover_text(t("Adjust the effects for this picture", "為這張圖片調整效果")).clicked() {
+        if response.on_hover_text(tr(Msg::EditorAdjustEffects)).clicked() {
             self.adjusting = !self.adjusting;
         }
         let presets = &cx.shared.settings.effects;
@@ -341,7 +330,7 @@ impl Editor {
             self.own = None;
         }
         if ui.available_width() > 70.0 {
-            ui.weak(t("Effects", "圖片效果"));
+            ui.weak(tr(Msg::EditorEffectsLabel));
         }
     }
 
@@ -357,9 +346,9 @@ impl Editor {
         let settings = &cx.shared.settings;
         let mut draft = self.draft(settings);
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
-            let title = if saved { self.effects.as_str() } else { t("Image effects", "圖片效果") };
+            let title = if saved { self.effects.as_str() } else { tr(Msg::CommonImageEffects) };
             ui.label(egui::RichText::new(title).strong());
-            ui.weak(t("Changes are for this picture only.", "這裡的調整只影響這張圖片。"));
+            ui.weak(tr(Msg::EditorOwnEffectsHint));
             ui.add_space(6.0);
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 let (proxy, window) = (&cx.shared.proxy, cx.window.id());
@@ -374,10 +363,10 @@ impl Editor {
     fn keep_effects(&mut self, ui: &mut egui::Ui, cx: &mut Cx, saved: bool) {
         let changed = self.own.is_some();
         let mut button = |able: bool, label: &str| ui.add_enabled(changed && able, egui::Button::new(label));
-        let hint = t("Also for later captures", "以後的擷取也會用調整後的效果");
-        let save = button(saved, t("Save to the set", "存回這一組")).on_hover_text(hint);
-        let add = button(true, t("Save as a new set", "存成新的一組"));
-        let undo = button(true, t("Undo the changes", "取消調整"));
+        let hint = tr(Msg::EditorSaveToSetHint);
+        let save = button(saved, tr(Msg::EditorSaveToSet)).on_hover_text(hint);
+        let add = button(true, tr(Msg::EditorSaveAsNewSet));
+        let undo = button(true, tr(Msg::EditorUndoChanges));
         let Some(own) = &mut self.own else { return };
         if save.clicked() {
             let own = own.clone();
@@ -388,7 +377,7 @@ impl Editor {
             cx.shared.send(Command::EffectsChanged);
         }
         if add.clicked() {
-            let base = if saved { own.name.as_str() } else { t("Effects", "效果") };
+            let base = if saved { own.name.as_str() } else { tr(Msg::EffectsDefaultName) };
             let taken = |s: &Settings, name: &str| s.effects.iter().any(|preset| preset.name == name);
             own.name = cx.shared.settings.free_name(base, taken);
             self.effects.clone_from(&own.name);
@@ -498,7 +487,7 @@ impl Editor {
     fn explain(&self, painter: &egui::Painter, area: egui::Rect, presets: &[Preset]) {
         let known = self.own.is_some() || presets.iter().any(|preset| preset.name == self.effects);
         let missing = !self.effects.is_empty() && !known;
-        let gone = || format!("{}: {}", t("These image effects do not exist", "找不到這組圖片效果"), self.effects);
+        let gone = || fmt::config_missing_effects(&self.effects);
         let Some(reason) = missing.then(gone).or(self.live.failure().map(ToOwned::to_owned)) else { return };
         let width = area.width() - 48.0;
         let words = painter.layout(reason, egui::FontId::proportional(14.0), Color32::WHITE, width);
@@ -562,7 +551,7 @@ fn draw_sliders(painter: &egui::Painter, r: egui::Rect, color: Color32) {
 fn choose_picture(cx: &Cx) {
     let (proxy, window) = (cx.shared.proxy.clone(), cx.window.id());
     std::thread::spawn(move || {
-        let name = t("Pictures", "圖片");
+        let name = tr(Msg::CommonPictures);
         let dialog = rfd::FileDialog::new().add_filter(name, &PICTURE_FILES);
         if let Some(path) = dialog.pick_file() {
             let _ = proxy.send_event(Command::Insert(window, path));
@@ -572,7 +561,7 @@ fn choose_picture(cx: &Cx) {
 
 impl View for Editor {
     fn title(&self) -> Option<String> {
-        Some(format!("PickPic — {}", t("Editor", "編輯器")))
+        Some(format!("PickPic — {}", tr(Msg::AppTitleEditor)))
     }
 
     fn as_any(&mut self) -> &mut dyn std::any::Any {

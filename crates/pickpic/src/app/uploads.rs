@@ -9,7 +9,7 @@ use crate::views::send::SendWindow;
 use crate::views::small::Toast;
 use anyhow::{ensure, Context as _, Result};
 use pickpic_core::config::{Action, Settings, Upload};
-use pickpic_core::i18n::t;
+use pickpic_core::i18n::{fmt, tr, Msg};
 use pickpic_core::server::{Problem, Protocol, Server, Tested};
 use pickpic_core::transfer::{Cancelled, Pace, Progress, Stage};
 use pickpic_core::upload::{Uploaded, Uploader};
@@ -62,8 +62,8 @@ impl Transfer {
     fn new(delivery: &Delivery) -> Self {
         let name = match &delivery.payload {
             Payload::File(path) => path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
-            Payload::Image(_) => t("Picture", "圖片").to_owned(),
-            Payload::Text(_) => t("Text", "文字").to_owned(),
+            Payload::Image(_) => tr(Msg::CommonPicture).to_owned(),
+            Payload::Text(_) => tr(Msg::CommonText).to_owned(),
         };
         let leaves_parts =
             matches!(&delivery.destination, Destination::Server(server) if server.protocol != Protocol::S3);
@@ -88,15 +88,10 @@ impl Transfer {
         );
         let detail = match (remains, self.progress.stage()) {
             (false, _) => name.clone(),
-            (true, Stage::Waiting) => {
-                format!("{name} {} {destination}", t("was sent already, and may be on", "已全部送出，可能已存到"))
-            }
-            (true, _) => {
-                let place = t("An incomplete file may be left on", "不完整的檔案可能還留在");
-                format!("{place} {destination}{}{name}", t(": ", "："))
-            }
+            (true, Stage::Waiting) => fmt::uploads_cancelled_sent_maybe_on(name, destination),
+            (true, _) => fmt::uploads_cancelled_incomplete(destination, name),
         };
-        Toast::new(t("Upload cancelled", "已取消上傳"), detail)
+        Toast::new(tr(Msg::UploadsCancelled), detail)
     }
 }
 
@@ -113,10 +108,10 @@ impl Shared {
 
     pub fn destination(&self, upload: &Upload) -> Result<Destination> {
         let name = upload.destination.as_str();
-        ensure!(!name.is_empty(), t("No upload destination is chosen", "尚未選擇上傳目的地").to_owned());
+        ensure!(!name.is_empty(), tr(Msg::UploadsNoDestination).to_owned());
         if name == "Imgur" {
             let id = upload.imgur_client_id.trim();
-            ensure!(!id.is_empty(), t("The Imgur Client ID is missing", "尚未填寫 Imgur Client ID").to_owned());
+            ensure!(!id.is_empty(), tr(Msg::UploadsMissingImgurId).to_owned());
             return Ok(Destination::Web(Uploader::imgur(id).into()));
         }
         if let Some(server) = self.settings.servers.iter().find(|s| s.name == name) {
@@ -149,7 +144,7 @@ impl App {
     /// Shows it first. `image` is what is in the file, as far as that is known.
     pub(super) fn propose(&mut self, target: &ActiveEventLoop, proposal: Proposal, image: Option<Arc<RgbaImage>>) {
         let preview = confirm::preview(&proposal.payload, image);
-        let title = format!("PickPic — {}", t("Upload", "上傳"));
+        let title = format!("PickPic — {}", tr(Msg::CommonUpload));
         let attributes = self.in_front(target, &title, ConfirmWindow::SIZE);
         let Some(window) = self.open(target, attributes, Box::new(ConfirmWindow::new(proposal))) else { return };
         let proxy = self.shared.proxy.clone();
@@ -181,9 +176,9 @@ impl App {
         }
         let toast = if let Payload::File(path) = payload {
             let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            Toast { target: Some(path), ..Toast::new(t("Saved, not uploaded", "已儲存，沒有上傳"), name) }
+            Toast { target: Some(path), ..Toast::new(tr(Msg::UploadsSavedNotUploaded), name) }
         } else {
-            Toast::new(t("Not uploaded", "沒有上傳"), "")
+            Toast::new(tr(Msg::UploadsNotUploaded), "")
         };
         self.show_toast(target, Toast { image: window.picture(), ..toast });
     }
@@ -207,7 +202,7 @@ impl App {
         if !transfer.quiet {
             self.panel_hidden = false;
             if self.shared.session == Session::Wayland {
-                self.show_toast(target, Toast::new(t("Uploading…", "上傳中…"), &transfer.destination));
+                self.show_toast(target, Toast::new(tr(Msg::UploadsUploadingEllipsis), &transfer.destination));
             }
         }
         self.shared.transfers.push(transfer);
@@ -329,7 +324,7 @@ impl App {
     /// It was too late to cancel it. The link may be needed to remove the file.
     fn uploaded_anyway(&mut self, target: &ActiveEventLoop, delivery: &Delivery, uploaded: Uploaded) {
         log::info!("too late to cancel the upload to {}", delivery.destination.name());
-        let mut toast = Toast::new(t("Too late to cancel, it is uploaded", "來不及取消，檔案已上傳"), &uploaded.url);
+        let mut toast = Toast::new(tr(Msg::UploadsTooLateToCancel), &uploaded.url);
         toast.target = is_web(&uploaded.url).then(|| uploaded.url.clone().into());
         self.remember_link(delivery, uploaded);
         self.show_toast(target, toast);
@@ -344,7 +339,7 @@ impl App {
 
     fn upload_ended(&mut self, target: &ActiveEventLoop, delivery: &Delivery, result: Result<Uploaded>) {
         let file = if let Payload::File(path) = &delivery.payload { Some(path.clone()) } else { None };
-        let failed = |e| format!("{}: {e:#}", t("Upload failed", "上傳失敗"));
+        let failed = |e: anyhow::Error| fmt::uploads_failed(format!("{e:#}"));
         let uploaded = match (result, delivery.auto) {
             (Ok(uploaded), _) => uploaded,
             (Err(e), None) => return self.fail(target, failed(e)),
@@ -355,7 +350,7 @@ impl App {
             return self.auto_done(target, run, file, None);
         }
         self.shared.clipboard.set_text(&uploaded.url);
-        let mut toast = Toast::new(t("Uploaded, link copied", "上傳完成，已複製連結"), &uploaded.url);
+        let mut toast = Toast::new(tr(Msg::UploadsDoneLinkCopied), &uploaded.url);
         if is_web(&uploaded.url) {
             if delivery.settings.upload.open_url {
                 tasks::open_external(&uploaded.url);

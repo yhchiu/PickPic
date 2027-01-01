@@ -6,7 +6,7 @@ use crate::gui::{Cx, ACCENT, DANGER, ON_ACCENT};
 use egui::{pos2, vec2, Color32, CursorIcon, Event, Key, Modifiers, PointerButton, Pos2, Sense, Stroke, StrokeKind};
 use pickpic_core::annotate::{pt, Document, Item, Kind, Pt, Style};
 use pickpic_core::figures::{self, Shape, Stamp};
-use pickpic_core::i18n::t;
+use pickpic_core::i18n::{tr, Msg};
 use pickpic_core::numbering::Numbering;
 use pickpic_core::stamps::Stamp as OwnStamp;
 use pickpic_core::{Rect, RgbaImage};
@@ -28,24 +28,24 @@ impl Tool {
     fn all(shape: Kind, stamp: Kind) -> [(Tool, Key, &'static str); 18] {
         use Tool::{Crop, CutOut, Draw, Select};
         [
-            (Select, Key::V, t("Select and move", "選取與移動")),
-            (Draw(Kind::Rect), Key::R, t("Rectangle", "矩形")),
-            (Draw(Kind::Ellipse), Key::E, t("Ellipse", "橢圓")),
-            (Draw(shape), Key::S, t("Shapes", "圖形")),
-            (Draw(Kind::Line), Key::L, t("Line", "直線")),
-            (Draw(Kind::Arrow), Key::A, t("Arrow", "箭頭")),
-            (Draw(Kind::Pen), Key::P, t("Freehand", "手繪")),
-            (Draw(Kind::Highlight), Key::H, t("Highlighter", "螢光筆")),
-            (Draw(Kind::Text), Key::T, t("Text", "文字")),
-            (Draw(Kind::Step), Key::N, t("Numbered step", "步驟編號")),
-            (Draw(stamp), Key::M, t("Stamps", "圖章")),
-            (Draw(Kind::Blur), Key::B, t("Blur", "模糊")),
-            (Draw(Kind::Pixelate), Key::X, t("Pixelate", "馬賽克")),
-            (Draw(Kind::Erase), Key::D, t("Smart eraser", "智慧橡皮擦")),
-            (Draw(Kind::Magnify), Key::G, t("Magnifying glass", "放大鏡")),
-            (Draw(Kind::Spotlight), Key::O, t("Spotlight", "聚光燈")),
-            (Crop, Key::C, t("Crop", "裁切")),
-            (CutOut, Key::U, t("Cut out a strip", "剪掉中段")),
+            (Select, Key::V, tr(Msg::AnnotatorSelectMove)),
+            (Draw(Kind::Rect), Key::R, tr(Msg::AnnotatorRectangle)),
+            (Draw(Kind::Ellipse), Key::E, tr(Msg::AnnotatorEllipse)),
+            (Draw(shape), Key::S, tr(Msg::AnnotatorShapes)),
+            (Draw(Kind::Line), Key::L, tr(Msg::AnnotatorLine)),
+            (Draw(Kind::Arrow), Key::A, tr(Msg::AnnotatorArrow)),
+            (Draw(Kind::Pen), Key::P, tr(Msg::AnnotatorFreehand)),
+            (Draw(Kind::Highlight), Key::H, tr(Msg::AnnotatorHighlighter)),
+            (Draw(Kind::Text), Key::T, tr(Msg::CommonText)),
+            (Draw(Kind::Step), Key::N, tr(Msg::AnnotatorNumberedStep)),
+            (Draw(stamp), Key::M, tr(Msg::AnnotatorStamps)),
+            (Draw(Kind::Blur), Key::B, tr(Msg::AnnotatorBlur)),
+            (Draw(Kind::Pixelate), Key::X, tr(Msg::AnnotatorPixelate)),
+            (Draw(Kind::Erase), Key::D, tr(Msg::AnnotatorSmartEraser)),
+            (Draw(Kind::Magnify), Key::G, tr(Msg::AnnotatorMagnifier)),
+            (Draw(Kind::Spotlight), Key::O, tr(Msg::AnnotatorSpotlight)),
+            (Crop, Key::C, tr(Msg::AnnotatorCrop)),
+            (CutOut, Key::U, tr(Msg::AnnotatorCutStrip)),
         ]
     }
 }
@@ -365,10 +365,9 @@ impl Annotator {
     }
 
     pub fn undo_buttons(&mut self, ui: &mut egui::Ui) {
-        for (redo, possible, hint) in [
-            (false, self.doc.can_undo(), t("Undo (Ctrl+Z)", "復原 (Ctrl+Z)")),
-            (true, self.doc.can_redo(), t("Redo (Ctrl+Y)", "重做 (Ctrl+Y)")),
-        ] {
+        for (redo, possible, hint) in
+            [(false, self.doc.can_undo(), tr(Msg::AnnotatorUndo)), (true, self.doc.can_redo(), tr(Msg::AnnotatorRedo))]
+        {
             let (rect, response, color) = icon_button(ui, false, possible);
             draw_undo(ui.painter(), rect, redo, color);
             if response.on_hover_text(hint).clicked() && possible {
@@ -416,7 +415,7 @@ impl Annotator {
             self.choose(Tool::Draw(kind));
             ui.close();
         }
-        ui.weak(t("Double-click a shape to write in it", "雙擊畫好的圖形可在裡面輸入文字"));
+        ui.weak(tr(Msg::AnnotatorShapeWriteHint));
     }
 
     fn stamp_gallery(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
@@ -437,7 +436,7 @@ impl Annotator {
                 }
             }
         });
-        ui.weak(t("Double-click a text stamp to change its words", "雙擊蓋好的文字章可修改文字"));
+        ui.weak(tr(Msg::AnnotatorTextStampHint));
         self.own_gallery(ui, cx);
     }
 
@@ -473,16 +472,16 @@ impl Annotator {
             return;
         }
         ui.horizontal(|ui| {
-            if ui.button(t("Add pictures of your own…", "加入自己的圖片…")).clicked() {
+            if ui.button(tr(Msg::AnnotatorAddOwnPictures)).clicked() {
                 choose_stamps(cx);
                 ui.close();
             }
             if any {
-                ui.toggle_value(&mut self.removing, t("Remove", "移除"));
+                ui.toggle_value(&mut self.removing, tr(Msg::CommonRemove));
             }
         });
         if self.removing {
-            ui.colored_label(DANGER, t("Click one to remove it", "點選要移除的圖章"));
+            ui.colored_label(DANGER, tr(Msg::AnnotatorClickToRemove));
         }
     }
 
@@ -492,7 +491,7 @@ impl Annotator {
             (Some(item), _) => item.kind,
             (None, Tool::Draw(kind)) => kind,
             _ => {
-                ui.label(t("Click an annotation to change it.", "點選標註即可修改。"));
+                ui.label(tr(Msg::AnnotatorClickToChange));
                 return;
             }
         };
@@ -504,23 +503,20 @@ impl Annotator {
         match kind {
             Kind::Blur | Kind::Pixelate => {
                 let mut strength = self.style.strength;
-                ui.label(t("Strength", "強度"));
+                ui.label(tr(Msg::AnnotatorStrength));
                 if ui.add(egui::Slider::new(&mut strength, 3..=60)).changed() {
                     self.restyle(|s| s.strength = strength);
                 }
                 return;
             }
             Kind::Erase => {
-                let hint = t(
-                    "Drag around what should disappear; the colors around it cover it.",
-                    "拖曳框住要抹掉的內容，會用周圍的顏色蓋過。",
-                );
+                let hint = tr(Msg::AnnotatorEraserHint);
                 ui.label(hint);
                 return;
             }
             Kind::Spotlight => {
                 let mut dark = self.style.dark;
-                ui.label(t("Darkness around it", "周圍變暗"));
+                ui.label(tr(Msg::AnnotatorDarknessAround));
                 if ui.add(egui::Slider::new(&mut dark, 10..=95).suffix(" %")).changed() {
                     self.style.dark = dark;
                     self.doc.darken(dark);
@@ -539,20 +535,20 @@ impl Annotator {
         }
         if let Kind::Stamp(_) = kind {
             let mut size = self.style.stamp_size;
-            ui.label(t("Size", "大小"));
+            ui.label(tr(Msg::CommonSize));
             if ui.add(egui::Slider::new(&mut size, 16.0..=400.0).step_by(1.0)).changed() {
                 self.restyle(|s| s.stamp_size = size);
             }
         } else if !kind.is_placed() && kind != Kind::Highlight {
             let mut width = self.style.width;
-            ui.label(t("Width", "粗細"));
+            ui.label(tr(Msg::AnnotatorStrokeWidth));
             if ui.add(egui::Slider::new(&mut width, 1.0..=40.0).step_by(1.0)).changed() {
                 self.restyle(|s| s.width = width);
             }
         }
         if kind == Kind::Magnify {
             let mut times = self.style.times;
-            ui.label(t("Enlarge", "放大"));
+            ui.label(tr(Msg::AnnotatorEnlarge));
             if ui.add(egui::Slider::new(&mut times, 1.5..=8.0).step_by(0.5).suffix("×")).changed() {
                 self.restyle(|s| s.times = times);
             }
@@ -563,7 +559,7 @@ impl Annotator {
         let written = |i: usize| self.typing.is_some() || !self.doc.items()[i].text.is_empty();
         if kind.is_placed() || (kind.is_figure() && self.selected.is_some_and(written)) {
             let mut size = self.style.font_size;
-            ui.label(t("Text size", "字級"));
+            ui.label(tr(Msg::AnnotatorTextSize));
             if ui.add(egui::Slider::new(&mut size, 8.0..=160.0).step_by(1.0)).changed() {
                 self.restyle(|s| s.font_size = size);
             }
@@ -575,7 +571,7 @@ impl Annotator {
         let selected = self.selected.filter(|i| self.doc.items().get(*i).is_some());
         let before = selected.map_or(self.style.stamp_size, |i| self.doc.items()[i].longer_side());
         let mut size = before.round();
-        ui.label(t("Size", "大小"));
+        ui.label(tr(Msg::CommonSize));
         // Never outside the range, which would change it.
         let range = 16.0_f32.min(size)..=1000.0_f32.max(size);
         if ui.add(egui::Slider::new(&mut size, range).logarithmic(true).step_by(1.0)).changed() {
@@ -589,7 +585,7 @@ impl Annotator {
             }
         }
         if selected.is_some() {
-            ui.label(t("Dragging a corner works as well.", "也可以拖曳角落調整。"));
+            ui.label(tr(Msg::AnnotatorDragCornerHint));
         }
     }
 
@@ -612,13 +608,10 @@ impl Annotator {
         let typed = |text: &str| numbering.parse(text).map(f64::from);
         let first = self.doc.first_step(numbering);
         let mut start = first.unwrap_or(self.first_step).max(*numbering.starts().start());
-        ui.label(t("From", "起始"));
+        ui.label(tr(Msg::AnnotatorStepFrom));
         let field = egui::DragValue::new(&mut start).range(numbering.starts()).speed(0.05);
         let field = field.custom_formatter(|n, _| shown(n)).custom_parser(typed).update_while_editing(false);
-        let hint = t(
-            "Where the steps start. Those that are there move along. Drag, or click to type",
-            "步驟從哪個編號開始，已經放上的會一起改。可左右拖曳，或點一下輸入",
-        );
+        let hint = tr(Msg::AnnotatorStepFromHint);
         if ui.add(field).on_hover_text(hint).changed() {
             self.first_step = start;
             if first.is_some_and(|first| first != start) {
@@ -658,12 +651,12 @@ impl Annotator {
 
     fn fill_controls(&mut self, ui: &mut egui::Ui) {
         let mut filled = self.style.fill.is_some();
-        if ui.checkbox(&mut filled, t("Fill", "填滿")).changed() {
+        if ui.checkbox(&mut filled, tr(Msg::AnnotatorFill)).changed() {
             self.restyle(|s| s.fill = filled.then_some(s.color));
         }
         if let Some(mut fill) = self.style.fill {
             let button = ui.color_edit_button_srgb(&mut fill);
-            if button.on_hover_text(t("Color of the inside", "內部顏色")).changed() {
+            if button.on_hover_text(tr(Msg::AnnotatorFillColor)).changed() {
                 self.restyle(|s| s.fill = Some(fill));
             }
         }
@@ -874,7 +867,7 @@ impl Annotator {
         let popup = egui::Area::new(ui.scope_id().with("typing")).order(egui::Order::Foreground).fixed_pos(at);
         popup.constrain(true).show(ui.ctx(), |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
-                let hint = t("Type here · Esc to finish", "在此輸入文字 · Esc 完成");
+                let hint = tr(Msg::AnnotatorTypeHere);
                 let field = egui::TextEdit::multiline(&mut text).desired_rows(1).desired_width(260.0).hint_text(hint);
                 let response = ui.add(field);
                 if !response.has_focus() {
@@ -942,7 +935,7 @@ fn grid<'a>(
 fn choose_stamps(cx: &Cx) {
     let (proxy, window) = (cx.shared.proxy.clone(), cx.window.id());
     std::thread::spawn(move || {
-        let dialog = rfd::FileDialog::new().add_filter(t("Pictures", "圖片"), &PICTURE_FILES);
+        let dialog = rfd::FileDialog::new().add_filter(tr(Msg::CommonPictures), &PICTURE_FILES);
         if let Some(files) = dialog.pick_files() {
             let _ = proxy.send_event(Command::AddStamps(window, files));
         }

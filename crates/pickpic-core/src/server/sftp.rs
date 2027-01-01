@@ -1,7 +1,7 @@
 //! Uploads over SSH.
 
 use super::{encode, Login, Place, Problem, Remote, Server};
-use crate::i18n::{tr, Key};
+use crate::i18n::{tr, Msg};
 use crate::transfer::{Cancelled, Progress};
 use crate::upload::Source;
 use anyhow::{anyhow, bail, ensure, Context as _, Result};
@@ -73,7 +73,7 @@ async fn agent() -> Result<Agent, KeyError> {
 }
 
 fn load_key(file: &str, passphrase: Option<&str>) -> Result<PrivateKey> {
-    ensure!(!file.trim().is_empty(), tr(Key::ServerSftpNoKeyFile));
+    ensure!(!file.trim().is_empty(), tr(Msg::ServerSftpNoKeyFile));
     let mut path = PathBuf::from(file.trim());
     if let (Ok(rest), Some(home)) = (path.strip_prefix("~"), std::env::home_dir()) {
         path = home.join(rest);
@@ -105,21 +105,21 @@ async fn log_in(session: &mut Handle<Check>, server: &Server, password: Option<&
             }
             let possible = [MethodKind::Password, MethodKind::KeyboardInteractive];
             let possible = remaining_methods.is_empty() || possible.iter().any(|m| remaining_methods.contains(m));
-            ensure!(possible, tr(Key::ServerSftpNoPasswords));
+            ensure!(possible, tr(Msg::ServerSftpNoPasswords));
             bail!(Problem::Password { refused: true })
         }
         Login::Key => {
             let key = Arc::new(load_key(&server.key_file, password)?);
             let hash = session.best_supported_rsa_hash().await?.flatten();
             let result = session.authenticate_publickey(user, PrivateKeyWithHashAlg::new(key, hash)).await?;
-            ensure!(result.success(), tr(Key::ServerSftpKeyRefused));
+            ensure!(result.success(), tr(Msg::ServerSftpKeyRefused));
             Ok(())
         }
         Login::Agent => {
-            let missing = || tr(Key::ServerSftpNoAgent);
+            let missing = || tr(Msg::ServerSftpNoAgent);
             let mut agent = agent().await.with_context(missing)?;
             let keys = agent.request_identities().await.with_context(missing)?;
-            ensure!(!keys.is_empty(), tr(Key::ServerSftpAgentEmpty));
+            ensure!(!keys.is_empty(), tr(Msg::ServerSftpAgentEmpty));
             let hash = session.best_supported_rsa_hash().await?.flatten();
             for key in keys {
                 let key = key.public_key().into_owned();
@@ -128,7 +128,7 @@ async fn log_in(session: &mut Handle<Check>, server: &Server, password: Option<&
                     return Ok(());
                 }
             }
-            bail!(tr(Key::ServerSftpAgentRefused))
+            bail!(tr(Msg::ServerSftpAgentRefused))
         }
     }
 }
@@ -143,7 +143,7 @@ async fn answer(session: &mut Handle<Check>, user: &str, password: &str) -> Resu
             KeyboardInteractiveAuthResponse::Failure { .. } => return Ok(false),
             KeyboardInteractiveAuthResponse::InfoRequest { prompts, .. } => prompts,
         };
-        let more = tr(Key::ServerSftpExtraAuth);
+        let more = tr(Msg::ServerSftpExtraAuth);
         ensure!(prompts.len() <= 1, "{more}");
         let answers = prompts.iter().map(|_| password.to_owned()).collect();
         step = session.authenticate_keyboard_interactive_respond(answers).await?;
@@ -206,7 +206,7 @@ impl Sftp {
         };
         log_in(&mut session, server, password).await?;
         let channel = session.channel_open_session().await?;
-        let unavailable = || tr(Key::ServerSftpUnavailable);
+        let unavailable = || tr(Msg::ServerSftpUnavailable);
         channel.request_subsystem(true, "sftp").await.with_context(unavailable)?;
         let config = SftpConfig { request_timeout_secs: PATIENCE.as_secs(), ..SftpConfig::default() };
         let files = SftpSession::new_with_config(channel.into_stream(), config).await.with_context(unavailable)?;

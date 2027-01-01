@@ -4,7 +4,7 @@ use super::{fit, shrink, FULL};
 use crate::app::{Command, Proxy};
 use crate::gui::{Cx, View, ACCENT, DANGER, ON_ACCENT};
 use egui::{pos2, vec2, Color32, Event, Key, Modifiers, RichText, Sense, Stroke, StrokeKind};
-use pickpic_core::i18n::t;
+use pickpic_core::i18n::{fmt, tr, Msg};
 use pickpic_core::print::{Layout, Orientation, PrintOptions};
 use pickpic_core::{output, Rect, RgbaImage};
 use pickpic_platform::{Paper, PrintJob};
@@ -124,12 +124,12 @@ impl PrintWindow {
     }
 
     fn choices(&mut self, ui: &mut egui::Ui) {
-        ui.label(t("Printer", "印表機"));
+        ui.label(tr(Msg::PrintPrinter));
         match self.printers.as_ref().and_then(|slot| slot.get()) {
             None => drop(ui.spinner()),
             Some(Err(reason)) => drop(ui.colored_label(DANGER, reason)),
             Some(Ok((names, _))) if names.is_empty() => {
-                ui.colored_label(DANGER, t("No printer was found", "找不到印表機"));
+                ui.colored_label(DANGER, tr(Msg::PrintNoPrinter));
             }
             Some(Ok((names, _))) => {
                 let chosen = self.printer().unwrap_or_default();
@@ -144,7 +144,7 @@ impl PrintWindow {
             }
         }
         ui.add_space(6.0);
-        ui.label(t("Paper", "紙張"));
+        ui.label(tr(Msg::PrintPaper));
         match self.papers.as_ref().and_then(|(_, slot)| slot.get()) {
             None if self.papers.is_some() => drop(ui.spinner()),
             None => drop(ui.weak("—")),
@@ -175,26 +175,23 @@ impl PrintWindow {
         });
         ui.add_space(6.0);
         egui::Grid::new("numbers").num_columns(2).spacing(vec2(12.0, 8.0)).show(ui, |ui| {
-            ui.label(t("Copies", "份數"));
+            ui.label(tr(Msg::PrintCopies));
             ui.add(egui::DragValue::new(&mut self.copies).range(1..=999).speed(0.05));
             ui.end_row();
-            ui.label(t("Margin", "邊界"));
+            ui.label(tr(Msg::PrintMargin));
             let margin = egui::DragValue::new(&mut self.options.margin).range(0..=PrintOptions::WIDEST_MARGIN);
             ui.add(margin.suffix(" mm").speed(0.1));
             ui.end_row();
         });
         ui.add_space(6.0);
-        ui.checkbox(&mut self.options.enlarge, t("Enlarge to the page", "放大到整頁"));
-        let hint = t(
-            "Only the width has to fit. For long pages, which would be too small to read otherwise",
-            "只縮放到符合頁寬。適合很長的網頁，否則會小到看不清楚",
-        );
-        ui.checkbox(&mut self.options.several_pages, t("Continue on more pages", "分成多頁")).on_hover_text(hint);
+        ui.checkbox(&mut self.options.enlarge, tr(Msg::PrintEnlarge));
+        let hint = tr(Msg::PrintSeveralPagesHint);
+        ui.checkbox(&mut self.options.several_pages, tr(Msg::PrintSeveralPages)).on_hover_text(hint);
         if cfg!(windows) {
             ui.add_space(6.0);
             let printer = self.printer();
-            let button = egui::Button::new(t("Printer settings…", "印表機設定…"));
-            let hint = t("Such as both sides, trays and colors", "例如雙面、紙匣與彩色");
+            let button = egui::Button::new(tr(Msg::PrintSettings));
+            let hint = tr(Msg::PrintSettingsHint);
             if ui.add_enabled(!self.busy && printer.is_some(), button).on_hover_text(hint).clicked() {
                 let (own, proxy, window) = (self.own.clone(), cx.shared.proxy.clone(), cx.window.id());
                 (self.busy, self.failure) = (true, None);
@@ -208,7 +205,7 @@ impl PrintWindow {
 
     fn buttons(&mut self, ui: &mut egui::Ui, layout: Option<Result<&Layout, &String>>, cx: &Cx) {
         ui.horizontal(|ui| {
-            let label = RichText::new(t("Print", "列印")).color(ON_ACCENT).strong();
+            let label = RichText::new(tr(Msg::CommonPrint)).color(ON_ACCENT).strong();
             let ready = matches!(layout, Some(Ok(_))) && !self.busy;
             let button = ui.add_enabled(ready, egui::Button::new(label).fill(ACCENT));
             let key = ready && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::P));
@@ -221,7 +218,8 @@ impl PrintWindow {
                 ui.spinner();
             } else if let Some(Ok(layout)) = layout.filter(|_| self.failure.is_none()) {
                 let count = layout.parts.len();
-                ui.weak(format!("{count} {}", if count == 1 { t("page", "頁") } else { t("pages", "頁") }));
+                let pages = if count == 1 { fmt::print_page_one(count) } else { fmt::print_page_other(count) };
+                ui.weak(pages);
             }
         });
         let unsuitable = layout.and_then(Result::err);
@@ -289,7 +287,7 @@ impl PrintWindow {
 
 impl View for PrintWindow {
     fn title(&self) -> Option<String> {
-        Some(format!("PickPic — {}", t("Print", "列印")))
+        Some(format!("PickPic — {}", tr(Msg::CommonPrint)))
     }
 
     fn as_any(&mut self) -> &mut dyn std::any::Any {

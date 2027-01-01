@@ -14,7 +14,7 @@ use egui::{
 };
 use pickpic_core::annotate::{pt, Document, Pt};
 use pickpic_core::config::{Action, AfterCapture};
-use pickpic_core::i18n::t;
+use pickpic_core::i18n::{fmt, tr, Msg};
 use pickpic_core::{spacing, Rect, RgbaImage};
 use pickpic_platform::Desktop;
 use std::cell::RefCell;
@@ -479,10 +479,10 @@ impl Overlay {
                     notes.undo_buttons(ui);
                     ui.separator();
                     for (button, hint) in [
-                        (Button::Cancel, t("Cancel", "取消")),
-                        (Button::Edit, t("Continue in the editor", "在編輯器繼續")),
-                        (Button::Copy, t("Only copy (Ctrl+C)", "只複製 (Ctrl+C)")),
-                        (Button::Save, t("Only save (Ctrl+S)", "只存檔 (Ctrl+S)")),
+                        (Button::Cancel, tr(Msg::CommonCancel)),
+                        (Button::Edit, tr(Msg::OverlayContinueEditor)),
+                        (Button::Copy, tr(Msg::OverlayOnlyCopy)),
+                        (Button::Save, tr(Msg::OverlayOnlySave)),
                     ] {
                         let (rect, response, color) = icon_button(ui, false, true);
                         button.draw(ui.painter(), rect, color);
@@ -491,9 +491,9 @@ impl Overlay {
                         }
                     }
                     ui.add_space(4.0);
-                    let name = if pin { t("Pin", "釘選") } else { t("Done", "完成") };
+                    let name = if pin { tr(Msg::CommonPin) } else { tr(Msg::CommonDone) };
                     let done = egui::Button::new(egui::RichText::new(name).color(ON_ACCENT).strong()).fill(ACCENT);
-                    if ui.add(done).on_hover_text(t("Enter", "Enter 鍵")).clicked() {
+                    if ui.add(done).on_hover_text(tr(Msg::OverlayEnterKey)).clicked() {
                         clicked = Some(Button::Done);
                     }
                 });
@@ -503,15 +503,9 @@ impl Overlay {
                     if notes.has_selected() || notes.tool() != Tool::Select {
                         notes.style_controls(ui);
                     } else if adding {
-                        ui.label(t(
-                            "Drag to add another region or choose a tool · Enter to finish · Esc removes the last one",
-                            "再拖曳可加選區域，或選一個工具開始標註 · Enter 完成 · Esc 移除最後一個",
-                        ));
+                        ui.label(tr(Msg::OverlayHintMulti));
                     } else {
-                        ui.label(t(
-                            "Choose a tool to draw, or drag the edges to adjust · Enter to finish · Esc to reselect",
-                            "選一個工具開始標註，或拖曳邊框調整範圍 · Enter 完成 · Esc 重新選取",
-                        ));
+                        ui.label(tr(Msg::OverlayHintAdjust));
                     }
                 });
             });
@@ -541,57 +535,29 @@ impl Overlay {
 
     fn hint(&self, painter: &egui::Painter, screen: egui::Rect, s: &Selection, pointer: Pos2) {
         let hint = match s.purpose {
-            Action::ColorPicker => t("Click to copy the color · Esc to cancel", "點一下複製顏色 · Esc 取消").to_owned(),
-            Action::Ruler if s.selector.is_adjusting() => t(
-                "Enter to copy the size · drag the edges or use the arrows to adjust · Esc to start over",
-                "Enter 複製尺寸 · 拖曳邊框或用方向鍵微調 · Esc 重新測量",
-            )
-            .to_owned(),
-            Action::Ruler if s.edges => t(
-                "Click to measure up to the edges, or drag · E for windows · M for the magnifier · Esc to close",
-                "點一下量到邊緣，或拖曳測量 · E 改為偵測視窗 · M 切換放大鏡 · Esc 關閉",
-            )
-            .to_owned(),
-            Action::Ruler => t(
-                "Drag to measure or click a window · E to find edges · M for the magnifier · Esc to close",
-                "拖曳測量，或點一下測量視窗 · E 自動偵測邊緣 · M 切換放大鏡 · Esc 關閉",
-            )
-            .to_owned(),
-            _ if s.selector.is_adjusting() => t(
-                "Enter or double-click to finish · arrows to nudge · Esc to reselect",
-                "Enter 或雙擊完成 · 方向鍵微調 · Esc 重新選取",
-            )
-            .to_owned(),
-            Action::Scrolling => t(
-                "Click the window to capture or drag over the part that scrolls · mouse wheel for parts of the window · Esc ends it early",
-                "點一下要擷取的視窗，或拖曳選取會捲動的部分 · 滾輪可縮小到視窗的一部分 · 捲動中按 Esc 可提前完成",
-            )
-            .to_owned(),
+            Action::ColorPicker => tr(Msg::OverlayHintColor).to_owned(),
+            Action::Ruler if s.selector.is_adjusting() => tr(Msg::OverlayHintRulerDone).to_owned(),
+            Action::Ruler if s.edges => tr(Msg::OverlayHintRulerEdges).to_owned(),
+            Action::Ruler => tr(Msg::OverlayHintRulerWindows).to_owned(),
+            _ if s.selector.is_adjusting() => tr(Msg::OverlayHintConfirmSize).to_owned(),
+            Action::Scrolling => tr(Msg::OverlayHintScroll).to_owned(),
             _ => {
                 let mut parts = if s.selector.inside {
-                    vec![
-                        t("Drag to select or click what is marked", "拖曳選取區域，或點一下選取框起的部分"),
-                        t("mouse wheel for larger or smaller", "滾輪換大換小"),
-                        t("E for windows only", "E 只選視窗"),
-                    ]
+                    vec![tr(Msg::OverlayHintDragMarked), tr(Msg::OverlayHintWheel), tr(Msg::OverlayHintEWindows)]
                 } else {
-                    vec![t("Drag to select or click a window", "拖曳選取區域，或點一下選取視窗")]
+                    vec![tr(Msg::OverlayHintDragWindow)]
                 };
                 if s.inside.is_some() && !s.selector.inside {
-                    parts.push(t("E for parts of windows", "E 選取視窗的一部分"));
+                    parts.push(tr(Msg::OverlayHintEParts));
                 }
                 if s.selector.multiple {
-                    parts.push(t("Ctrl for several", "按住 Ctrl 可選多個"));
+                    parts.push(tr(Msg::OverlayHintCtrlMulti));
                 }
                 if s.has_notes() {
-                    parts.push(if s.selector.quick {
-                        t("A to draw on it first", "A 選取後先標註")
-                    } else {
-                        t("A to finish at once", "A 選取後直接完成")
-                    });
+                    parts.push(if s.selector.quick { tr(Msg::OverlayHintADraw) } else { tr(Msg::OverlayHintAFinish) });
                 }
-                parts.push(t("M for the magnifier", "M 切換放大鏡"));
-                parts.push(t("Esc to cancel", "Esc 取消"));
+                parts.push(tr(Msg::OverlayHintMMagnifier));
+                parts.push(tr(Msg::OverlayHintEscCancel));
                 parts.join(" · ")
             }
         };
@@ -922,7 +888,7 @@ impl Overlay {
 /// Length and angle, for the ruler.
 pub fn diagonal(rect: Rect) -> String {
     let (length, degrees) = rect.diagonal();
-    format!("{} {length:.1} · {degrees:.1}°", t("diagonal", "對角線"))
+    fmt::overlay_diagonal(format!("{length:.1}"), format!("{degrees:.1}"))
 }
 
 /// Length of the longest marks of the ruler, in points.

@@ -31,7 +31,7 @@ use pickpic_core::annotate::Document;
 use pickpic_core::batch::{self, Batch};
 use pickpic_core::config::{Action, AfterCapture, Language, Paths, RecordFormat, Settings, Trigger, Workflow};
 use pickpic_core::history::{Entry, History};
-use pickpic_core::i18n::{self, t};
+use pickpic_core::i18n::{self, fmt, tr, Msg};
 use pickpic_core::ocr::Progress;
 use pickpic_core::output::{self, Format};
 use pickpic_core::server::{Server, Tested};
@@ -717,7 +717,7 @@ impl App {
                 Some(window) => vec![window.rect],
                 None => {
                     self.restore_main(target);
-                    return self.fail(target, t("There is no active window to capture", "找不到作用中的視窗"));
+                    return self.fail(target, tr(Msg::AutoNoActiveWindow));
                 }
             },
             Action::LastRegion => self.last_region.clone(),
@@ -793,7 +793,7 @@ impl App {
         if self.overlays.is_empty() {
             self.selection = None;
             self.restore_main(target);
-            return self.fail(target, t("The selection window cannot be opened", "無法開啟選取視窗"));
+            return self.fail(target, tr(Msg::AppSelectionOpenFailed));
         }
         let first = self.overlays[0];
         selection.borrow_mut().focused = Some(first);
@@ -847,7 +847,7 @@ impl App {
                 self.shared.clipboard.set_text(hex(color));
                 let swatch = RgbaImage::from_pixel(72, 72, output::rgb(color[0], color[1], color[2]));
                 let detail = format!("RGB {}, {}, {}", color[0], color[1], color[2]);
-                let title = format!("{} {}", hex(color), t("copied", "已複製"));
+                let title = fmt::app_copied_item(hex(color));
                 self.show_toast(target, Toast { image: Some(Arc::new(swatch)), ..Toast::new(title, detail) });
             }
             return;
@@ -855,7 +855,7 @@ impl App {
         if purpose == Action::Ruler {
             let size = format!("{} × {}", rect.w, rect.h);
             self.shared.clipboard.set_text(&size);
-            let title = format!("{size} {}", t("copied", "已複製"));
+            let title = fmt::app_copied_item(&size);
             return self.show_toast(target, Toast::new(title, diagonal(rect)));
         }
         let pin = purpose == Action::PinRegion && tasks.is_none();
@@ -884,12 +884,12 @@ impl App {
         match purpose {
             Action::ScanQr => match pickpic_core::qr::decode(&image) {
                 found if found.is_empty() => {
-                    self.fail(target, t("No QR code was found in this region", "這個區域內找不到 QR Code"));
+                    self.fail(target, tr(Msg::AppQrNotFound));
                 }
                 found => {
                     let text = found.join("\n");
                     self.shared.clipboard.set_text(&text);
-                    let mut toast = Toast::new(t("QR code copied", "已複製 QR Code 內容"), &text);
+                    let mut toast = Toast::new(tr(Msg::AppQrCopied), &text);
                     // Only links open on click; anything else is just text.
                     toast.target = upload::is_http(&text).then(|| text.into());
                     self.show_toast(target, toast);
@@ -1048,7 +1048,7 @@ impl App {
         if meta.open && !tasks.save_file {
             return self.fail(target, reason);
         }
-        let failure = format!("{} — {reason}", t("Kept without its effects", "已保留沒有效果的原圖"));
+        let failure = fmt::app_kept_without_effects(&reason);
         self.save(Job { image, meta, tasks: AfterCapture::save_only(), failure: Some(failure) });
     }
 
@@ -1091,10 +1091,10 @@ impl App {
         if (tasks.notify && !tasks.upload) || remark.is_some() {
             let title = match (&path, tasks.copy_image) {
                 _ if remark.is_some() => remark.unwrap_or_default(),
-                (Some(_), _) if tasks.copy_file && !tasks.copy_path => t("Saved, file copied", "已儲存並複製檔案"),
-                (Some(_), true) => t("Saved and copied", "已儲存並複製"),
-                (Some(_), false) => t("Saved", "已儲存"),
-                (None, true) => t("Copied", "已複製"),
+                (Some(_), _) if tasks.copy_file && !tasks.copy_path => tr(Msg::AppSavedFileCopied),
+                (Some(_), true) => tr(Msg::AppSavedAndCopied),
+                (Some(_), false) => tr(Msg::AppSaved),
+                (None, true) => tr(Msg::CommonCopied),
                 (None, false) => return,
             };
             let name = path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
@@ -1162,9 +1162,9 @@ impl App {
         } else if tasks.notify {
             let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
             let title = if tasks.copy_file && !tasks.copy_path {
-                t("Recording saved, file copied", "錄影已儲存並複製檔案")
+                tr(Msg::AppRecordingSavedFileCopied)
             } else {
-                t("Recording saved", "錄影已儲存")
+                tr(Msg::AppRecordingSaved)
             };
             let toast = Toast { target: Some(path), ..Toast::new(title, name) };
             self.show_toast(target, toast);
@@ -1204,14 +1204,17 @@ impl App {
         let Some(batch) = self.shared.batch.take() else { return };
         let Applied { saved, failed } = applied;
         failed.iter().for_each(|reason| log::error!("{} — {reason}", batch.name));
-        let count = format!("{} / {}{}", saved.len(), batch.total, t(" files", " 個檔案"));
+        let count = fmt::app_batch_progress_files(saved.len(), batch.total);
         let (title, detail) = match &failed[..] {
-            [] if batch.progress.is_stopped() => (t("Cancelled", "已取消"), format!("{count} — {}", batch.name)),
-            [] => (t("Image effects applied", "已套用圖片效果"), format!("{count} — {}", batch.name)),
+            [] if batch.progress.is_stopped() => (tr(Msg::AppCancelled), format!("{count} — {}", batch.name)),
+            [] => (tr(Msg::AppEffectsApplied), format!("{count} — {}", batch.name)),
             [first, rest @ ..] => {
-                let more = format!("{}{}{}", t(" and ", "，另有 "), rest.len(), t(" more", " 個"));
-                let more = if rest.is_empty() { String::new() } else { more };
-                (t("Some files did not work", "部分檔案沒有成功"), format!("{count}\n{first}{more}"))
+                let detail = if rest.is_empty() {
+                    format!("{count}\n{first}")
+                } else {
+                    format!("{count}\n{}", fmt::app_batch_and_more(first, rest.len()))
+                };
+                (tr(Msg::AppSomeFilesFailed), detail)
             }
         };
         let folder = saved.first().and_then(|path| path.parent()).map(Path::to_owned);
@@ -1232,7 +1235,7 @@ impl App {
         let least = (1110.0_f64.min(screen.0 * 0.9), 520.0_f64.min(screen.1 * 0.8));
         let (w, h) = doc.size();
         let (w, h) = (w as f64 + 40.0, h as f64 + 130.0);
-        let title = format!("PickPic — {}", t("Editor", "編輯器"));
+        let title = format!("PickPic — {}", tr(Msg::AppTitleEditor));
         let attributes = self
             .attributes(&title, Style::Normal)
             .with_inner_size(LogicalSize::new(w.min(screen.0 * 0.85).max(least.0), h.min(screen.1 * 0.8).max(least.1)));
@@ -1258,7 +1261,7 @@ impl App {
         let progress = Arc::new(Progress::default());
         let proxy = self.shared.proxy.clone();
         if !self.shared.settings.general.show_text {
-            self.show_toast(target, Toast::new(t("Reading the text…", "辨識文字中…"), ""));
+            self.show_toast(target, Toast::new(tr(Msg::AppReadingText), ""));
             // There is no other way to get it.
             return reading::start(image, progress, None, true, proxy);
         }
@@ -1267,7 +1270,7 @@ impl App {
     }
 
     fn open_text(&mut self, target: &ActiveEventLoop, view: TextWindow) -> Option<WindowId> {
-        let title = format!("PickPic — {}", t("Text", "文字"));
+        let title = format!("PickPic — {}", tr(Msg::CommonText));
         let size = LogicalSize::new(560.0, 380.0);
         let attributes = self.attributes(&title, Style::Normal).with_inner_size(size);
         self.open(target, attributes, Box::new(view))
@@ -1300,9 +1303,9 @@ impl App {
         }
         match text {
             Ok(text) if text.is_empty() => {
-                self.fail(target, t("No text was found in this picture", "圖片內找不到文字"));
+                self.fail(target, tr(Msg::AppNoTextFound));
             }
-            Ok(text) => self.show_toast(target, Toast::new(t("Text copied", "已複製文字"), text)),
+            Ok(text) => self.show_toast(target, Toast::new(tr(Msg::AppTextCopied), text)),
             Err(e) => self.fail(target, format!("{e:#}")),
         }
     }
@@ -1324,7 +1327,7 @@ impl App {
         }
         let mut view = CombineWindow::new(self.shared.settings.combine.clone());
         view.add(files);
-        let title = format!("PickPic — {}", t("Combine pictures", "合併圖片"));
+        let title = format!("PickPic — {}", tr(Msg::CombineTitle));
         let attributes = self.attributes(&title, Style::Normal).with_inner_size(LogicalSize::new(860.0, 600.0));
         self.open(target, attributes, Box::new(view));
     }
@@ -1346,7 +1349,7 @@ impl App {
     /// As it will be printed. The title is for the list of what waits for the printer.
     fn show_page(&mut self, target: &ActiveEventLoop, image: Arc<RgbaImage>, title: String) {
         let view = PrintWindow::new(image, title, self.shared.settings.print.clone());
-        let title = format!("PickPic — {}", t("Print", "列印"));
+        let title = format!("PickPic — {}", tr(Msg::CommonPrint));
         let attributes = self.attributes(&title, Style::Normal).with_inner_size(LogicalSize::new(760.0, 600.0));
         self.open(target, attributes, Box::new(view));
     }
@@ -1363,7 +1366,7 @@ impl App {
         let failure = match result {
             Ok(Some(printer)) => {
                 self.windows.remove(&window);
-                return self.show_toast(target, Toast::new(t("Sent to the printer", "已送到印表機"), printer));
+                return self.show_toast(target, Toast::new(tr(Msg::AppSentToPrinter), printer));
             }
             Ok(None) => None,
             Err(reason) => {
@@ -1400,7 +1403,7 @@ impl App {
             return gui.window.request_redraw();
         }
         let view = SplitWindow::new(file, self.shared.settings.split.clone());
-        let title = format!("PickPic — {}", t("Split a picture", "分割圖片"));
+        let title = format!("PickPic — {}", tr(Msg::SplitTitle));
         let attributes = self.attributes(&title, Style::Normal).with_inner_size(LogicalSize::new(760.0, 640.0));
         self.open(target, attributes, Box::new(view));
     }
@@ -1498,7 +1501,7 @@ impl App {
                         std::fs::write(&path, bytes).with_context(|| format!("cannot write {}", path.display()))
                     });
             let _ = proxy.send_event(match result {
-                Ok(()) => Command::Notify(t("Saved", "已儲存").into(), path.display().to_string()),
+                Ok(()) => Command::Notify(tr(Msg::AppSaved).into(), path.display().to_string()),
                 Err(e) => Command::Failed(format!("{e:#}")),
             });
         });
@@ -1557,9 +1560,7 @@ impl App {
                 keys.push(key);
             }
         }
-        let hint = t("Taken by another program or the desktop:", "已被其他程式或桌面環境占用：");
-        let toast =
-            Toast::new(t("Some hotkeys do not work", "部分快速鍵無法使用"), format!("{hint} {}", keys.join(", ")));
+        let toast = Toast::new(tr(Msg::AppSomeHotkeysFailed), fmt::app_hotkeys_taken(keys.join(", ")));
         self.show_toast(target, toast);
     }
 
@@ -1680,14 +1681,9 @@ impl App {
                     Ok(Some((image, ending))) => {
                         self.remark = match ending {
                             Ending::Complete | Ending::Stopped => None,
-                            Ending::TooTall => {
-                                Some(t("Stopped at the greatest possible height", "已達圖片高度上限，擷取到此為止"))
-                            }
-                            Ending::Lost => Some(t(
-                                "Stopped early: the page changed too much to continue",
-                                "頁面變化太大，無法繼續接合，已保留前面的內容",
-                            )),
-                            Ending::Immovable => Some(t("Nothing here reacts to scrolling", "這個區域無法捲動")),
+                            Ending::TooTall => Some(tr(Msg::AppScrollMaxHeight)),
+                            Ending::Lost => Some(tr(Msg::AppScrollChangedTooMuch)),
+                            Ending::Immovable => Some(tr(Msg::AppScrollNoReaction)),
                         };
                         let tasks = self.active_settings().after_capture;
                         self.finish(target, Arc::new(image), self.meta(None), tasks);
@@ -1708,7 +1704,7 @@ impl App {
             Command::CopyFile(path) => {
                 let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 self.shared.clipboard.set_files(vec![path]);
-                self.show_toast(target, Toast::new(t("File copied", "已複製檔案"), name));
+                self.show_toast(target, Toast::new(tr(Msg::AppFileCopied), name));
             }
             Command::CopyPicture(path) => match read_image(&path) {
                 Ok(image) => {

@@ -9,7 +9,7 @@ use crate::gui::{Cx, View, ACCENT, ON_ACCENT};
 use crate::tasks::Payload;
 use crate::views::main::Page;
 use egui::{vec2, Color32, Key, RichText};
-use pickpic_core::i18n::t;
+use pickpic_core::i18n::{fmt, tr, Msg};
 use pickpic_core::RgbaImage;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -28,9 +28,9 @@ enum Form {
 impl Form {
     fn label(self) -> &'static str {
         match self {
-            Form::Files => t("Files", "檔案"),
-            Form::Picture => t("Picture", "圖片"),
-            Form::Text => t("Text", "文字"),
+            Form::Files => tr(Msg::SendFiles),
+            Form::Picture => tr(Msg::CommonPicture),
+            Form::Text => tr(Msg::CommonText),
         }
     }
 }
@@ -82,17 +82,17 @@ impl SendWindow {
         let payloads = self.payloads();
         let only_pictures = self.form == Form::Text && self.destination == "Imgur";
         let ready = !payloads.is_empty() && !self.destination.is_empty() && !only_pictures;
-        let button = egui::Button::new(RichText::new(t("Upload", "上傳")).color(ON_ACCENT).strong()).fill(ACCENT);
-        let send = ui.add_enabled(ready, button).on_hover_text(t("Ctrl+Enter", "Ctrl+Enter"));
+        let button = egui::Button::new(RichText::new(tr(Msg::CommonUpload)).color(ON_ACCENT).strong()).fill(ACCENT);
+        let send = ui.add_enabled(ready, button).on_hover_text("Ctrl+Enter");
         let key = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Enter));
         if send.clicked() || (ready && key) {
             cx.shared.send(Command::UploadTo(payloads, self.destination.clone()));
             cx.close = true;
         }
-        ui.label(t("to", "到"));
+        ui.label(tr(Msg::ConfirmTo));
         choose_destination(ui, cx.shared, &mut self.destination);
         if only_pictures {
-            ui.colored_label(ui.visuals().warn_fg_color, t("Imgur takes pictures only", "Imgur 只收圖片"));
+            ui.colored_label(ui.visuals().warn_fg_color, tr(Msg::SendImguiPicturesOnly));
         }
     }
 
@@ -117,14 +117,13 @@ impl SendWindow {
                 ui.painter().image(egui::TextureId::User(PICTURE), fit(size, rect), FULL, Color32::WHITE);
             }
             Form::Text if self.text.len() > LONG => {
-                let words = t("characters, of which these are the first:", "個字元，開頭如下：");
-                ui.weak(format!("{} {words}", self.text.chars().count()));
+                ui.weak(fmt::send_long_text_chars(self.text.chars().count()));
                 let start: String = self.text.chars().take(2000).collect();
                 egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| ui.label(start));
             }
             Form::Text => {
                 egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                    let hint = t("Write or paste (Ctrl+V) what to upload", "輸入文字，或貼上 (Ctrl+V) 文字與圖片");
+                    let hint = tr(Msg::SendTextHint);
                     let field = egui::TextEdit::multiline(&mut self.text).font(egui::FontId::proportional(15.0));
                     let field = field.hint_text(if self.ready { hint } else { "" }).frame(egui::Frame::NONE);
                     ui.add_sized(ui.available_size(), field);
@@ -136,13 +135,13 @@ impl SendWindow {
 
 /// A list of the places to upload to.
 pub(super) fn choose_destination(ui: &mut egui::Ui, shared: &Shared, chosen: &mut String) {
-    let shown = if chosen.is_empty() { t("Choose…", "請選擇…") } else { chosen.as_str() };
+    let shown = if chosen.is_empty() { tr(Msg::SendChoose) } else { chosen.as_str() };
     egui::ComboBox::from_id_salt("destination").width(170.0).selected_text(shown).show_ui(ui, |ui| {
         for name in destinations(shared) {
             ui.selectable_value(chosen, name.clone(), name);
         }
         ui.separator();
-        if ui.button(t("Set up more…", "設定其他目的地…")).clicked() {
+        if ui.button(tr(Msg::SendSetupMore)).clicked() {
             shared.send(Command::ShowPage(Page::Upload));
             ui.close();
         }

@@ -1,6 +1,6 @@
 //! External programs that work on a saved capture.
 
-use crate::i18n::{fmt, tr, Key};
+use crate::i18n::{fmt, tr, Msg};
 use crate::{naming, output};
 use anyhow::{anyhow, ensure, Context as _, Result};
 use serde::{Deserialize, Serialize};
@@ -48,7 +48,7 @@ impl Program {
     fn try_run(&self, input: &Path) -> Result<PathBuf> {
         // Windows copies paths with quotes around them.
         let program = self.path.trim().trim_matches('"');
-        ensure!(!program.is_empty(), tr(Key::ProgramNotChosen).to_owned());
+        ensure!(!program.is_empty(), tr(Msg::ProgramNotChosen).to_owned());
         let output = self.arguments.contains(OUTPUT).then(|| self.output_path(input));
         let mut command = Command::new(program);
         for part in split(&self.arguments)? {
@@ -72,7 +72,7 @@ impl Program {
         }
         let Some(output) = output else { return Ok(input.to_owned()) };
         let written = std::fs::metadata(&output).is_ok_and(|m| m.len() > 0);
-        ensure!(written, tr(Key::ProgramNoOutput).to_owned());
+        ensure!(written, tr(Msg::ProgramNoOutput).to_owned());
         Ok(output)
     }
 
@@ -123,7 +123,7 @@ fn split(arguments: &str) -> Result<Vec<String>> {
             c => part.get_or_insert_default().push(c),
         }
     }
-    ensure!(!quoted, tr(Key::ProgramMissingQuote).to_owned());
+    ensure!(!quoted, tr(Msg::ProgramMissingQuote).to_owned());
     parts.extend(part);
     Ok(parts)
 }

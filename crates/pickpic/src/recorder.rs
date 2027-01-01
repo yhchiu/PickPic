@@ -4,7 +4,7 @@ use crate::app::{Command, Proxy};
 use anyhow::{bail, ensure, Context as _, Result};
 use pickpic_core::clock::Clock;
 use pickpic_core::config::{Capture, Record, RecordFormat, VideoCodec};
-use pickpic_core::i18n::t;
+use pickpic_core::i18n::{fmt, tr, Msg};
 use pickpic_core::record::GifRecorder;
 use pickpic_core::sound::{level, SoundFormat, SoundTrack};
 use pickpic_core::stitch::{Frame, Motion, Step, Stitcher};
@@ -379,7 +379,7 @@ fn record_mp4(source: &Source, rect: Rect, options: &Record, path: &Path, contro
     result.or_else(|e| {
         // Better a video without sound than none.
         std::fs::rename(&silent.0, path)?;
-        Ok(Some(format!("{}: {e:#}", t("The video was saved without sound", "影片已儲存，但沒有聲音"))))
+        Ok(Some(fmt::recorder_saved_without_sound(format!("{e:#}"))))
     })
 }
 
@@ -427,10 +427,8 @@ impl Listener {
     /// `path`, where there has to be room for the recording anyway.
     fn start(source: SoundSource, path: &Path, control: &Control) -> Result<Self> {
         let (index, extension, what) = match source {
-            SoundSource::System => {
-                (0, "system.tmp", t("Cannot record what the computer plays", "無法錄製電腦播放的聲音"))
-            }
-            SoundSource::Microphone => (1, "microphone.tmp", t("Cannot record the microphone", "無法錄製麥克風")),
+            SoundSource::System => (0, "system.tmp", tr(Msg::RecorderCannotRecordSystem)),
+            SoundSource::Microphone => (1, "microphone.tmp", tr(Msg::RecorderCannotRecordMic)),
         };
         let file = Temporary(path.with_extension(extension));
         let control = control.clone();
@@ -494,7 +492,7 @@ fn listen(sound: Sound, source: SoundSource, file: Temporary, shown: &AtomicU8, 
         std::thread::sleep(Duration::from_millis(15));
     }
     track.finish(control.elapsed())?;
-    let lost = t("The recording is saved, but a sound device went away meanwhile", "錄影已儲存，但途中有音訊裝置中斷");
+    let lost = tr(Msg::RecorderDeviceLost);
     Ok(Heard { file, format, failure: sound.is_none().then(|| lost.to_owned()) })
 }
 

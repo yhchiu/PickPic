@@ -5,7 +5,7 @@ use crate::app::Command;
 use crate::gui::{Cx, View, ACCENT, DANGER, ON_ACCENT};
 use crate::tasks;
 use egui::{Event, Key, RichText};
-use pickpic_core::i18n::t;
+use pickpic_core::i18n::{fmt, tr, Msg};
 use pickpic_core::lookup::Visit;
 use pickpic_core::ocr::{self, Progress};
 use std::sync::Arc;
@@ -53,18 +53,18 @@ impl TextWindow {
         // Unless it is a part of the text, which the field copies by itself.
         let nothing_focused = ui.memory(|m| m.focused().is_none());
         let shortcut = nothing_focused && ui.input(|i| i.events.iter().any(|e| matches!(e, Event::Copy)));
-        let button = egui::Button::new(RichText::new(t("Copy", "複製")).color(ON_ACCENT).strong()).fill(ACCENT);
+        let button = egui::Button::new(RichText::new(tr(Msg::CommonCopy)).color(ON_ACCENT).strong()).fill(ACCENT);
         if ui.add_enabled(!text.is_empty(), button).clicked() || (shortcut && !text.is_empty()) {
             cx.shared.clipboard.set_text(text.as_str());
             *copied = Some(text.clone());
         }
         let joined = ocr::on_one_line(text);
-        let hint = t("For text that was only broken for want of room", "適合因寬度不夠而被斷行的文字");
-        let join = egui::Button::new(t("Join the lines", "合併成一行"));
+        let hint = tr(Msg::TextJoinHint);
+        let join = egui::Button::new(tr(Msg::TextJoinLines));
         if ui.add_enabled(joined != *text, join).on_hover_text(hint).clicked() {
             *text = joined;
         }
-        if ui.add_enabled(text != original, egui::Button::new(t("As it was read", "還原"))).clicked() {
+        if ui.add_enabled(text != original, egui::Button::new(tr(Msg::TextAsRead))).clicked() {
             text.clone_from(original);
         }
         if !cx.shared.settings.sites.is_empty() {
@@ -73,12 +73,7 @@ impl TextWindow {
         for site in &cx.shared.settings.sites {
             let part = if self.chosen.trim().is_empty() { text.as_str() } else { self.chosen.as_str() };
             let button = egui::Button::new(site.label());
-            let hint = format!(
-                "{} {}\n{}",
-                t("Sends the text, or the part that is selected, to", "把文字（或選取的部分）送到"),
-                site.host(),
-                t("Opens in the browser", "以瀏覽器開啟"),
-            );
+            let hint = fmt::text_send_hint(site.host());
             let ready = site.is_usable() && !part.trim().is_empty();
             if !ui.add_enabled(ready, button).on_hover_text(hint).clicked() {
                 continue;
@@ -87,15 +82,15 @@ impl TextWindow {
                 Visit::WithText(url) => tasks::open_external(url),
                 Visit::Paste(url) => {
                     cx.shared.clipboard.set_text(part);
-                    let title = t("The text was copied", "已複製文字").to_owned();
-                    let detail = format!("{} {}", t("Paste it on the page of", "請貼到開啟的網頁："), site.host());
+                    let title = tr(Msg::TextWasCopied).to_owned();
+                    let detail = fmt::text_paste_on(site.host());
                     cx.shared.send(Command::Notify(title, detail));
                     tasks::open_external(url);
                 }
             }
         }
         if copied.as_ref() == Some(text) && !text.is_empty() {
-            ui.weak(t("Copied", "已複製"));
+            ui.weak(tr(Msg::CommonCopied));
         }
     }
 }
@@ -108,7 +103,7 @@ impl Drop for TextWindow {
 
 impl View for TextWindow {
     fn title(&self) -> Option<String> {
-        Some(format!("PickPic — {}", t("Text", "文字")))
+        Some(format!("PickPic — {}", tr(Msg::CommonText)))
     }
 
     fn as_any(&mut self) -> &mut dyn std::any::Any {
@@ -126,7 +121,7 @@ impl View for TextWindow {
             State::Reading => {
                 ui.vertical_centered(|ui| {
                     ui.add_space(ui.available_height() * 0.35);
-                    ui.label(t("Reading the text…", "辨識文字中…"));
+                    ui.label(tr(Msg::AppReadingText));
                     ui.add_space(8.0);
                     let share = self.progress.share().unwrap_or_default();
                     bar(ui, 240.0, share, ACCENT);
@@ -135,7 +130,7 @@ impl View for TextWindow {
             }
             State::Read { text, original, .. } => {
                 if original.is_empty() {
-                    ui.weak(t("No text was found.", "找不到文字。"));
+                    ui.weak(tr(Msg::TextNoneFound));
                 }
                 egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                     let field = egui::TextEdit::multiline(text).font(egui::FontId::proportional(15.0));

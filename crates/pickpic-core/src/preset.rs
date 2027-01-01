@@ -4,7 +4,7 @@
 use crate::annotate::{contrast, pt, Pt};
 use crate::colors::Colors;
 use crate::effects::{premultiply, unpremultiply};
-use crate::i18n::{fmt, tr, Key};
+use crate::i18n::{fmt, tr, Msg};
 use crate::naming::{self, Context};
 use crate::trim::{self, Rotate, Round, Torn};
 use crate::{output, scale, text};
@@ -216,16 +216,16 @@ impl Effect {
 
     pub fn label(&self) -> &'static str {
         match self {
-            Effect::Scale(_) => tr(Key::EffectScale),
-            Effect::Fit(_) => tr(Key::EffectFit),
-            Effect::Text(_) => tr(Key::EffectText),
-            Effect::Picture(_) => tr(Key::EffectPicture),
-            Effect::Border(_) => tr(Key::EffectBorder),
-            Effect::Shadow(_) => tr(Key::EffectShadow),
-            Effect::Round(_) => tr(Key::EffectRound),
-            Effect::Torn(_) => tr(Key::EffectTorn),
-            Effect::Rotate(_) => tr(Key::EffectRotate),
-            Effect::Colors(_) => tr(Key::EffectColors),
+            Effect::Scale(_) => tr(Msg::EffectScale),
+            Effect::Fit(_) => tr(Msg::EffectFit),
+            Effect::Text(_) => tr(Msg::EffectText),
+            Effect::Picture(_) => tr(Msg::EffectPicture),
+            Effect::Border(_) => tr(Msg::EffectBorder),
+            Effect::Shadow(_) => tr(Msg::EffectShadow),
+            Effect::Round(_) => tr(Msg::EffectRound),
+            Effect::Torn(_) => tr(Msg::EffectTorn),
+            Effect::Rotate(_) => tr(Msg::EffectRotate),
+            Effect::Colors(_) => tr(Msg::EffectColors),
         }
     }
 
@@ -428,7 +428,7 @@ impl TextMark {
             return Ok(image);
         }
         let size = self.size.clamp(4, 1000) as f32;
-        let path = text::outline(words.trim(), size, 0.0, 0.0).context(tr(Key::EffectNoFont))?;
+        let path = text::outline(words.trim(), size, 0.0, 0.0).context(tr(Msg::EffectNoFont))?;
         let rim = if self.rim { size * 0.14 } else { 0.0 };
         let ink = path.bounds();
         let (w, h) = (ink.width() + rim, ink.height() + rim);
@@ -459,7 +459,7 @@ impl TextMark {
 impl PictureMark {
     fn draw(&self, mut image: RgbaImage) -> Result<RgbaImage> {
         let path = self.path.trim();
-        ensure!(!path.is_empty(), tr(Key::EffectNoPicture).to_owned());
+        ensure!(!path.is_empty(), tr(Msg::EffectNoPicture).to_owned());
         let bytes = std::fs::read(Path::new(path)).with_context(|| format!("cannot read {path}"))?;
         let mut mark = output::decode(&bytes).with_context(|| path.to_owned())?;
         premultiply(&mut mark);

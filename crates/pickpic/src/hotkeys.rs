@@ -2,7 +2,7 @@ use crate::app::{Command, Proxy};
 use global_hotkey::hotkey::{Code, HotKey};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use pickpic_core::config::Trigger;
-use pickpic_core::i18n::t;
+use pickpic_core::i18n::{tr, Msg};
 use std::collections::BTreeMap;
 
 pub struct Hotkeys {
@@ -45,7 +45,7 @@ impl Hotkeys {
     /// second on X11, and a key pressed meanwhile would be lost.
     pub fn apply(&mut self, wanted: Vec<(Trigger, &str)>) -> BTreeMap<Trigger, String> {
         let Some(manager) = &self.manager else {
-            let reason = t("Global hotkeys are not available in this session", "此工作階段不支援全域快速鍵");
+            let reason = tr(Msg::HotkeysUnavailableSession);
             return wanted.into_iter().map(|(trigger, _)| (trigger, reason.to_owned())).collect();
         };
         let (keys, mut errors) = read(wanted);
@@ -58,7 +58,7 @@ impl Hotkeys {
             if !kept.iter().any(|k| k.id() == key.id()) {
                 if let Err(e) = manager.register(key) {
                     log::warn!("hotkey {key} was refused: {e}");
-                    let reason = t("Taken by another program or the desktop", "已被其他程式或桌面環境占用");
+                    let reason = tr(Msg::HotkeysTaken);
                     errors.insert(trigger, reason.to_owned());
                     continue;
                 }
@@ -77,10 +77,10 @@ fn read(wanted: Vec<(Trigger, &str)>) -> (Vec<(HotKey, Trigger)>, BTreeMap<Trigg
     for (trigger, text) in wanted.into_iter().filter(|(_, text)| !text.trim().is_empty()) {
         match text.trim().parse::<HotKey>() {
             Err(_) => {
-                errors.insert(trigger, t("Not a valid key combination", "無效的按鍵組合").to_owned());
+                errors.insert(trigger, tr(Msg::HotkeysInvalid).to_owned());
             }
             Ok(key) if keys.iter().any(|(k, _)| k.id() == key.id()) => {
-                errors.insert(trigger, t("Already used by another entry", "與其他快速鍵重複").to_owned());
+                errors.insert(trigger, tr(Msg::HotkeysDuplicate).to_owned());
             }
             Ok(key) => keys.push((key, trigger)),
         }

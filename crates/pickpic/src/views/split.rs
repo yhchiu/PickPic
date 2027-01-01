@@ -5,7 +5,7 @@ use crate::app::{Command, Proxy};
 use crate::gui::{Cx, View, ACCENT, DANGER, ON_ACCENT};
 use crate::tasks;
 use egui::{pos2, vec2, Color32, RichText, Sense, Stroke};
-use pickpic_core::i18n::t;
+use pickpic_core::i18n::{fmt, tr, Msg};
 use pickpic_core::split::Split;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -82,18 +82,20 @@ impl SplitWindow {
     fn options(&mut self, ui: &mut egui::Ui) {
         let options = &mut self.options;
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut options.by_size, false, t("By number", "指定張數"));
-            ui.selectable_value(&mut options.by_size, true, t("By size", "指定大小"));
+            ui.selectable_value(&mut options.by_size, false, tr(Msg::SplitByNumber));
+            ui.selectable_value(&mut options.by_size, true, tr(Msg::SplitBySize));
             ui.separator();
             if options.by_size {
-                for (label, side) in [(t("Width", "寬"), &mut options.width), (t("Height", "高"), &mut options.height)]
+                for (label, side) in
+                    [(tr(Msg::SplitWidth), &mut options.width), (tr(Msg::SplitHeight), &mut options.height)]
                 {
                     ui.label(label);
                     ui.add(egui::DragValue::new(side).range(0..=1_000_000).suffix(" px"));
                 }
-                ui.weak(t("0 for the whole side", "0 表示不切這個方向"));
+                ui.weak(tr(Msg::SplitZeroWholeSide));
             } else {
-                for (label, count) in [(t("Columns", "欄"), &mut options.columns), (t("Rows", "列"), &mut options.rows)]
+                for (label, count) in
+                    [(tr(Msg::SplitColumns), &mut options.columns), (tr(Msg::SplitRows), &mut options.rows)]
                 {
                     ui.label(label);
                     ui.add(egui::DragValue::new(count).range(1..=Split::MOST as u32).speed(0.05));
@@ -105,7 +107,7 @@ impl SplitWindow {
     fn buttons(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         ui.horizontal(|ui| {
             if let Some(work) = &self.work {
-                if ui.button(t("Cancel", "取消")).clicked() {
+                if ui.button(tr(Msg::CommonCancel)).clicked() {
                     self.stop();
                 }
                 ui.spinner();
@@ -117,14 +119,14 @@ impl SplitWindow {
                 Some(Err(reason)) => return drop(ui.colored_label(DANGER, reason)),
                 Some(Ok(small)) => self.options.pieces(small.size),
             };
-            let label = RichText::new(t("Split", "分割")).color(ON_ACCENT).strong();
+            let label = RichText::new(tr(Msg::SplitAction)).color(ON_ACCENT).strong();
             if ui.add_enabled(pieces.is_ok(), egui::Button::new(label).fill(ACCENT)).clicked() {
                 self.start(cx);
             }
             match (&self.result, &pieces) {
                 (Some(Ok((folder, count))), _) => {
-                    ui.label(format!("{} {count} {}", t("Saved as", "已存成"), t("pictures", "張圖片")));
-                    if ui.button(t("Show in folder", "開啟所在資料夾")).clicked() {
+                    ui.label(fmt::split_saved_count(count));
+                    if ui.button(tr(Msg::CommonShowInFolder)).clicked() {
                         tasks::open_external(folder);
                     }
                 }
@@ -133,8 +135,7 @@ impl SplitWindow {
                 (None, Ok(pieces)) => {
                     // The first one is never smaller than the last by more than a pixel.
                     let first = pieces[0];
-                    let count = format!("{} {}", pieces.len(), t("pictures", "張圖片"));
-                    ui.weak(format!("{count}{}{} × {}", t(", each ", "，每張 "), first.w, first.h));
+                    ui.weak(fmt::split_preview_count(pieces.len(), first.w, first.h));
                 }
             }
         });
@@ -192,7 +193,7 @@ impl Drop for SplitWindow {
 /// Opens the window with the chosen picture.
 pub fn choose(proxy: Proxy) {
     std::thread::spawn(move || {
-        let dialog = rfd::FileDialog::new().add_filter(t("Pictures", "圖片"), &PICTURE_FILES);
+        let dialog = rfd::FileDialog::new().add_filter(tr(Msg::CommonPictures), &PICTURE_FILES);
         if let Some(file) = dialog.pick_file() {
             let _ = proxy.send_event(Command::Split(file));
         }
@@ -201,7 +202,7 @@ pub fn choose(proxy: Proxy) {
 
 impl View for SplitWindow {
     fn title(&self) -> Option<String> {
-        Some(format!("PickPic — {}", t("Split a picture", "分割圖片")))
+        Some(format!("PickPic — {}", tr(Msg::SplitTitle)))
     }
 
     fn as_any(&mut self) -> &mut dyn std::any::Any {
@@ -216,7 +217,7 @@ impl View for SplitWindow {
         let before = self.options.clone();
         egui::Panel::top("file").frame(frame).show(ui, |ui| {
             ui.horizontal(|ui| {
-                if ui.button(t("Another picture…", "其他圖片…")).clicked() {
+                if ui.button(tr(Msg::SplitAnotherPicture)).clicked() {
                     choose(cx.shared.proxy.clone());
                 }
                 let name = self.file.file_name().unwrap_or_default().to_string_lossy();

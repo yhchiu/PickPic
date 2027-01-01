@@ -10,7 +10,7 @@ use crate::tasks::Meta;
 use egui::{vec2, Color32, FontId, RichText, Sense, StrokeKind};
 use pickpic_core::checksum::{Checksums, Kind, Progress, Verdict};
 use pickpic_core::config::{Action, AfterCapture, AutoCapture, Settings, Trigger};
-use pickpic_core::i18n::t;
+use pickpic_core::i18n::{fmt, tr, Msg};
 use pickpic_core::{qr, RgbaImage};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -25,29 +25,29 @@ pub struct Tools {
 
 impl Tools {
     pub fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
-        heading(ui, t("Tools", "小工具"));
-        card(ui, t("Auto capture", "定時自動擷取"), |ui| auto_capture(ui, cx.shared));
+        heading(ui, tr(Msg::MainPageTools));
+        card(ui, tr(Msg::ToolsAutoCapture), |ui| auto_capture(ui, cx.shared));
         ui.add_space(6.0);
-        card(ui, t("Make a QR code", "產生 QR Code"), |ui| self.code.ui(ui, cx.shared, cx.pictures));
+        card(ui, tr(Msg::ToolsMakeQr), |ui| self.code.ui(ui, cx.shared, cx.pictures));
         ui.add_space(6.0);
-        card(ui, t("Checksums of a file", "檔案雜湊"), |ui| self.checks.ui(ui, cx.shared));
+        card(ui, tr(Msg::ToolsChecksums), |ui| self.checks.ui(ui, cx.shared));
         ui.add_space(6.0);
-        card(ui, t("Combine pictures", "合併圖片"), |ui| {
+        card(ui, tr(Msg::CombineTitle), |ui| {
             ui.horizontal(|ui| {
-                if ui.button(t("Choose pictures…", "選擇圖片…")).clicked() {
+                if ui.button(tr(Msg::ToolsChoosePictures)).clicked() {
                     combine::choose(cx.shared.proxy.clone());
                 }
-                let text = t("joins them below each other or side by side", "上下或左右拼成一張");
+                let text = tr(Msg::ToolsCombineDesc);
                 ui.weak(text);
             });
         });
         ui.add_space(6.0);
-        card(ui, t("Split a picture", "分割圖片"), |ui| {
+        card(ui, tr(Msg::SplitTitle), |ui| {
             ui.horizontal(|ui| {
-                if ui.button(t("Choose a picture…", "選擇圖片…")).clicked() {
+                if ui.button(tr(Msg::ToolsChoosePicture)).clicked() {
                     split::choose(cx.shared.proxy.clone());
                 }
-                ui.weak(t("cuts it into several, such as pages or squares", "切成好幾張，例如一頁一頁或九宮格"));
+                ui.weak(tr(Msg::ToolsSplitDesc));
             });
         });
     }
@@ -62,11 +62,11 @@ fn auto_capture(ui: &mut egui::Ui, shared: &mut Shared) {
     let trigger = Trigger::Action(Action::AutoCapture);
     if let Some(auto) = &shared.auto {
         ui.horizontal(|ui| {
-            if ui.button(t("Stop", "停止")).clicked() {
+            if ui.button(tr(Msg::CommonStop)).clicked() {
                 shared.send(Command::RunAsIs(trigger));
             }
             let schedule = &auto.schedule;
-            let count = format!("{} {}", schedule.taken(), t("pictures", "張圖片"));
+            let count = fmt::auto_pictures_count(schedule.taken());
             let mut text = format!("{} · {count}", auto.label());
             if schedule.skipped() > 0 {
                 text += &format!(" · {}", nothing_new(schedule.skipped()));
@@ -74,7 +74,7 @@ fn auto_capture(ui: &mut egui::Ui, shared: &mut Shared) {
             if let Some(due) = schedule.due() {
                 let left = due.saturating_duration_since(Instant::now()).as_secs_f32().ceil() as u32;
                 if left > 0 {
-                    text += &format!(" · {} {}", t("next in", "下一張："), spoken(left));
+                    text += &format!(" · {}", fmt::tools_next_in(spoken(left)));
                 }
             }
             ui.label(text);
@@ -87,11 +87,11 @@ fn auto_capture(ui: &mut egui::Ui, shared: &mut Shared) {
     let able: Vec<Action> = Action::ALL.into_iter().filter(|action| shared.supports(*action).is_ok()).collect();
     let Settings { auto_capture: auto, workflows, .. } = &mut shared.settings;
     let label = |action: Action| match action {
-        Action::Region => t("Region, chosen at the start", "區域，開始時選取"),
+        Action::Region => tr(Msg::ToolsRegionAtStart),
         other => other.label(),
     };
     ui.horizontal(|ui| {
-        ui.label(t("Capture", "擷取"));
+        ui.label(tr(Msg::MainPageCapture));
         let chosen = if auto.workflow.is_empty() { label(auto.action).to_owned() } else { auto.workflow.clone() };
         egui::ComboBox::from_id_salt("what").width(210.0).selected_text(chosen).show_ui(ui, |ui| {
             for action in Action::ALL.into_iter().filter(|a| a.repeats() && *a != Action::LastRegion) {
@@ -106,39 +106,33 @@ fn auto_capture(ui: &mut egui::Ui, shared: &mut Shared) {
             }
         });
         ui.add_space(10.0);
-        ui.label(t("every", "每隔"));
+        ui.label(tr(Msg::ToolsEvery));
         let range = 1..=AutoCapture::LONGEST;
-        ui.add(egui::DragValue::new(&mut auto.interval_seconds).range(range).suffix(t(" s", " 秒")));
+        ui.add(egui::DragValue::new(&mut auto.interval_seconds).range(range).suffix(tr(Msg::ToolsSuffixS)));
         if auto.interval_seconds >= 60 {
             ui.weak(format!("= {}", spoken(auto.interval_seconds)));
         }
     });
     ui.horizontal(|ui| {
-        ui.label(t("End after", "張數上限"));
+        ui.label(tr(Msg::ToolsEndAfter));
         let limit = egui::DragValue::new(&mut auto.limit).range(0..=100_000);
-        ui.add(limit.suffix(t(" pictures", " 張")));
-        ui.weak(t("0 goes on until you stop it", "0 表示直到手動停止"));
+        ui.add(limit.suffix(tr(Msg::ToolsSuffixPictures)));
+        ui.weak(tr(Msg::ToolsZeroUntilStop));
     });
     ui.horizontal(|ui| {
-        let label = t("Skip pictures without changes", "略過沒有變化的畫面");
-        let hint = t("Compared with the last picture that was saved", "和上一張存下的圖片比較");
+        let label = tr(Msg::ToolsSkipUnchanged);
+        let hint = tr(Msg::ToolsSkipUnchangedHint);
         ui.checkbox(&mut auto.skip_unchanged, label).on_hover_text(hint);
         if auto.skip_unchanged {
             ui.add_space(10.0);
-            ui.label(t("Ignore changes up to", "忽略的變化不超過"));
+            ui.label(tr(Msg::ToolsIgnoreUpTo));
             let share = egui::DragValue::new(&mut auto.ignored_percent).range(0.0..=50.0).speed(0.02);
-            let hint = t(
-                "Part of the picture. A little is needed for clocks and blinking cursors; 0 notices every pixel.",
-                "佔畫面的比例。時鐘、閃爍的游標需要一點容許值；0 表示一個像素也算。",
-            );
+            let hint = tr(Msg::ToolsIgnoreUpToHint);
             ui.add(share.max_decimals(2).suffix(" %")).on_hover_text(hint);
         }
     });
-    ui.weak(t(
-        "Captures are saved with image effects, external programs and uploads as set. They are not copied, and no window or notification appears.",
-        "會存檔，並照設定套用圖片效果、執行外部程式與上傳；不會複製，也不會開視窗或通知。",
-    ));
-    let start = egui::Button::new(RichText::new(t("Start", "開始")).color(ON_ACCENT).strong()).fill(ACCENT);
+    ui.weak(tr(Msg::ToolsAutoNote));
+    let start = egui::Button::new(RichText::new(tr(Msg::CommonStart)).color(ON_ACCENT).strong()).fill(ACCENT);
     if ui.add(start).clicked() {
         shared.send(Command::Run(trigger));
     }
@@ -160,7 +154,7 @@ impl Code {
             let width = ui.available_width() - SIDE - 14.0;
             ui.vertical(|ui| {
                 ui.set_width(width);
-                let hint = t("A link or any other text", "網址或任何文字");
+                let hint = tr(Msg::ToolsQrHint);
                 let area = egui::ScrollArea::vertical().id_salt("text").max_height(92.0).min_scrolled_height(92.0);
                 area.show(ui, |ui| {
                     let field = egui::TextEdit::multiline(&mut self.text).hint_text(hint).desired_rows(5);
@@ -204,8 +198,8 @@ impl Code {
     fn buttons(&self, ui: &mut egui::Ui, shared: &mut Shared) {
         let code = self.made.as_ref().and_then(|(_, code)| code.as_ref().ok());
         let mut button = |label: &str| ui.add_enabled(code.is_some(), egui::Button::new(label)).clicked();
-        let (copy, save) = (button(t("Copy", "複製")), button(t("Save as…", "另存新檔…")));
-        let pin = button(t("Pin", "釘選"));
+        let (copy, save) = (button(tr(Msg::CommonCopy)), button(tr(Msg::CommonSaveAs)));
+        let pin = button(tr(Msg::CommonPin));
         let Some(code) = code.cloned() else { return };
         if copy {
             shared.clipboard.set_image(code);
@@ -279,12 +273,12 @@ impl Checks {
 
     fn ui(&mut self, ui: &mut egui::Ui, shared: &Shared) {
         ui.horizontal(|ui| {
-            if ui.button(t("Choose a file…", "選擇檔案…")).clicked() {
+            if ui.button(tr(Msg::ToolsChooseFile)).clicked() {
                 choose(&shared.proxy, false);
             }
             match &self.file {
                 Some(work) => work.ui(ui),
-                None => drop(ui.weak(t("or drop one on this window", "或把檔案拖進這個視窗"))),
+                None => drop(ui.weak(tr(Msg::ToolsDropFile))),
             }
         });
         let Some(sums) = self.file.as_ref().and_then(Work::sums) else { return };
@@ -292,7 +286,7 @@ impl Checks {
         egui::Grid::new("sums").num_columns(3).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
             for (kind, value) in &sums.values {
                 ui.label(kind.label());
-                if ui.small_button(t("Copy", "複製")).clicked() {
+                if ui.small_button(tr(Msg::CommonCopy)).clicked() {
                     shared.clipboard.set_text(value.as_str());
                 }
                 ui.add(egui::Label::new(RichText::new(value).font(font.clone())).wrap());
@@ -301,12 +295,12 @@ impl Checks {
         });
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.label(t("Compare with", "核對"));
-            let hint = t("paste the expected checksum", "貼上預期的雜湊值");
+            ui.label(tr(Msg::ToolsCompareWith));
+            let hint = tr(Msg::ToolsPasteChecksum);
             if ui.add(egui::TextEdit::singleline(&mut self.expected).hint_text(hint).desired_width(400.0)).changed() {
                 self.other = None;
             }
-            if ui.button(t("Another file…", "另一個檔案…")).clicked() {
+            if ui.button(tr(Msg::ToolsAnotherFile)).clicked() {
                 choose(&shared.proxy, true);
             }
         });
@@ -320,11 +314,9 @@ impl Checks {
             return;
         }
         let (color, text) = match sums.compare(&self.expected) {
-            Verdict::Same(kind) => (ACCENT, format!("{} ({})", t("The same", "相符"), kind.label())),
-            Verdict::Different(kind) => (DANGER, format!("{} ({})", t("Different", "不相符"), kind.label())),
-            Verdict::Unclear => {
-                (ui.visuals().weak_text_color(), t("This is not a checksum", "這不是雜湊值").to_owned())
-            }
+            Verdict::Same(kind) => (ACCENT, fmt::tools_checksum_same(kind.label())),
+            Verdict::Different(kind) => (DANGER, fmt::tools_checksum_different(kind.label())),
+            Verdict::Unclear => (ui.visuals().weak_text_color(), tr(Msg::ToolsNotAChecksum).to_owned()),
         };
         ui.label(RichText::new(text).color(color).strong());
     }

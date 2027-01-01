@@ -3,7 +3,7 @@
 use crate::app::uploads::{Answer, Next};
 use crate::gui::{Cx, View, ACCENT, DANGER, ON_ACCENT};
 use egui::{Key, RichText};
-use pickpic_core::i18n::t;
+use pickpic_core::i18n::{fmt, tr, Msg};
 use pickpic_core::server::{Login, Problem, Protocol, Server};
 
 pub enum Reply {
@@ -26,15 +26,9 @@ pub struct Question {
 /// Where passwords go, in a sentence for the user.
 pub fn about_keeping() -> &'static str {
     if cfg!(windows) {
-        t(
-            "Once it has worked, it is kept encrypted for this Windows account.",
-            "登入成功後會加密保存，只有這個 Windows 帳號能讀取。",
-        )
+        tr(Msg::QuestionKeepWindows)
     } else {
-        t(
-            "Once it has worked, the keyring of the desktop keeps it. Without a keyring you are asked again after a restart.",
-            "登入成功後由桌面環境的鑰匙圈保存；沒有鑰匙圈時，下次啟動會再詢問。",
-        )
+        tr(Msg::QuestionKeepLinux)
     }
 }
 
@@ -63,9 +57,9 @@ impl Question {
         let server = &self.server;
         let user = format!("{}@{}", server.user.trim(), server.host.trim());
         let (title, place) = match (server.protocol, server.login) {
-            (Protocol::S3, _) => (t("Secret access key", "私密存取金鑰"), server.user.trim().to_owned()),
-            (Protocol::Sftp, Login::Key) => (t("Password of the key", "金鑰的密碼"), server.key_file.trim().to_owned()),
-            _ => (t("Password", "密碼"), user),
+            (Protocol::S3, _) => (tr(Msg::QuestionSecretAccessKey), server.user.trim().to_owned()),
+            (Protocol::Sftp, Login::Key) => (tr(Msg::QuestionKeyPassword), server.key_file.trim().to_owned()),
+            _ => (tr(Msg::QuestionPassword), user),
         };
         ui.label(RichText::new(format!("{title} · {}", server.name)).size(16.0).strong());
         ui.add(egui::Label::new(place).truncate());
@@ -76,26 +70,23 @@ impl Question {
             field.request_focus();
         }
         if refused {
-            ui.colored_label(DANGER, t("The previous one was refused.", "上一個密碼不正確。"));
+            ui.colored_label(DANGER, tr(Msg::QuestionRefused));
         }
         ui.weak(about_keeping());
     }
 
     fn fingerprint(&self, ui: &mut egui::Ui, fingerprint: &str) {
-        ui.label(RichText::new(t("Is this the right server?", "這是正確的伺服器嗎？")).size(16.0).strong());
+        ui.label(RichText::new(tr(Msg::QuestionRightServer)).size(16.0).strong());
         let host = self.server.host.trim();
         ui.label(if self.server.protocol == Protocol::Sftp {
-            format!("{} {host}", t("This is the first connection to", "第一次連線到"))
+            fmt::question_first_connection(host)
         } else {
-            format!("{} {host}", t("No known authority vouches for the certificate of", "憑證不是由公認機構簽發："))
+            fmt::question_untrusted_cert(host)
         });
         ui.add_space(2.0);
         ui.add(egui::Label::new(RichText::new(fingerprint).monospace().size(12.5)).wrap());
         ui.add_space(2.0);
-        ui.weak(t(
-            "Compare this fingerprint with the one that the administrator of the server gives you. From now on every other one is refused.",
-            "請與伺服器管理者提供的指紋核對。確認後，指紋若有不同就會拒絕連線。",
-        ));
+        ui.weak(tr(Msg::QuestionFingerprintHint));
     }
 }
 
@@ -112,12 +103,12 @@ impl View for Question {
         egui::Panel::bottom("buttons").frame(frame).show(ui, |ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let (label, ready) = match problem {
-                    Problem::Password { .. } => (t("Continue", "繼續"), !self.password.is_empty()),
-                    Problem::Identity { .. } => (t("Trust this server", "信任這台伺服器"), true),
+                    Problem::Password { .. } => (tr(Msg::QuestionContinue), !self.password.is_empty()),
+                    Problem::Identity { .. } => (tr(Msg::QuestionTrustServer), true),
                 };
                 let button = egui::Button::new(RichText::new(label).color(ON_ACCENT).strong()).fill(ACCENT);
                 agreed = ui.add_enabled(ready, button).clicked();
-                cancelled |= ui.button(t("Cancel", "取消")).clicked();
+                cancelled |= ui.button(tr(Msg::CommonCancel)).clicked();
             });
         });
         egui::CentralPanel::default().frame(frame).show(ui, |ui| match &problem {
