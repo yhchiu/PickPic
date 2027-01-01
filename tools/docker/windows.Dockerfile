@@ -45,3 +45,7 @@ RUN curl -fsSLo /tmp/gw.tar.gz "https://github.com/versity/versitygw/releases/do
 RUN apt-get update && apt-get install -y --no-install-recommends \
       cups cups-client printer-driver-cups-pdf poppler-utils libcups2 libcups2:i386 \
  && rm -rf /var/lib/apt/lists/*
+
+# Windows installers (NSIS 3 runs natively on Windows 7 SP1 and later).
+RUN apt-get update && apt-get install -y --no-install-recommends nsis \
+ && rm -rf /var/lib/apt/lists/*

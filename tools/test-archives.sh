@@ -41,7 +41,10 @@ fi
 in_container() { docker run --rm --init -v "$PWD:/work" "$@"; }
 in_container pickpic-windows bash -euc '
     rm -rf "$1" && mkdir -p "$1"
-    for archive in dist/pickpic-"$2"-*; do python3 -c "import shutil, sys; shutil.unpack_archive(*sys.argv[1:])" "$archive" "$1"; done
+    for archive in dist/pickpic-"$2"-*.zip dist/pickpic-"$2"-*.tar.gz; do
+        [ -f "$archive" ] || continue
+        python3 -c "import shutil, sys; shutil.unpack_archive(*sys.argv[1:])" "$archive" "$1"
+    done
     chmod +x "$1"/*/pickpic*
     convert -background white -fill black -font DejaVu-Sans -pointsize 20 label:"Page not found" \
         -bordercolor white -border 20 "$1/words.png"

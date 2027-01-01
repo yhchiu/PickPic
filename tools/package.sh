@@ -128,7 +128,8 @@ CONTROL
 }
 
 package_windows() {
-    local arch label dir exe
+    local arch label dir exe vi_version
+    vi_version=$(echo "${version%%-*}" | awk -F. '{printf "%d.%d.%d.%d", $1, $2, $3, ($4 ? $4 : 0)}')
     for arch in x86_64 i686; do
         exe=target/windows/$arch-win7-windows-gnu/release/pickpic.exe
         [ -f "$exe" ] || continue
@@ -147,6 +148,16 @@ package_windows() {
         complete "$dir"
         zip_folder "$(basename "$dir")" "$(basename "$dir")"
         zip_folder "$(basename "${dir%-lite}")" "$(basename "${dir%-lite}")"
+        rm -f "dist/pickpic-$version-windows-$label-setup.exe"
+        in_container makensis -V2 \
+            "-DVERSION=$version" \
+            "-DVI_VERSION=$vi_version" \
+            "-DARCH=$label" \
+            "-DSRC_DIR=/work/$dir" \
+            "-DMODELS_DIR=/work/$stage/models" \
+            "-DICON_FILE=/work/crates/pickpic/windows/pickpic.ico" \
+            "-DOUT_FILE=/work/dist/pickpic-$version-windows-$label-setup.exe" \
+            crates/pickpic/windows/installer.nsi
     done
 }
 
@@ -154,4 +165,15 @@ package_models
 for what in "${@:-linux windows}"; do
     for one in $what; do "package_$one"; done
 done
-(cd dist && sha256sum -- *.deb *.tar.gz *.zip 2>/dev/null | tee SHA256SUMS)
+(
+    cd dist
+    shopt -s nullglob
+    files=(
+        "pickpic_${version}_"*.deb
+        "pickpic-ocr-models_${version}_"*.deb
+        "pickpic-${version}-"*.exe
+        "pickpic-${version}-"*.tar.gz
+        "pickpic-${version}-"*.zip
+    )
+    [ ${#files[@]} -eq 0 ] || sha256sum -- "${files[@]}" | tee SHA256SUMS
+)
