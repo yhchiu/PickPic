@@ -54,9 +54,11 @@ package_linux() {
     install -Dm644 crates/pickpic/linux/pickpic.desktop "$root/usr/share/applications/pickpic.desktop"
     install -Dm644 crates/pickpic/linux/pickpic.png "$root/usr/share/icons/hicolor/256x256/apps/pickpic.png"
     install -Dm644 README.md "$root/usr/share/doc/pickpic/README.md"
+    install -Dm644 README.zh-TW.md "$root/usr/share/doc/pickpic/README.zh-TW.md"
     install -Dm644 "$stage/licenses-linux.txt" "$root/usr/share/doc/pickpic/THIRD-PARTY-LICENSES.txt"
     cat > "$root/usr/share/doc/pickpic/copyright" <<COPYRIGHT
-PickPic is Copyright (C) 2026 PickPic contributors.
+PickPic is Copyright (C) Yu-Hsiung Chiu.
+https://github.com/yhchiu/PickPic
 
 It is free software: you can redistribute it and/or modify it under the terms
 of version 3 of the GNU General Public License as published by the Free Software
@@ -72,6 +74,7 @@ Package: pickpic
 Version: $version
 Architecture: amd64
 Maintainer: PickPic <pickpic@pickpic.example>
+Homepage: https://github.com/yhchiu/PickPic
 Section: graphics
 Priority: optional
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
@@ -102,6 +105,7 @@ Package: pickpic-ocr-models
 Version: $version
 Architecture: all
 Maintainer: PickPic <pickpic@pickpic.example>
+Homepage: https://github.com/yhchiu/PickPic
 Section: graphics
 Priority: optional
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
@@ -115,7 +119,7 @@ CONTROL
     build_deb "$root" "pickpic-ocr-models_${version}_all.deb"
 
     mkdir -p "$tar"
-    cp "$bin" crates/pickpic/linux/pickpic.desktop crates/pickpic/linux/pickpic.png README.md LICENSE "$tar/"
+    cp "$bin" crates/pickpic/linux/pickpic.desktop crates/pickpic/linux/pickpic.png README.md README.zh-TW.md LICENSE "$tar/"
     cp "$stage/licenses-linux.txt" "$tar/THIRD-PARTY-LICENSES.txt"
     complete "$tar"
     for one in "$tar" "${tar%-lite}"; do
@@ -134,6 +138,7 @@ package_windows() {
         mkdir -p "$dir"
         cp "$exe" "$dir/pickpic.exe"
         cp README.md "$dir/README.md"
+        cp README.zh-TW.md "$dir/README.zh-TW.md"
         # Windows shows nothing useful for a file without an extension.
         cp LICENSE "$dir/LICENSE.txt"
         in_container tools/third_party_licenses.py "$arch-pc-windows-gnu" > "$dir/THIRD-PARTY-LICENSES.txt"
