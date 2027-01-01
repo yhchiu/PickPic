@@ -16,7 +16,7 @@ BEGIN
             VALUE "FileDescription", "PickPic screen capture"
             VALUE "FileVersion", VERSION_TEXT
             VALUE "InternalName", "pickpic"
-            VALUE "LegalCopyright", "Copyright (C) 2026 PickPic contributors. GNU GPL version 3."
+            VALUE "LegalCopyright", "Copyright (C) Yu-Hsiung Chiu. GNU GPL version 3."
             VALUE "OriginalFilename", "pickpic.exe"
             VALUE "ProductName", "PickPic"
             VALUE "ProductVersion", VERSION_TEXT

@@ -142,7 +142,8 @@ impl Main {
         }
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
             ui.add_space(10.0);
-            ui.weak(format!("v{} · GPL v3", env!("CARGO_PKG_VERSION")));
+            ui.weak(format!("v{} · GPL v3", env!("CARGO_PKG_VERSION")))
+                .on_hover_text("Copyright (C) Yu-Hsiung Chiu\nhttps://github.com/yhchiu/PickPic");
             if ui.link(t("Screenshots folder", "截圖資料夾")).clicked() {
                 cx.shared.send(Command::OpenFolder);
             }
@@ -607,6 +608,17 @@ impl Main {
             ui.checkbox(&mut shared.settings.general.show_text, label);
             ui.add_space(4.0);
             sites(ui, &mut shared.settings.sites);
+        });
+        card(ui, t("About", "關於"), |ui| {
+            ui.label(format!("PickPic v{}", env!("CARGO_PKG_VERSION")));
+            ui.label("Copyright (C) Yu-Hsiung Chiu");
+            ui.weak(t(
+                "GNU General Public License version 3 (GPL-3.0-only)",
+                "GNU 通用公共授權條款第 3 版（GPL-3.0-only）",
+            ));
+            if ui.link("https://github.com/yhchiu/PickPic").clicked() {
+                tasks::open_external("https://github.com/yhchiu/PickPic");
+            }
         });
         if ui.button(t("Quit PickPic", "結束 PickPic")).clicked() {
             shared.send(Command::Quit);
