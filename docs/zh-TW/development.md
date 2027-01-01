@@ -65,4 +65,4 @@ docker run --rm --init -v "$PWD:/work" -w /work pickpic-linux tools/screenshots.
 
 - 程式碼格式請執行 `cargo fmt`（設定見 [rustfmt.toml](../../rustfmt.toml)）。
 - Commit 訊息遵循 [Conventional Commits](https://www.conventionalcommits.org/)。
-- 所有介面文字皆須同時提供英文與繁體中文。
+- 所有介面文字集中於 `crates/pickpic-core/locales/{en,zh-TW,zh-CN,ja,ko}.toml`，由 `crates/pickpic-core/build.rs` 在編譯期驗證各語系鍵值與佔位符一致。

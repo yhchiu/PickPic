@@ -65,4 +65,4 @@ Add the name of one picture (for example `editor`) at the end to take only that 
 
 - `cargo fmt` with the settings in [rustfmt.toml](../../rustfmt.toml).
 - Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/).
-- Every text in the interface exists in English and Traditional Chinese.
+- Every text in the interface lives in `crates/pickpic-core/locales/{en,zh-TW,zh-CN,ja,ko}.toml` and is validated at compile time by `crates/pickpic-core/build.rs`.

@@ -20,7 +20,7 @@ A cross-platform screen capture tool written in Rust, with the features of Share
 - **Offline text recognition (OCR)**: select an area to copy Chinese, English, Japanese, and Latin-script text locally with no network required; one-click translate or web search.
 - **Flexible output and sharing**: PNG, JPEG, WebP, BMP, auto-JPEG for large files, thumbnails, copy image/file/path, print with multi-page preview, upload to SFTP/FTPS/FTP/S3, Imgur, or ShareX `.sxcu` uploaders (with ask-before-upload confirmation and cancellable progress).
 - **Automation and tools**: custom workflows with dedicated hotkeys, external programs, screen ruler, color picker, QR scanner and generator, file checksums, combine and split pictures, timed automatic capture, and a full CLI.
-- **Bilingual and themed**: English and Traditional Chinese UI, dark and light themes.
+- **Multilingual and themed**: English, Traditional Chinese, Simplified Chinese, Japanese, and Korean UI, with dark and light themes.
 
 ## Installation
 
