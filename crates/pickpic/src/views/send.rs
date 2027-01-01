@@ -158,6 +158,10 @@ pub(super) fn destinations(shared: &Shared) -> Vec<String> {
 }
 
 impl View for SendWindow {
+    fn title(&self) -> Option<String> {
+        Some(format!("PickPic — {}", pickpic_core::config::Action::UploadClipboard.label()))
+    }
+
     fn as_any(&mut self) -> &mut dyn std::any::Any {
         self
     }

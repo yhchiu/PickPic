@@ -5,6 +5,7 @@ missing_effects = "These image effects do not exist: {name}"
 [general]
 language = "Language"
 language_auto = "Automatic"
+language_font_missing = "No system font is available for this language; showing English instead."
 
 [lookup]
 translate = "Translate"

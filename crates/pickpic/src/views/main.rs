@@ -10,7 +10,7 @@ use crate::tasks::{self, Payload};
 use egui::{pos2, vec2, Color32, RichText, Sense, Stroke, StrokeKind};
 use pickpic_core::config::{Action, General, Language, Settings, Theme, Trigger};
 use pickpic_core::history::Entry;
-use pickpic_core::i18n::t;
+use pickpic_core::i18n::{t, tr, Key};
 use pickpic_core::lookup::Site;
 use pickpic_core::output::Format;
 use pickpic_core::preset::Preset;
@@ -572,11 +572,16 @@ impl Main {
         card(ui, t("Appearance", "外觀"), |ui| {
             let general = &mut shared.settings.general;
             ui.horizontal(|ui| {
-                ui.label(t("Language", "語言"));
-                ui.selectable_value(&mut general.language, Language::Auto, t("Automatic", "自動"));
-                ui.selectable_value(&mut general.language, Language::TraditionalChinese, "繁體中文");
-                ui.selectable_value(&mut general.language, Language::English, "English");
+                ui.label(tr(Key::GeneralLanguage));
+                egui::ComboBox::from_id_salt("language").selected_text(general.language.label()).show_ui(ui, |ui| {
+                    for language in Language::ALL {
+                        ui.selectable_value(&mut general.language, language, language.label());
+                    }
+                });
             });
+            if general.language != Language::Auto && !pickpic_core::text::can_display(general.language.resolve("")) {
+                ui.weak(tr(Key::GeneralLanguageFontMissing));
+            }
             ui.horizontal(|ui| {
                 ui.label(t("Theme", "主題"));
                 ui.selectable_value(&mut general.theme, Theme::Dark, t("Dark", "深色"));

@@ -200,6 +200,10 @@ pub fn choose(proxy: Proxy) {
 }
 
 impl View for SplitWindow {
+    fn title(&self) -> Option<String> {
+        Some(format!("PickPic — {}", t("Split a picture", "分割圖片")))
+    }
+
     fn as_any(&mut self) -> &mut dyn std::any::Any {
         self
     }

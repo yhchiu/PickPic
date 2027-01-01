@@ -288,6 +288,10 @@ impl PrintWindow {
 }
 
 impl View for PrintWindow {
+    fn title(&self) -> Option<String> {
+        Some(format!("PickPic — {}", t("Print", "列印")))
+    }
+
     fn as_any(&mut self) -> &mut dyn std::any::Any {
         self
     }

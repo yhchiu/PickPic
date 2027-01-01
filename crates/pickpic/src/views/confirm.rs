@@ -152,6 +152,10 @@ pub fn preview(payload: &Payload, image: Option<Arc<RgbaImage>>) -> impl FnOnce(
 }
 
 impl View for ConfirmWindow {
+    fn title(&self) -> Option<String> {
+        Some(format!("PickPic — {}", t("Upload", "上傳")))
+    }
+
     fn as_any(&mut self) -> &mut dyn std::any::Any {
         self
     }

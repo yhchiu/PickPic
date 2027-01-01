@@ -390,7 +390,7 @@ mod tests {
     #[test]
     fn reads_what_is_written_even_across_tiles() {
         let Some(reader) = reader() else { return };
-        if !crate::text::has_cjk() {
+        if !crate::text::can_display(crate::i18n::Locale::ZhTw) {
             return eprintln!("skipped: no fonts installed");
         }
         let mut picture = RgbaImage::from_pixel(2400, 300, Rgba([32, 36, 40, 255]));

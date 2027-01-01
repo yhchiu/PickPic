@@ -8,6 +8,7 @@ use egui::epaint::text::{FontData, FontDefinitions};
 use egui::epaint::ClippedPrimitive;
 use egui::{Color32, CornerRadius, Event, FontFamily, RawInput, Stroke, ViewportId};
 use pickpic_core::config::Theme;
+use pickpic_core::i18n::{self, Locale};
 use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle};
 use std::num::NonZeroU32;
 use std::rc::Rc;
@@ -22,6 +23,10 @@ pub const DANGER: Color32 = Color32::from_rgb(235, 87, 87);
 
 pub trait View {
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx);
+    /// Localized window title, when the window title changes with the language.
+    fn title(&self) -> Option<String> {
+        None
+    }
     /// Lets the application reach view-specific methods.
     fn as_any(&mut self) -> &mut dyn std::any::Any;
 }
@@ -68,7 +73,7 @@ impl Gui {
         let context = softbuffer::Context::new(window.clone()).map_err(error)?;
         let surface = Surface::new(&context, window.clone()).map_err(error)?;
         let ctx = egui::Context::default();
-        ctx.set_fonts(fonts());
+        ctx.set_fonts(fonts(i18n::locale()));
         apply_theme(&ctx, theme);
         let state = egui_winit::State::new(
             ctx.clone(),
@@ -86,6 +91,11 @@ impl Gui {
 
     pub fn set_theme(&self, theme: Theme) {
         apply_theme(&self.ctx, theme);
+        self.window.request_redraw();
+    }
+
+    pub fn set_locale(&self, locale: Locale) {
+        self.ctx.set_fonts(fonts(locale));
         self.window.request_redraw();
     }
 
@@ -178,23 +188,40 @@ fn one_button_each(events: Vec<Event>) -> Vec<Vec<Event>> {
     parts
 }
 
-/// egui's own fonts plus a system font for Chinese, shared by all windows.
-fn fonts() -> FontDefinitions {
-    static CJK: OnceLock<Option<Arc<FontData>>> = OnceLock::new();
-    let cjk = CJK.get_or_init(|| {
-        let (bytes, index) = pickpic_core::text::cjk_font()?;
-        let mut data = FontData::from_owned(bytes);
-        data.index = index;
-        Some(Arc::new(data))
-    });
+/// Discovered system CJK fonts loaded once and shared by all windows.
+fn system_fonts() -> &'static [(String, Arc<FontData>)] {
+    static FONTS: OnceLock<Vec<(String, Arc<FontData>)>> = OnceLock::new();
+    FONTS.get_or_init(|| {
+        pickpic_core::text::ui_fonts()
+            .into_iter()
+            .enumerate()
+            .map(|(i, (bytes, index))| {
+                let mut data = FontData::from_owned(bytes);
+                data.index = index;
+                (format!("system-cjk-{i}"), Arc::new(data))
+            })
+            .collect()
+    })
+}
+
+/// egui's own fonts plus system CJK fonts ordered for `locale`.
+fn fonts(locale: Locale) -> FontDefinitions {
+    let pool = system_fonts();
+    let order = pickpic_core::text::ui_font_order(locale);
     let mut fonts = FontDefinitions::default();
-    if let Some(cjk) = cjk {
-        fonts.font_data.insert("system-cjk".into(), cjk.clone());
+    for &idx in &order {
+        let (name, data) = &pool[idx];
+        fonts.font_data.insert(name.clone(), data.clone());
+    }
+    if !order.is_empty() {
         for family in [FontFamily::Proportional, FontFamily::Monospace] {
             // After the Latin font but before the emoji fonts, whose versions of
             // a few CJK symbols look out of place.
             let list = fonts.families.entry(family).or_default();
-            list.insert(1.min(list.len()), "system-cjk".into());
+            let at = 1.min(list.len());
+            for (offset, &idx) in order.iter().enumerate() {
+                list.insert(at + offset, pool[idx].0.clone());
+            }
         }
     }
     fonts

@@ -107,6 +107,10 @@ impl Drop for TextWindow {
 }
 
 impl View for TextWindow {
+    fn title(&self) -> Option<String> {
+        Some(format!("PickPic — {}", t("Text", "文字")))
+    }
+
     fn as_any(&mut self) -> &mut dyn std::any::Any {
         self
     }

@@ -1529,7 +1529,13 @@ impl App {
             }
         }
         if translate {
-            self.windows.values().for_each(|gui| gui.window.request_redraw());
+            let active = i18n::locale();
+            for gui in self.windows.values() {
+                gui.set_locale(active);
+                if let Some(title) = gui.view.title() {
+                    gui.window.set_title(&title);
+                }
+            }
         }
     }
 
@@ -1783,7 +1789,7 @@ fn read_image(path: &Path) -> Result<RgbaImage> {
 /// Non-English locales need both the preference and a font that can show them.
 pub fn apply_language(language: Language) {
     let wanted = language.resolve(&pickpic_platform::locale());
-    let active = if wanted == i18n::Locale::En || pickpic_core::text::has_cjk() { wanted } else { i18n::Locale::En };
+    let active = if pickpic_core::text::can_display(wanted) { wanted } else { i18n::Locale::En };
     i18n::set_locale(active);
 }
 

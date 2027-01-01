@@ -274,6 +274,10 @@ pub fn choose(proxy: Proxy) {
 }
 
 impl View for CombineWindow {
+    fn title(&self) -> Option<String> {
+        Some(format!("PickPic — {}", t("Combine pictures", "合併圖片")))
+    }
+
     fn as_any(&mut self) -> &mut dyn std::any::Any {
         self
     }

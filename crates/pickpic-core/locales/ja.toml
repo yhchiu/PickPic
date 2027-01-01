@@ -5,6 +5,7 @@ missing_effects = "画像効果が見つかりません：{name}"
 [general]
 language = "言語"
 language_auto = "自動"
+language_font_missing = "この言語に対応したシステムフォントが見つからないため、英語で表示しています。"
 
 [lookup]
 translate = "翻訳"

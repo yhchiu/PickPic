@@ -5,6 +5,7 @@ missing_effects = "找不到此组图像效果：{name}"
 [general]
 language = "语言"
 language_auto = "自动"
+language_font_missing = "系统找不到支持此语言的字体，已改用英文显示。"
 
 [lookup]
 translate = "翻译"

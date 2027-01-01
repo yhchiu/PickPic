@@ -571,6 +571,10 @@ fn choose_picture(cx: &Cx) {
 }
 
 impl View for Editor {
+    fn title(&self) -> Option<String> {
+        Some(format!("PickPic — {}", t("Editor", "編輯器")))
+    }
+
     fn as_any(&mut self) -> &mut dyn std::any::Any {
         self
     }
