@@ -1,0 +1,11 @@
+[config]
+missing_program = "외부 프로그램을 찾을 수 없습니다: {name}"
+missing_effects = "이미지 효과를 찾을 수 없습니다: {name}"
+
+[general]
+language = "언어"
+language_auto = "자동"
+
+[lookup]
+translate = "번역"
+search = "검색"

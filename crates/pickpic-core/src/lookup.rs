@@ -1,6 +1,6 @@
 //! Sites that text can be sent to, such as for a translation or a search.
 
-use crate::i18n::{is_chinese, t};
+use crate::i18n::{locale, tr, Key};
 use crate::upload::is_http;
 use serde::{Deserialize, Serialize};
 
@@ -40,8 +40,8 @@ impl Site {
     /// The name for the user. The usual ones are kept in English.
     pub fn label(&self) -> &str {
         match self.name.as_str() {
-            "Translate" => t("Translate", "翻譯"),
-            "Search" => t("Search", "搜尋"),
+            "Translate" => tr(Key::LookupTranslate),
+            "Search" => tr(Key::LookupSearch),
             "" => self.host(),
             name => name,
         }
@@ -61,8 +61,7 @@ impl Site {
     }
 
     pub fn visit(&self, text: &str) -> Visit {
-        let language = if is_chinese() { "zh-TW" } else { "en" };
-        let url = self.url.trim().replace(LANGUAGE, language);
+        let url = self.url.trim().replace(LANGUAGE, locale().code());
         let full = url.replace(TEXT, &encoded(text.trim()));
         if url.contains(TEXT) && full.len() <= LONGEST {
             Visit::WithText(full)

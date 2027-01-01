@@ -2,7 +2,7 @@
 //! their default, so files survive both upgrades and downgrades.
 
 use crate::combine::Combine;
-use crate::i18n::t;
+use crate::i18n::{fmt, t, tr, Key, Locale};
 use crate::lookup::Site;
 use crate::naming::Context;
 use crate::output::{self, Compression, Format};
@@ -22,10 +22,53 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Language {
-    #[default]
-    Auto,
+    #[serde(alias = "en")]
     English,
+    #[serde(alias = "zh-tw", alias = "zh-TW")]
     TraditionalChinese,
+    #[serde(alias = "zh-cn", alias = "zh-CN")]
+    SimplifiedChinese,
+    #[serde(alias = "ja")]
+    Japanese,
+    #[serde(alias = "ko")]
+    Korean,
+    #[default]
+    #[serde(other)]
+    Auto,
+}
+
+impl Language {
+    pub const ALL: [Language; 6] = [
+        Language::Auto,
+        Language::English,
+        Language::TraditionalChinese,
+        Language::SimplifiedChinese,
+        Language::Japanese,
+        Language::Korean,
+    ];
+
+    /// The concrete locale requested by this setting for `system_locale`.
+    pub fn resolve(self, system_locale: &str) -> Locale {
+        match self {
+            Language::Auto => Locale::from_system_locale(system_locale),
+            Language::English => Locale::En,
+            Language::TraditionalChinese => Locale::ZhTw,
+            Language::SimplifiedChinese => Locale::ZhCn,
+            Language::Japanese => Locale::Ja,
+            Language::Korean => Locale::Ko,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Language::Auto => tr(Key::GeneralLanguageAuto),
+            Language::English => Locale::En.native_name(),
+            Language::TraditionalChinese => Locale::ZhTw.native_name(),
+            Language::SimplifiedChinese => Locale::ZhCn.native_name(),
+            Language::Japanese => Locale::Ja.native_name(),
+            Language::Korean => Locale::Ko.native_name(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -644,7 +687,7 @@ impl Settings {
     /// rather than skipped, as it may have been there to hide something.
     pub fn programs_for(&self, tasks: &AfterCapture) -> Result<Vec<Program>> {
         if let Some(name) = tasks.programs.iter().find(|name| !self.programs.iter().any(|p| p.name == **name)) {
-            anyhow::bail!("{}: {name}", t("This external program does not exist", "找不到這個外部程式"));
+            anyhow::bail!("{}", fmt::config_missing_program(name));
         }
         Ok(self.programs.iter().filter(|p| tasks.programs.contains(&p.name)).cloned().collect())
     }
@@ -669,7 +712,7 @@ impl Settings {
             return Ok(None);
         }
         let found = self.effects.iter().find(|preset| preset.name == name);
-        let missing = || format!("{}: {name}", t("These image effects do not exist", "找不到這組圖片效果"));
+        let missing = || fmt::config_missing_effects(name);
         found.map(Some).with_context(missing)
     }
 
@@ -1108,5 +1151,37 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("jpeg_quality = 55") && text.contains("jpeg_chroma = \"4:2:0\""), "{text}");
         assert_eq!(Settings::load(&path), settings);
+    }
+
+    #[test]
+    fn language_settings_round_trip_and_accept_aliases() {
+        for lang in Language::ALL {
+            let mut settings = Settings::default();
+            settings.general.language = lang;
+            let text = toml::to_string(&settings).unwrap();
+            let parsed: Settings = toml::from_str(&text).unwrap();
+            assert_eq!(parsed.general.language, lang);
+        }
+        for (raw, expected) in [
+            ("auto", Language::Auto),
+            ("english", Language::English),
+            ("en", Language::English),
+            ("traditional-chinese", Language::TraditionalChinese),
+            ("zh-TW", Language::TraditionalChinese),
+            ("zh-tw", Language::TraditionalChinese),
+            ("simplified-chinese", Language::SimplifiedChinese),
+            ("zh-CN", Language::SimplifiedChinese),
+            ("zh-cn", Language::SimplifiedChinese),
+            ("japanese", Language::Japanese),
+            ("ja", Language::Japanese),
+            ("korean", Language::Korean),
+            ("ko", Language::Korean),
+            ("future-language", Language::Auto),
+        ] {
+            let parsed: Settings = toml::from_str(&format!("[general]\nlanguage = \"{raw}\"\n")).unwrap();
+            assert_eq!(parsed.general.language, expected, "{raw}");
+        }
+        assert_eq!(Language::Auto.resolve("ja_JP.UTF-8"), Locale::Ja);
+        assert_eq!(Language::Korean.resolve("en_US.UTF-8"), Locale::Ko);
     }
 }

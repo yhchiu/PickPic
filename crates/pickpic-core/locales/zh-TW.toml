@@ -1,0 +1,11 @@
+[config]
+missing_program = "找不到這個外部程式：{name}"
+missing_effects = "找不到這組圖片效果：{name}"
+
+[general]
+language = "語言"
+language_auto = "自動"
+
+[lookup]
+translate = "翻譯"
+search = "搜尋"

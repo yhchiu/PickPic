@@ -47,5 +47,8 @@ webpki-roots = "1"
 webp = { version = "0.3", default-features = false }
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
 
+[build-dependencies]
+toml = "0.9"
+
 [dev-dependencies]
 tempfile = "3"

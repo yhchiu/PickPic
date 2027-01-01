@@ -1780,14 +1780,11 @@ fn read_image(path: &Path) -> Result<RgbaImage> {
     output::decode(&bytes).with_context(|| path.display().to_string())
 }
 
-/// Chinese needs both the preference and a font that can show it.
+/// Non-English locales need both the preference and a font that can show them.
 pub fn apply_language(language: Language) {
-    let wanted = match language {
-        Language::Auto => i18n::locale_is_chinese(&pickpic_platform::locale()),
-        Language::English => false,
-        Language::TraditionalChinese => true,
-    };
-    i18n::set_chinese(wanted && pickpic_core::text::has_cjk());
+    let wanted = language.resolve(&pickpic_platform::locale());
+    let active = if wanted == i18n::Locale::En || pickpic_core::text::has_cjk() { wanted } else { i18n::Locale::En };
+    i18n::set_locale(active);
 }
 
 impl ApplicationHandler<Command> for App {

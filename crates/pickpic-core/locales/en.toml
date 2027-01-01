@@ -1,0 +1,11 @@
+[config]
+missing_program = "This external program does not exist: {name}"
+missing_effects = "These image effects do not exist: {name}"
+
+[general]
+language = "Language"
+language_auto = "Automatic"
+
+[lookup]
+translate = "Translate"
+search = "Search"
