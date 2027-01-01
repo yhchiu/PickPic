@@ -39,7 +39,7 @@ docker build -t pickpic-gnome   --target gnome -f tools/docker/wayland.Dockerfil
 | Wayland 端對端測試（GNOME） | `docker run --rm --init -v "$PWD:/work" pickpic-gnome tools/e2e-wayland.sh target/linux/release/pickpic` |
 | 瀏覽器長頁面（Chromium、Firefox） | `docker run --rm --init --shm-size 512m -v "$PWD:/work" pickpic-browser tools/e2e-browser.sh target/linux/release/pickpic` |
 | 上傳到真正的伺服器（OpenSSH、vsftpd、S3 閘道）與鑰匙圈 | `tools/test-servers.sh` |
-| Windows 測試（Wine 模擬 Windows 7） | `docker run --rm --init -v "$PWD:/work" pickpic-windows tools/smoke-windows.sh <執行檔>` |
+| Windows 測試（Wine 模擬 Windows 7） | `tools/wine-docker.sh tools/smoke-windows.sh <執行檔>` |
 | Windows 7 相容性檢查 | `python3 tools/check_win7_imports.py <執行檔>`（封裝時也會自動執行） |
 | `.deb` 在乾淨的 Debian 上安裝（含與不含模型） | `tools/test-deb.sh dist/pickpic_<版本>_amd64.deb dist/pickpic-ocr-models_<版本>_all.deb debian:buster-slim`（後面再加舊版 `.deb` 會一併測試升級） |
 | Windows NSIS 安裝檔（Wine 靜默安裝、OCR 與解除安裝） | `tools/test-installer.sh dist/pickpic-<版本>-windows-x64-setup.exe dist/pickpic-<版本>-windows-x86-setup.exe` |
