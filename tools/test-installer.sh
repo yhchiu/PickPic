@@ -12,13 +12,35 @@ if [ "${1:-}" = --inside ]; then
     arch=win64
     [[ $name != *x86* ]] || arch=win32
     work=$(mktemp -d)
-    trap 'timeout 20 wineserver -k 2>/dev/null || :; rm -rf "$work"' EXIT
+    pids=()
+    trap 'timeout 20 wineserver -k 2>/dev/null || :; [ ${#pids[@]} -eq 0 ] || kill "${pids[@]}" 2>/dev/null || :; rm -rf "$work"' EXIT
     export HOME=$work WINEDEBUG=-all WINEDLLOVERRIDES="mscoree=;mshtml="
     export WINEARCH=$arch WINEPREFIX=$work/wine
+    export XDG_RUNTIME_DIR=$work/run
+    mkdir -m 700 "$XDG_RUNTIME_DIR"
+
+    # Wine and the NSIS installer need a display.
+    exec 3>"$work/display"
+    Xvfb -displayfd 3 -screen 0 1280x800x24 -nolisten tcp 2>/dev/null &
+    pids+=($!)
+    for _ in $(seq 100); do
+        [ -s "$work/display" ] && break
+        sleep 0.1
+    done
+    [ -s "$work/display" ] || { echo "Xvfb did not start" >&2; exit 1; }
+    export DISPLAY=:$(cat "$work/display")
 
     # Prepare an isolated Wine prefix reporting Windows 7 SP1.
-    timeout 200 wineboot -i >/dev/null 2>&1
-    timeout 60 wine reg add 'HKCU\Software\Wine' /v Version /d win7 /f >/dev/null 2>&1
+    if ! timeout 200 wineboot -i >"$work/wineboot.log" 2>&1; then
+        echo "wineboot failed for $name:" >&2
+        cat "$work/wineboot.log" >&2
+        exit 1
+    fi
+    if ! timeout 60 wine reg add 'HKCU\Software\Wine' /v Version /d win7 /f >"$work/wine-reg.log" 2>&1; then
+        echo "could not set Wine to report Windows 7 for $name:" >&2
+        cat "$work/wine-reg.log" >&2
+        exit 1
+    fi
     timeout 60 wineserver -w
 
     failed=0
@@ -65,7 +87,7 @@ fi
 [ $# -gt 0 ] || { echo "Usage: $0 SETUP.exe [SETUP.exe ...]" >&2; exit 2; }
 status=0
 for exe in "$@"; do
-    docker run --rm --init -v "$PWD:/work" -w /work pickpic-windows tools/test-installer.sh --inside "$exe" || status=1
+    tools/wine-docker.sh tools/test-installer.sh --inside "$exe" || status=1
 done
 [ "$status" = 0 ] && echo "all checks passed"
 exit "$status"

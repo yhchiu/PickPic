@@ -38,7 +38,15 @@ if [ "${1:-}" = --inside ]; then
     exit $failed
 fi
 
-in_container() { docker run --rm --init -v "$PWD:/work" "$@"; }
+in_container() {
+    # Windows programs run under Wine, which needs socketcall on Docker 29.4.2.
+    if [ "$1" = pickpic-windows ]; then
+        shift
+        tools/wine-docker.sh "$@"
+    else
+        docker run --rm --init -v "$PWD:/work" "$@"
+    fi
+}
 in_container pickpic-windows bash -euc '
     rm -rf "$1" && mkdir -p "$1"
     for archive in dist/pickpic-"$2"-*.zip dist/pickpic-"$2"-*.tar.gz; do

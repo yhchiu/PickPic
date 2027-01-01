@@ -39,7 +39,7 @@ Most end-to-end tests drive the real program with mouse and keyboard events on a
 | End to end under Wayland (GNOME) | `docker run --rm --init -v "$PWD:/work" pickpic-gnome tools/e2e-wayland.sh target/linux/release/pickpic` |
 | Long pages in Chromium and Firefox | `docker run --rm --init --shm-size 512m -v "$PWD:/work" pickpic-browser tools/e2e-browser.sh target/linux/release/pickpic` |
 | Uploads to real servers (OpenSSH, vsftpd, an S3 gateway) and keyrings | `tools/test-servers.sh` |
-| Windows (Wine acting as Windows 7) | `docker run --rm --init -v "$PWD:/work" pickpic-windows tools/smoke-windows.sh <program>` |
+| Windows (Wine acting as Windows 7) | `tools/wine-docker.sh tools/smoke-windows.sh <program>` |
 | Windows 7 compatibility | `python3 tools/check_win7_imports.py <program>` (also run while packaging) |
 | `.deb` on a clean Debian, with and without models | `tools/test-deb.sh dist/pickpic_<version>_amd64.deb dist/pickpic-ocr-models_<version>_all.deb debian:buster-slim` (add older `.deb` files to test upgrading as well) |
 | Windows NSIS installers under Wine | `tools/test-installer.sh dist/pickpic-<version>-windows-x64-setup.exe dist/pickpic-<version>-windows-x86-setup.exe` |
