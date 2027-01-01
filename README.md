@@ -26,17 +26,17 @@ A cross-platform screen capture tool written in Rust, with the features of Share
 
 Download the package for your system from [GitHub Releases](https://github.com/yhchiu/PickPic/releases/latest).
 
-| System | Full (about 35–39 MB) | Lite (about 9–13 MB) |
-|---|---|---|
-| Windows | `pickpic-<version>-windows-x64.zip`, `…-x86.zip` | `pickpic-<version>-windows-x64-lite.zip`, `…-x86-lite.zip` |
-| Debian, Ubuntu | `pickpic_<version>_amd64.deb` + `pickpic-ocr-models_<version>_all.deb` | `pickpic_<version>_amd64.deb` only |
-| Other Linux | `pickpic-<version>-linux-x86_64.tar.gz` | `pickpic-<version>-linux-x86_64-lite.tar.gz` |
+| System | Installer | Portable (Full, ~35–39 MB) | Portable (Lite, ~9–13 MB) |
+|---|---|---|---|
+| Windows (x64 / x86) | `pickpic-<version>-windows-x64-setup.exe`, `…-x86-setup.exe` | `pickpic-<version>-windows-x64.zip`, `…-x86.zip` | `pickpic-<version>-windows-x64-lite.zip`, `…-x86-lite.zip` |
+| Debian, Ubuntu | `pickpic_<version>_amd64.deb` + `pickpic-ocr-models_<version>_all.deb` | — | — |
+| Other Linux | — | `pickpic-<version>-linux-x86_64.tar.gz` | `pickpic-<version>-linux-x86_64-lite.tar.gz` |
 
-Full and lite are the exact same binary; lite only omits the offline OCR models.
+Full and lite are the exact same binary; lite only omits the offline OCR models (the Windows installer lets you choose whether to include them).
 
-- **Windows**: extract the zip and run `pickpic.exe` (portable by default).
+- **Windows**: run the `-setup.exe` installer, or extract the `.zip` and run `pickpic.exe` (portable by default).
 - **Debian, Ubuntu**: `sudo apt install ./pickpic_<version>_amd64.deb ./pickpic-ocr-models_<version>_all.deb`
-- **Other Linux**: extract the tar.gz and run `pickpic`.
+- **Other Linux**: extract the `.tar.gz` and run `pickpic`.
 
 For upgrading, adding OCR models later, optional tools such as `ffmpeg`, and data folders, see [Installation](docs/en/installation.md). To compile PickPic yourself, see [Building from source](docs/en/building.md).
 

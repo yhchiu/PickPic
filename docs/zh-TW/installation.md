@@ -6,14 +6,14 @@
 
 ## 選擇安裝檔
 
-每個版本都分成完整版與 lite 版。程式完全相同，差別只在有沒有附上[文字辨識](text-recognition.md)所需的模型；其他功能都一樣。
+每個版本皆同時提供安裝檔與免安裝壓縮檔，並分完整版與 lite 版。程式完全相同，差別只在有沒有附上[文字辨識](text-recognition.md)所需的模型。
 
-| 系統 | 完整版（約 35～39 MB） | lite 版（約 9～13 MB） |
-|---|---|---|
-| Windows（64 位元） | `pickpic-<版本>-windows-x64.zip` | `pickpic-<版本>-windows-x64-lite.zip` |
-| Windows（32 位元） | `pickpic-<版本>-windows-x86.zip` | `pickpic-<版本>-windows-x86-lite.zip` |
-| Debian、Ubuntu | `pickpic_<版本>_amd64.deb` 加上 `pickpic-ocr-models_<版本>_all.deb` | 只裝 `pickpic_<版本>_amd64.deb` |
-| 其他 Linux | `pickpic-<版本>-linux-x86_64.tar.gz` | `pickpic-<版本>-linux-x86_64-lite.tar.gz` |
+| 系統 | 安裝檔 | 免安裝完整版（約 35～39 MB） | 免安裝 lite 版（約 9～13 MB） |
+|---|---|---|---|
+| Windows（64 位元） | `pickpic-<版本>-windows-x64-setup.exe` | `pickpic-<版本>-windows-x64.zip` | `pickpic-<版本>-windows-x64-lite.zip` |
+| Windows（32 位元） | `pickpic-<版本>-windows-x86-setup.exe` | `pickpic-<版本>-windows-x86.zip` | `pickpic-<版本>-windows-x86-lite.zip` |
+| Debian、Ubuntu | `pickpic_<版本>_amd64.deb`（可選加裝 `pickpic-ocr-models_<版本>_all.deb`） | — | — |
+| 其他 Linux | — | `pickpic-<版本>-linux-x86_64.tar.gz` | `pickpic-<版本>-linux-x86_64-lite.tar.gz` |
 
 Release 頁面中的 `SHA256SUMS` 列出所有檔案的 SHA-256 雜湊值。可以用 `sha256sum -c SHA256SUMS --ignore-missing` 核對，或直接用 PickPic 內建的「檔案雜湊」小工具驗證。
 
@@ -26,9 +26,8 @@ Release 頁面中的 `SHA256SUMS` 列出所有檔案的 SHA-256 雜湊值。可�
 
 ## Windows
 
-解壓縮 zip 後執行 `pickpic.exe` 即可，不需安裝任何執行環境。
-
-Windows zip 預設為可攜模式：設定與截圖都放在程式同一個資料夾。若想改放在使用者設定檔，刪除 `pickpic.exe` 旁邊名為 `portable` 的檔案即可。
+- **安裝檔（`-setup.exe`）**：執行 `pickpic-<版本>-windows-x64-setup.exe`（32 位元 Windows 請用 `-x86-setup.exe`）。安裝過程中可勾選是否安裝離線 OCR 模型與桌面捷徑；設定與截圖存放在使用者設定檔。
+- **免安裝版（`.zip`）**：解壓縮 zip 後執行 `pickpic.exe` 即可，不需安裝任何執行環境。設定與截圖預設放在同一個資料夾；若想改放在使用者設定檔，刪除 `pickpic.exe` 旁邊名為 `portable` 的檔案即可。
 
 ## Debian、Ubuntu
 
@@ -65,13 +64,14 @@ sudo apt install ./pickpic_<版本>_amd64.deb ./pickpic-ocr-models_<版本>_all.
 
 | 情況 | 設定 | 歷史紀錄與記錄檔 | 圖片 |
 |---|---|---|---|
-| Windows zip（可攜模式） | `pickpic.exe` 旁的 `config` | `pickpic.exe` 旁的 `data` | `pickpic.exe` 旁的 `Screenshots` |
-| Windows（刪除 `portable` 後） | `%APPDATA%\pickpic` | `%LOCALAPPDATA%\pickpic` | `Pictures\PickPic` |
+| Windows 免安裝 zip | `pickpic.exe` 旁的 `config` | `pickpic.exe` 旁的 `data` | `pickpic.exe` 旁的 `Screenshots` |
+| Windows 安裝檔（或刪除 `portable` 後） | `%APPDATA%\pickpic` | `%LOCALAPPDATA%\pickpic` | `Pictures\PickPic` |
 | Linux | `~/.config/pickpic` | `~/.local/share/pickpic` | `~/Pictures/PickPic` |
 
 截圖儲存資料夾可在「儲存」頁更改。
 
 ## 移除
 
-- Windows 與 tar.gz：刪除解壓縮的資料夾即可；若要一併清除設定與歷史紀錄，再刪除上表對應的資料夾。
-- Debian、Ubuntu：`sudo apt remove pickpic pickpic-ocr-models`。
+- **Windows 安裝檔**：從 Windows「設定」／「控制台」解除安裝，或執行安裝目錄內的 `uninstall.exe`。
+- **Windows zip 與 Linux tar.gz**：刪除解壓縮的資料夾即可；若要一併清除設定與歷史紀錄，再刪除上表對應的資料夾。
+- **Debian、Ubuntu**：`sudo apt remove pickpic pickpic-ocr-models`。

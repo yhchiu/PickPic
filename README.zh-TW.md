@@ -24,19 +24,19 @@
 
 ## 安裝
 
-建議直接從 [GitHub Releases](https://github.com/yhchiu/PickPic/releases/latest) 下載對應系統的安裝檔。
+建議直接從 [GitHub Releases](https://github.com/yhchiu/PickPic/releases/latest) 下載對應系統的安裝檔或免安裝版。
 
-| 系統 | 完整版（約 35～39 MB） | lite 版（約 9～13 MB） |
-|---|---|---|
-| Windows | `pickpic-<版本>-windows-x64.zip`、`…-x86.zip` | `pickpic-<版本>-windows-x64-lite.zip`、`…-x86-lite.zip` |
-| Debian、Ubuntu | `pickpic_<版本>_amd64.deb` + `pickpic-ocr-models_<版本>_all.deb` | 只裝 `pickpic_<版本>_amd64.deb` |
-| 其他 Linux | `pickpic-<版本>-linux-x86_64.tar.gz` | `pickpic-<版本>-linux-x86_64-lite.tar.gz` |
+| 系統 | 安裝檔 | 免安裝完整版（約 35～39 MB） | 免安裝 lite 版（約 9～13 MB） |
+|---|---|---|---|
+| Windows（x64／x86） | `pickpic-<版本>-windows-x64-setup.exe`、`…-x86-setup.exe` | `pickpic-<版本>-windows-x64.zip`、`…-x86.zip` | `pickpic-<版本>-windows-x64-lite.zip`、`…-x86-lite.zip` |
+| Debian、Ubuntu | `pickpic_<版本>_amd64.deb` + `pickpic-ocr-models_<版本>_all.deb` | — | — |
+| 其他 Linux | — | `pickpic-<版本>-linux-x86_64.tar.gz` | `pickpic-<版本>-linux-x86_64-lite.tar.gz` |
 
-完整版與 lite 版執行檔完全相同，lite 版僅省略離線文字辨識模型。
+完整版與 lite 版執行檔完全相同，lite 版僅省略離線文字辨識模型（Windows 安裝檔可在安裝時自行勾選是否安裝模型）。
 
-- **Windows**：解壓縮 zip 後執行 `pickpic.exe`（預設可攜模式）。
+- **Windows**：執行 `-setup.exe` 安裝，或解壓縮 `.zip` 後直接執行 `pickpic.exe`（預設可攜模式）。
 - **Debian、Ubuntu**：`sudo apt install ./pickpic_<版本>_amd64.deb ./pickpic-ocr-models_<版本>_all.deb`
-- **其他 Linux**：解壓縮 tar.gz 後執行 `pickpic`。
+- **其他 Linux**：解壓縮 `.tar.gz` 後執行 `pickpic`。
 
 升級注意事項、事後補裝模型、安裝 `ffmpeg` 等選用工具與資料夾位置，請見[安裝指南](docs/zh-TW/installation.md)。想自行從原始碼編譯的使用者，請參見[自行編譯](docs/zh-TW/building.md)。
 

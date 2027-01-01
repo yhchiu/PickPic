@@ -39,7 +39,7 @@ Windows 版本使用 tier 3 的 `*-win7-windows-gnu` target，從原始碼編譯
 tools/package.sh            # 或只封裝單一平台：tools/package.sh linux / tools/package.sh windows
 ```
 
-會在 `dist/` 底下產生與 Release 相同的安裝檔：zip、tar.gz、`.deb`（皆含完整版與 lite 版）與 `SHA256SUMS`，並自動檢查 Windows 執行檔是否引用了 Windows 7 不支援的 API。
+會在 `dist/` 底下產生與 Release 相同的檔案：Windows NSIS 安裝檔（`-setup.exe`）、免安裝 zip 與 tar.gz（皆含完整版與 lite 版）、`.deb` 套件、獨立模型 zip 與 `SHA256SUMS`，並自動檢查 Windows 執行檔是否引用了 Windows 7 不支援的 API。
 
 ## 不用 Docker 直接編譯
 

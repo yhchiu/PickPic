@@ -42,9 +42,14 @@ Most end-to-end tests drive the real program with mouse and keyboard events on a
 | Windows (Wine acting as Windows 7) | `docker run --rm --init -v "$PWD:/work" pickpic-windows tools/smoke-windows.sh <program>` |
 | Windows 7 compatibility | `python3 tools/check_win7_imports.py <program>` (also run while packaging) |
 | `.deb` on a clean Debian, with and without models | `tools/test-deb.sh dist/pickpic_<version>_amd64.deb dist/pickpic-ocr-models_<version>_all.deb debian:buster-slim` (add older `.deb` files to test upgrading as well) |
+| Windows NSIS installers under Wine | `tools/test-installer.sh dist/pickpic-<version>-windows-x64-setup.exe dist/pickpic-<version>-windows-x86-setup.exe` |
 | zip and tar.gz: full, lite, and adding the models | `tools/test-archives.sh` |
 
 `tools/e2e-linux.sh` takes a folder as a second argument and saves what the screen looked like at each step there, which helps when a check fails.
+
+## Releasing
+
+Pushing a version tag matching `Cargo.toml` (for example `v0.15.0`) triggers [.github/workflows/release.yml](../../.github/workflows/release.yml), which builds Linux (x86_64) and Windows (x64 and x86) in Docker, verifies glibc 2.28 / Windows 7 compatibility, tests the `.deb` packages and Windows installers, and publishes all installers, portable archives, and `SHA256SUMS` to a GitHub Release. You can also run the workflow manually via `workflow_dispatch` for a dry-run build.
 
 ## Pictures in the documentation
 

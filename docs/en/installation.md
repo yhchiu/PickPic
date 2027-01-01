@@ -6,14 +6,14 @@ Download PickPic from the [latest release](https://github.com/yhchiu/PickPic/rel
 
 ## Which file
 
-Every release comes in a full and a lite version. They are the same program; lite only leaves out the models that [text recognition](text-recognition.md) needs.
+Every release provides both installers and portable archives, in full and lite variants. They run the same program; lite only leaves out the models that [text recognition](text-recognition.md) needs.
 
-| System | Full (about 35–39 MB) | Lite (about 9–13 MB) |
-|---|---|---|
-| Windows, 64-bit | `pickpic-<version>-windows-x64.zip` | `pickpic-<version>-windows-x64-lite.zip` |
-| Windows, 32-bit | `pickpic-<version>-windows-x86.zip` | `pickpic-<version>-windows-x86-lite.zip` |
-| Debian, Ubuntu | `pickpic_<version>_amd64.deb` and `pickpic-ocr-models_<version>_all.deb` | `pickpic_<version>_amd64.deb` only |
-| Other Linux | `pickpic-<version>-linux-x86_64.tar.gz` | `pickpic-<version>-linux-x86_64-lite.tar.gz` |
+| System | Installer | Portable full (~35–39 MB) | Portable lite (~9–13 MB) |
+|---|---|---|---|
+| Windows, 64-bit | `pickpic-<version>-windows-x64-setup.exe` | `pickpic-<version>-windows-x64.zip` | `pickpic-<version>-windows-x64-lite.zip` |
+| Windows, 32-bit | `pickpic-<version>-windows-x86-setup.exe` | `pickpic-<version>-windows-x86.zip` | `pickpic-<version>-windows-x86-lite.zip` |
+| Debian, Ubuntu | `pickpic_<version>_amd64.deb` (+ `pickpic-ocr-models_<version>_all.deb`) | — | — |
+| Other Linux | — | `pickpic-<version>-linux-x86_64.tar.gz` | `pickpic-<version>-linux-x86_64-lite.tar.gz` |
 
 `SHA256SUMS` in the release lists the checksum of every file. Check them with `sha256sum -c SHA256SUMS --ignore-missing`, or with the **File checksums** tool in PickPic.
 
@@ -26,9 +26,8 @@ Every release comes in a full and a lite version. They are the same program; lit
 
 ## Windows
 
-Unpack the zip anywhere and run `pickpic.exe`. Nothing else needs to be installed.
-
-PickPic is portable: its settings and pictures stay in the same folder. Delete the file named `portable` next to `pickpic.exe` to keep them in your user profile instead.
+- **Installer (`-setup.exe`)**: run `pickpic-<version>-windows-x64-setup.exe` (or `-x86-setup.exe` on 32-bit Windows). You can choose whether to include the offline OCR models and a desktop shortcut during setup. Settings and pictures are stored in your user profile.
+- **Portable (`.zip`)**: unpack the zip anywhere and run `pickpic.exe`. Nothing else needs to be installed. Settings and pictures stay in the same folder; delete the file named `portable` next to `pickpic.exe` to keep them in your user profile instead.
 
 ## Debian, Ubuntu
 
@@ -65,13 +64,14 @@ PickPic does not need to be restarted. To remove them, delete the `models` folde
 
 | | Settings | History and logs | Pictures |
 |---|---|---|---|
-| Windows zip (portable) | `config` next to `pickpic.exe` | `data` next to `pickpic.exe` | `Screenshots` next to `pickpic.exe` |
-| Windows without `portable` | `%APPDATA%\pickpic` | `%LOCALAPPDATA%\pickpic` | `Pictures\PickPic` |
+| Windows portable zip | `config` next to `pickpic.exe` | `data` next to `pickpic.exe` | `Screenshots` next to `pickpic.exe` |
+| Windows installer (or zip without `portable`) | `%APPDATA%\pickpic` | `%LOCALAPPDATA%\pickpic` | `Pictures\PickPic` |
 | Linux | `~/.config/pickpic` | `~/.local/share/pickpic` | `~/Pictures/PickPic` |
 
 The folder for pictures can be changed on the **Saving** page.
 
 ## Uninstalling
 
-- Windows and tar.gz: delete the folder, and the folders in the table above if you want your settings and history gone too.
-- Debian, Ubuntu: `sudo apt remove pickpic pickpic-ocr-models`.
+- **Windows installer**: uninstall PickPic from Windows Settings / Control Panel, or run `uninstall.exe` in the installation folder.
+- **Windows zip and Linux tar.gz**: delete the folder, and the folders in the table above if you want your settings and history gone too.
+- **Debian, Ubuntu**: `sudo apt remove pickpic pickpic-ocr-models`.

@@ -42,9 +42,14 @@ docker build -t pickpic-gnome   --target gnome -f tools/docker/wayland.Dockerfil
 | Windows 測試（Wine 模擬 Windows 7） | `docker run --rm --init -v "$PWD:/work" pickpic-windows tools/smoke-windows.sh <執行檔>` |
 | Windows 7 相容性檢查 | `python3 tools/check_win7_imports.py <執行檔>`（封裝時也會自動執行） |
 | `.deb` 在乾淨的 Debian 上安裝（含與不含模型） | `tools/test-deb.sh dist/pickpic_<版本>_amd64.deb dist/pickpic-ocr-models_<版本>_all.deb debian:buster-slim`（後面再加舊版 `.deb` 會一併測試升級） |
+| Windows NSIS 安裝檔（Wine 靜默安裝、OCR 與解除安裝） | `tools/test-installer.sh dist/pickpic-<版本>-windows-x64-setup.exe dist/pickpic-<版本>-windows-x86-setup.exe` |
 | zip 與 tar.gz（完整版、lite 版與補裝模型） | `tools/test-archives.sh` |
 
 `tools/e2e-linux.sh` 可傳入第二個參數作為截圖輸出資料夾，會在每個步驟存下畫面以便排查失敗。
+
+## 發布 Release
+
+推送與 `Cargo.toml` 版本相符的 tag（例如 `v0.15.0`）會自動觸發 [.github/workflows/release.yml](../../.github/workflows/release.yml)，在 Docker 中建置 Linux（x86_64）與 Windows（x64、x86）、驗證 glibc 2.28／Windows 7 相容性並測試 `.deb` 與 Windows 安裝檔，完成後自動將所有安裝檔、免安裝版與 `SHA256SUMS` 發布到 GitHub Release。亦可在 GitHub Actions 手動以 `workflow_dispatch` 執行乾跑測試。
 
 ## 產生文件截圖
 

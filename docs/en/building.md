@@ -39,7 +39,7 @@ The Windows builds use the tier 3 `*-win7-windows-gnu` targets, whose standard l
 tools/package.sh            # or: tools/package.sh linux / tools/package.sh windows
 ```
 
-This writes the same files as a release into `dist/`: the zip files, the tar.gz files, the `.deb` packages and `SHA256SUMS`, each in a full and a lite version. It also checks that the Windows programs import nothing that Windows 7 lacks.
+This writes the same files as a release into `dist/`: the Windows NSIS installers (`-setup.exe`), the portable zip and tar.gz archives (full and lite), the `.deb` packages, the standalone models zip, and `SHA256SUMS`. It also checks that the Windows programs import nothing that Windows 7 lacks.
 
 ## Building without Docker
 
