@@ -1,0 +1,383 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Create or update a GitHub Release (leave unchecked for a dry-run build)'
+        type: boolean
+        default: false
+      tag:
+        description: 'Release tag to publish (defaults to v<Cargo.toml version> when publishing)'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Validate version and tag
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      should_release: ${{ steps.meta.outputs.should_release }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine release metadata
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_PUBLISH: ${{ inputs.publish_release }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          if [ -z "$version" ]; then
+            echo "Could not read workspace version from Cargo.toml" >&2
+            exit 1
+          fi
+
+          if [ "$EVENT_NAME" = "push" ]; then
+            tag=$REF_NAME
+            if [ "$tag" != "v$version" ]; then
+              echo "Tag $tag does not match Cargo.toml version v$version" >&2
+              exit 1
+            fi
+            should_release=true
+          else
+            tag=${INPUT_TAG:-v$version}
+            if [ "$INPUT_PUBLISH" = "true" ]; then
+              if [ "$tag" != "v$version" ]; then
+                echo "Tag $tag does not match Cargo.toml version v$version" >&2
+                exit 1
+              fi
+              should_release=true
+            else
+              should_release=false
+            fi
+          fi
+
+          prerelease=false
+          if [[ "$tag" == *-* ]]; then
+            prerelease=true
+          fi
+
+          {
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "prerelease=$prerelease"
+            echo "should_release=$should_release"
+          } >> "$GITHUB_OUTPUT"
+
+  build-linux:
+    name: Build Linux (x86_64, glibc 2.28+)
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build pickpic-linux image
+        uses: docker/build-push-action@v6
+        with:
+          context: tools/docker
+          file: tools/docker/linux.Dockerfile
+          tags: pickpic-linux
+          load: true
+          cache-from: type=gha,scope=linux
+          cache-to: type=gha,mode=max,scope=linux
+
+      - name: Cache Cargo registry and Linux target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/src
+            target/linux
+          key: linux-${{ hashFiles('Cargo.lock', 'tools/docker/linux.Dockerfile') }}
+          restore-keys: |
+            linux-
+
+      - name: Build release binary
+        run: tools/build-linux.sh build --locked --release -p pickpic
+
+      - name: Verify glibc compatibility
+        run: |
+          set -euo pipefail
+          max=$(readelf -V -W target/linux/release/pickpic \
+            | grep -oE 'GLIBC_[0-9]+\.[0-9]+(\.[0-9]+)?' \
+            | sed 's/^GLIBC_//' | sort -Vu | tail -1)
+          echo "Highest GLIBC symbol version: $max"
+          if [ "$(printf '%s\n2.28\n' "$max" | sort -V | tail -1)" != "2.28" ]; then
+            echo "Binary requires GLIBC $max (> 2.28)" >&2
+            exit 1
+          fi
+
+      - name: Fix cache and output ownership
+        if: always()
+        run: sudo chown -R "$(id -u):$(id -g)" target/linux ~/.cargo/registry 2>/dev/null || true
+
+      - name: Upload Linux binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: bin-linux
+          path: target/linux/release/pickpic
+          retention-days: 1
+
+  build-windows:
+    name: Build Windows (${{ matrix.arch }}, Windows 7+)
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, i686]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build pickpic-windows image
+        uses: docker/build-push-action@v6
+        with:
+          context: tools/docker
+          file: tools/docker/windows.Dockerfile
+          tags: pickpic-windows
+          load: true
+          cache-from: type=gha,scope=windows
+          cache-to: type=gha,mode=max,scope=windows
+
+      - name: Cache Cargo registry, Windows target, and Win32 metadata
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/src
+            target/windows
+            target/cache
+          key: windows-${{ matrix.arch }}-${{ hashFiles('Cargo.lock', 'tools/docker/windows.Dockerfile') }}
+          restore-keys: |
+            windows-${{ matrix.arch }}-
+
+      - name: Build release binary
+        run: tools/build-windows.sh "${{ matrix.arch }}"
+
+      - name: Verify Windows 7 SP1 imports
+        run: |
+          docker run --rm -v "$PWD:/work" pickpic-windows \
+            tools/check_win7_imports.py "target/windows/${{ matrix.arch }}-win7-windows-gnu/release/pickpic.exe"
+
+      - name: Fix cache and output ownership
+        if: always()
+        run: sudo chown -R "$(id -u):$(id -g)" target/windows target/cache ~/.cargo/registry 2>/dev/null || true
+
+      - name: Upload Windows binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: bin-windows-${{ matrix.arch }}
+          path: target/windows/${{ matrix.arch }}-win7-windows-gnu/release/pickpic.exe
+          retention-days: 1
+
+  package:
+    name: Package and verify installers and portable builds
+    needs: [prepare, build-linux, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Linux binary
+        uses: actions/download-artifact@v4
+        with:
+          name: bin-linux
+          path: target/linux/release
+
+      - name: Download Windows x86_64 binary
+        uses: actions/download-artifact@v4
+        with:
+          name: bin-windows-x86_64
+          path: target/windows/x86_64-win7-windows-gnu/release
+
+      - name: Download Windows i686 binary
+        uses: actions/download-artifact@v4
+        with:
+          name: bin-windows-i686
+          path: target/windows/i686-win7-windows-gnu/release
+
+      - name: Ensure Linux binary is executable
+        run: chmod +x target/linux/release/pickpic
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Load pickpic-linux image from cache
+        uses: docker/build-push-action@v6
+        with:
+          context: tools/docker
+          file: tools/docker/linux.Dockerfile
+          tags: pickpic-linux
+          load: true
+          cache-from: type=gha,scope=linux
+
+      - name: Load pickpic-windows image from cache
+        uses: docker/build-push-action@v6
+        with:
+          context: tools/docker
+          file: tools/docker/windows.Dockerfile
+          tags: pickpic-windows
+          load: true
+          cache-from: type=gha,scope=windows
+
+      - name: Cache OCR models
+        uses: actions/cache@v4
+        with:
+          path: models
+          key: ocr-models-${{ hashFiles('tools/fetch-models.sh') }}
+
+      - name: Restore Cargo registry and Win32 metadata
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/src
+            target/cache
+          key: pkg-cache-${{ hashFiles('Cargo.lock', 'tools/check_win7_imports.py') }}
+          restore-keys: |
+            windows-x86_64-
+            linux-
+            pkg-cache-
+
+      - name: Build all packages and SHA256SUMS
+        run: tools/package.sh
+
+      - name: Verify SHA256SUMS and list outputs
+        run: |
+          set -euo pipefail
+          ls -lh dist/
+          (cd dist && sha256sum -c SHA256SUMS)
+
+      - name: Verify Debian packages on Debian 10
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          tools/test-deb.sh \
+            "dist/pickpic_${VERSION}_amd64.deb" \
+            "dist/pickpic-ocr-models_${VERSION}_all.deb" \
+            debian:buster-slim
+
+      - name: Verify Windows installers under Wine
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          tools/test-installer.sh \
+            "dist/pickpic-${VERSION}-windows-x64-setup.exe" \
+            "dist/pickpic-${VERSION}-windows-x86-setup.exe"
+
+      - name: Verify portable Linux tarballs
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          docker run --rm -e VERSION -v "$PWD:/work" -w /work pickpic-linux bash -euc '
+            work=$(mktemp -d)
+            cleanup() { rm -rf "$work"; }
+            trap cleanup EXIT
+            tar -xzf "dist/pickpic-${VERSION}-linux-x86_64.tar.gz" -C "$work"
+            tar -xzf "dist/pickpic-${VERSION}-linux-x86_64-lite.tar.gz" -C "$work"
+            convert -background white -fill black -font DejaVu-Sans -pointsize 20 \
+              label:"Page not found" -bordercolor white -border 20 "$work/words.png"
+            full="$work/pickpic-${VERSION}-linux-x86_64"
+            lite="$work/pickpic-${VERSION}-linux-x86_64-lite"
+            test "$("$full/pickpic" read-text "$work/words.png")" = "Page not found"
+            ! "$lite/pickpic" read-text "$work/words.png" >/dev/null 2>&1
+            "$full/pickpic" --version | grep -q "Copyright (C) Yu-Hsiung Chiu"
+            echo "ok    Linux tarballs verified"
+          '
+
+      - name: Fix cache and dist ownership
+        if: always()
+        run: sudo chown -R "$(id -u):$(id -g)" dist models target/cache ~/.cargo/registry 2>/dev/null || true
+
+      - name: Upload packaged release files
+        uses: actions/upload-artifact@v4
+        with:
+          name: pickpic-${{ needs.prepare.outputs.version }}-release
+          path: dist/*
+          retention-days: 14
+
+  release:
+    name: Publish GitHub Release
+    needs: [prepare, package]
+    if: needs.prepare.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download packaged release files
+        uses: actions/download-artifact@v4
+        with:
+          name: pickpic-${{ needs.prepare.outputs.version }}-release
+          path: dist
+
+      - name: Publish release and upload assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          cat > release-notes.md <<EOF
+          ## Downloads
+
+          ### Installers / 安裝檔
+
+          | Platform | File |
+          |---|---|
+          | Windows (64-bit, Windows 7 SP1+) | \`pickpic-${VERSION}-windows-x64-setup.exe\` |
+          | Windows (32-bit, Windows 7 SP1+) | \`pickpic-${VERSION}-windows-x86-setup.exe\` |
+          | Debian / Ubuntu (x64, glibc 2.28+) | \`pickpic_${VERSION}_amd64.deb\` + \`pickpic-ocr-models_${VERSION}_all.deb\` |
+
+          ### Portable / 免安裝版
+
+          | Platform | Full (with OCR) | Lite (without OCR) |
+          |---|---|---|
+          | Windows (64-bit) | \`pickpic-${VERSION}-windows-x64.zip\` | \`pickpic-${VERSION}-windows-x64-lite.zip\` |
+          | Windows (32-bit) | \`pickpic-${VERSION}-windows-x86.zip\` | \`pickpic-${VERSION}-windows-x86-lite.zip\` |
+          | Linux (x64) | \`pickpic-${VERSION}-linux-x86_64.tar.gz\` | \`pickpic-${VERSION}-linux-x86_64-lite.tar.gz\` |
+
+          Standalone OCR models for Lite packages: \`pickpic-${VERSION}-models.zip\`
+          Checksums: \`SHA256SUMS\`
+          EOF
+
+          args=()
+          if [ "$PRERELEASE" = "true" ]; then
+            args+=(--prerelease)
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* \
+              --target "$GITHUB_SHA" \
+              --title "PickPic ${TAG}" \
+              --notes-file release-notes.md \
+              --generate-notes \
+              "${args[@]}"
+          fi
